@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import type { Annotation, Axes, Mode, Point, View } from '../types';
+import type { AiPoint, Annotation, Axes, Mode, Point, View } from '../types';
 import { scaleOf, toImage, toScreen, zoomAt } from '../lib/geometry';
 
 interface Props {
@@ -15,6 +15,9 @@ interface Props {
   annotations: Annotation[];
   annotationStart: Point | null;
   axes: Axes | null;
+  /** Nuage de points IA (cuvettes, alvéoles, perçages) et direction horizontale du cadre (axe X). */
+  aiPoints?: AiPoint[];
+  aiAxis?: Point | null;
   /** Affichage resserré (smartphone). */
   compact?: boolean;
   onImageClick: (p: Point, inside: boolean) => void;
@@ -153,6 +156,27 @@ export function Viewer(p: Props) {
       ctx.stroke();
       ctx.fillText(String(i + 1), x2 + 7, y2 - 2);
     });
+    // Nuage de points IA : point + repère horizontal (parallèle à l'axe X du cadre de l'échelle).
+    const { aiPoints, aiAxis } = latest.current;
+    if (aiPoints?.length) {
+      const [ux, uy] = aiAxis ?? [1, 0];
+      const colors = { cuvette: '#ff8a00', alveole: '#ff3d8b', percage: '#b26bff' };
+      ctx.font = 'bold 11px Roboto, Arial';
+      for (const pt of aiPoints) {
+        const [x, y] = toScreen(view, pt.image_px);
+        ctx.strokeStyle = ctx.fillStyle = colors[pt.type];
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(x - 12 * ux, y - 12 * uy);
+        ctx.lineTo(x + 12 * ux, y + 12 * uy);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(x, y, pt.type === 'cuvette' ? 3 : 5, 0, Math.PI * 2);
+        if (pt.type === 'cuvette') ctx.fill();
+        else ctx.stroke();
+        ctx.fillText(`${pt.numero}${pt.type === 'cuvette' ? 'C' : pt.type === 'alveole' ? 'A' : 'P'}`, x + 14 * ux + 2, y + 14 * uy - 4);
+      }
+    }
     if (annotationStart) {
       const [x, y] = toScreen(view, annotationStart);
       ctx.strokeStyle = '#ffd500';

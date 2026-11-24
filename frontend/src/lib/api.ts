@@ -57,7 +57,9 @@ export function identifyKey(recto: File, verso: File, reference?: string): Promi
 export const snapMarker = (id: string, point: Point) =>
   request<{ segment: [Point, Point] }>(`/api/images/${id}/snap`, json({ point }));
 
-export const aiMarkers = (id: string) => request<AiMarkersResult>(`/api/images/${id}/ai-markers`, json({}));
+/** Repères IA dans le cadre de l'échelle affiché (axes X,Y), s'il existe. */
+export const aiMarkers = (id: string, frame?: { origin: Point; u: Point; n: Point } | null, mmPerPx?: number | null) =>
+  request<AiMarkersResult>(`/api/images/${id}/ai-markers`, json({ frame: frame ?? undefined, mmPerPx: mmPerPx ?? undefined }));
 
 export const analyzeImage = (id: string, calib: Calibration, annotationsCount: number, fileName: string) =>
   request<AnalyzeResult>(

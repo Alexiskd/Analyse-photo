@@ -94,9 +94,13 @@ export class AnalysisController {
     private readonly claude: ClaudeMarkersService,
   ) {}
 
+  /** Repères IA : nuage de points (cuvettes, alvéoles, perçages) dans le cadre de l'échelle. */
   @Post(':id/ai-markers')
-  aiMarkers(@Param('id', ParseUUIDPipe) id: string): Promise<AiMarkersResult> {
-    return this.claude.detect(id);
+  aiMarkers(@Param('id', ParseUUIDPipe) id: string, @Body() body: { frame?: unknown; mmPerPx?: unknown } = {}): Promise<AiMarkersResult> {
+    const f = body?.frame as { origin?: unknown; u?: unknown; n?: unknown } | undefined;
+    const frame = f && isPoint(f.origin) && isPoint(f.u) && isPoint(f.n) ? { origin: f.origin, u: f.u, n: f.n } : null;
+    const mm = isNum(body?.mmPerPx) && body.mmPerPx > 0 && body.mmPerPx < 10 ? body.mmPerPx : null;
+    return this.claude.detect(id, { frame, mmPerPx: mm });
   }
 
   @Post()

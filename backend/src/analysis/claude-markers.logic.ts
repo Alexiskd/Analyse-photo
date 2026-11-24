@@ -1,5 +1,5 @@
 /** Requête et lecture de la réponse de l'API Claude pour les repères IA (sans dépendance Nest). */
-import { AiMarkersResult, Point } from './analysis.types';
+import { AiFrame, AiMarkersResult, AiPoint, AiPointType, Point } from './analysis.types';
 
 /** Côté le plus long envoyé à Claude (résolution native des modèles haute définition). */
 export const AI_MAX_EDGE = 2576;
@@ -12,15 +12,17 @@ Toutes les coordonnées sont en pixels de CETTE image (origine en haut à gauche
 1. "reference_line" : deux points ("start" côté épaulement/tête, "end" côté pointe) posés sur le bord rectiligne NON taillé de la lame, c'est-à-dire le bord opposé aux entailles. Pour une clé réversible taillée des deux côtés, prends l'axe central de la lame.
 2. "cuts" : pour chaque entaille, de l'épaulement vers la pointe, le point "bottom" le plus profond du fond de l'entaille, exactement sur le contour du métal.
 
-Une entaille = un seul point. Ne compte pas les sommets (dents) entre les entailles, ni les rainures longitudinales du profil sur la face de la lame.
-S'il n'y a pas de clé taillée visible, renvoie une liste vide et explique pourquoi dans "note".
+3. "holes" : chaque alvéole (creux rond fraisé sur la face de la lame, clé à alvéoles / à pompe) et chaque point de perçage (trou percé), avec son "type" ("alveole" ou "percage") et son "center" (centre du creux ou du trou).
+
+Une entaille = un seul point. Ne compte pas les sommets (dents) entre les entailles, ni les rainures longitudinales du profil sur la face de la lame, ni le trou d'anneau de la tête.
+S'il n'y a ni entaille ni alvéole visible, renvoie des listes vides et explique pourquoi dans "note".
 Appelle l'outil place_markers.`;
 
 const point = { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2 };
 
 export const TOOL = {
   name: 'place_markers',
-  description: "Donne la droite de référence de la lame et le fond de chaque entaille de la clé.",
+  description: "Donne la droite de référence de la lame, le fond de chaque entaille (cuvette) et le centre de chaque alvéole ou perçage.",
   input_schema: {
     type: 'object',
     properties: {
@@ -33,6 +35,15 @@ export const TOOL = {
         type: 'array',
         maxItems: MAX_MARKERS,
         items: { type: 'object', properties: { bottom: point }, required: ['bottom'] },
+      },
+      holes: {
+        type: 'array',
+        maxItems: 40,
+        items: {
+          type: 'object',
+          properties: { type: { type: 'string', enum: ['alveole', 'percage'] }, center: point },
+          required: ['type', 'center'],
+        },
       },
       note: { type: 'string', description: 'Remarque courte (qualité, orientation, doute).' },
     },
@@ -86,4 +97,55 @@ export function parseMarkers(input: unknown, scale: number, width: number, heigh
     annotations: kept.slice(0, MAX_MARKERS).map(({ bottom, foot }) => [bottom, foot]),
     note,
   };
+}
+
+/** Alvéoles et points de perçage renvoyés par Claude, remis à l'échelle de la photo originale. */
+export function parseHoles(input: unknown, scale: number, width: number, height: number): Array<{ type: 'alveole' | 'percage'; center: Point }> {
+  const raw = (input as { holes?: unknown } | null)?.holes;
+  return (Array.isArray(raw) ? raw : [])
+    .map((h) => h as { type?: unknown; center?: unknown })
+    .filter((h) => isPt(h.center))
+    .map((h) => ({ type: h.type === 'percage' ? ('percage' as const) : ('alveole' as const), center: [(h.center as Point)[0] / scale, (h.center as Point)[1] / scale] as Point }))
+    .filter(({ center: [x, y] }) => x >= 0 && x < width && y >= 0 && y < height)
+    .slice(0, 40);
+}
+
+/**
+ * Nuage de points dans le cadre de l'échelle : X = distance le long de l'axe X depuis l'origine
+ * (épaulement), Y = distance depuis l'axe X (dos de la lame) ; en mm si mmPerPx est connu.
+ * Les cuvettes donnent aussi un repère [fond, pied sur l'axe X], perpendiculaire à la lame.
+ */
+export function buildPointCloud(
+  cuts: Point[],
+  holes: Array<{ type: 'alveole' | 'percage'; center: Point }>,
+  frame: AiFrame,
+  mmPerPx: number | null,
+): { annotations: Array<[Point, Point]>; points: AiPoint[] } {
+  const [ox, oy] = frame.origin;
+  const r2 = (v: number) => Math.round(v * 100) / 100;
+  const r3 = (v: number) => Math.round(v * 1000) / 1000;
+  const toFrame = (p: Point) => {
+    const dx = p[0] - ox;
+    const dy = p[1] - oy;
+    return { x: dx * frame.u[0] + dy * frame.u[1], y: dx * frame.n[0] + dy * frame.n[1] };
+  };
+  const items = [
+    ...cuts.map((p) => ({ type: 'cuvette' as AiPointType, p })),
+    ...holes.map((h) => ({ type: h.type as AiPointType, p: h.center })),
+  ]
+    .map((it) => ({ ...it, ...toFrame(it.p) }))
+    .sort((a, b) => a.x - b.x || a.y - b.y);
+  const points: AiPoint[] = items.map((it, i) => ({
+    numero: i + 1,
+    type: it.type,
+    image_px: [r2(it.p[0]), r2(it.p[1])],
+    x_px: r2(it.x),
+    y_px: r2(it.y),
+    x_mm: mmPerPx ? r3(it.x * mmPerPx) : null,
+    y_mm: mmPerPx ? r3(it.y * mmPerPx) : null,
+  }));
+  const annotations = items
+    .filter((it) => it.type === 'cuvette')
+    .map((it): [Point, Point] => [it.p, [ox + it.x * frame.u[0], oy + it.x * frame.u[1]]]);
+  return { annotations, points };
 }

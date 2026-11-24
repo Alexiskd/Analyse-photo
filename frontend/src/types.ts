@@ -33,8 +33,22 @@ export interface DetectCoinResult {
   perspectiveNote?: string;
 }
 
+export interface AiPoint {
+  numero: number;
+  type: 'cuvette' | 'alveole' | 'percage';
+  image_px: Point;
+  x_px: number;
+  y_px: number;
+  x_mm: number | null;
+  y_mm: number | null;
+}
+
 export interface AiMarkersResult {
   annotations: Annotation[];
+  /** Nuage de points (cuvettes, alvéoles, perçages) dans le cadre de l'échelle. */
+  points?: AiPoint[];
+  frame?: { origin: Point; u: Point; n: Point } | null;
+  mmPerPx?: number | null;
   note: string;
 }
 

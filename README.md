@@ -101,7 +101,18 @@ longueur si l'épaulement n'est pas net). L'échelle (mm/px) = longueur saisie �
 pixels (`GET /api/images/:id/key-frame`). **Repères → Déplacer l'origine des axes** fait glisser le
 croisement le long de X. Les axes sont enregistrés dans la session et dans le rapport JSON (`axes_xy`).
 
-### Repères IA (API Claude)
+### Repères IA : nuage de points dans le cadre de l'échelle
+
+Le bouton **Repères IA** envoie la photo à l'API Claude, qui repère chaque **cuvette** (fond d'entaille),
+chaque **alvéole** (creux fraisé sur la face) et chaque **point de perçage**. Le serveur recale le fond
+des cuvettes sur le contour réel de la clé, puis exprime chaque point dans le **cadre de l'échelle**
+(axes X,Y affichés, sinon repère de la clé détourée) : X le long de la lame depuis l'origine
+(épaulement), Y depuis l'axe X (dos de la lame), en px et en mm si l'échelle est connue. Chaque point est
+marqué d'un repère horizontal (parallèle à X) ; les cuvettes gardent leur repère perpendiculaire jusqu'à
+l'axe X. **Session → Exporter nuage de points IA (JSON)** enregistre le nuage :
+`{ cadre, mm_par_px, unite, points: [{ numero, type, image_px, x_px, y_px, x_mm, y_mm }] }`.
+
+### Repères IA (API Claude) — détails
 
 Le bouton **Repères IA** envoie la photo (réduite à 2576 px de côté maximum) à l'API Claude, qui renvoie
 la droite du bord non taillé de la lame et le fond de chaque entaille. Le serveur en tire, pour chaque

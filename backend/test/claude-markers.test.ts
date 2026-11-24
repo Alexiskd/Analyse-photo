@@ -45,3 +45,30 @@ test('repères IA : réponse vide ou sans droite de référence', () => {
   assert.equal(parseMarkers(undefined, 1, 10, 10).annotations.length, 0);
   assert.equal(parseMarkers({ cuts: [{ bottom: [1, 1] }] }, 1, 10, 10).annotations.length, 0);
 });
+
+test('nuage de points : cuvettes, alvéoles et perçages dans le cadre de l’échelle', async () => {
+  const { buildPointCloud, parseHoles } = await import('../src/analysis/claude-markers.logic');
+  // Cadre : origine (100, 500), X vers la droite, Y vers le haut (dos de la lame en bas).
+  const frame = { origin: [100, 500] as [number, number], u: [1, 0] as [number, number], n: [0, -1] as [number, number] };
+  const holes = parseHoles({ holes: [{ type: 'percage', center: [150, 240] }, { type: 'alveole', center: [100, 230] }, { type: 'x', center: [9999, 1] }] }, 0.5, 1000, 800);
+  assert.deepEqual(holes, [
+    { type: 'percage', center: [300, 480] },
+    { type: 'alveole', center: [200, 460] },
+  ]);
+  const cloud = buildPointCloud([[400, 450], [250, 470]], holes, frame, 0.05);
+  assert.deepEqual(
+    cloud.points.map((p) => [p.numero, p.type, p.x_mm, p.y_mm]),
+    [
+      [1, 'alveole', 5, 2],
+      [2, 'cuvette', 7.5, 1.5],
+      [3, 'percage', 10, 1],
+      [4, 'cuvette', 15, 2.5],
+    ],
+  );
+  // Repères des cuvettes : du fond jusqu'au pied sur l'axe X (perpendiculaires).
+  assert.deepEqual(cloud.annotations, [
+    [[250, 470], [250, 500]],
+    [[400, 450], [400, 500]],
+  ]);
+  assert.equal(buildPointCloud([[400, 450]], [], frame, null).points[0].x_mm, null);
+});
