@@ -16,6 +16,8 @@ import {
   Paper,
   Tab,
   Tabs,
+  ToggleButton,
+  ToggleButtonGroup,
   Toolbar,
   Tooltip,
   Typography,
@@ -98,6 +100,9 @@ export default function App() {
   const [axes, setAxes] = useState<Axes | null>(null);
   const [axesDialog, setAxesDialog] = useState(false);
   const [identifyOpen, setIdentifyOpen] = useState(false);
+  // Recto / verso : chaque face garde sa photo, sa calibration, ses repères et ses axes X,Y.
+  const [faces, setFaces] = useState<Record<Face, FaceSnap> | null>(null);
+  const [face, setFace] = useState<Face>('recto');
   const [lastAxesInput, setLastAxesInput] = useState<{ keyLengthMm: number | null; stepMm: number }>({ keyLengthMm: null, stepMm: 1 });
   const [busy, setBusy] = useState(false);
   const canvasSize = useRef({ w: 0, h: 0 });
@@ -215,6 +220,7 @@ export default function App() {
       setSummary(EMPTY_SUMMARY);
       setResults('');
       setAxes(null);
+      setFaces(null);
       fit(img);
       setInfo(`${file.name} — image chargée. Recherche de la pièce de 2 € et de la clé…`);
       await autoScale(img, EMPTY_CALIBRATION, 0);
@@ -269,30 +275,62 @@ export default function App() {
     await runAnalyze(img, cal, nAnnotations);
   };
 
-  /** Résultat de l'identification recto / verso : recto ouvert, axes X,Y calibrés automatiquement. */
-  const applyIdentification = (res: IdentifyResult, recto: File) =>
+  /** Charge une face (photo + calibration + repères + axes) dans la visionneuse. */
+  const loadFace = async (snap: FaceSnap) => {
+    setImage(snap.image);
+    setCalib(snap.calib);
+    setAnnotations(snap.annotations);
+    setAxes(snap.axes);
+    setSelected(new Set());
+    setMode('pan');
+    setAnnotationStart(null);
+    fit(snap.image);
+    await runAnalyze(snap.image, snap.calib, snap.annotations.length);
+  };
+
+  /** Bascule recto ↔ verso en conservant l'état de la face quittée. */
+  const switchFace = (target: Face) => {
+    if (!faces || !image || target === face) return;
+    const saved = { ...faces, [face]: { image, calib, annotations, axes } };
+    setFaces(saved);
+    setFace(target);
+    void withBusy(() => loadFace(saved[target]));
+  };
+
+  /**
+   * Résultat de l'identification : recto et verso ouverts, repère X,Y posé automatiquement sur les deux
+   * faces avec l'échelle du catalogue. Ébauche introuvable (found = false) : saisie manuelle de l'échelle.
+   */
+  const applyIdentification = (res: IdentifyResult, recto: File, verso: File) =>
     withBusy(async () => {
       setIdentifyOpen(false);
-      const img = { ...res.image, fileName: recto.name };
+      const snap = (f: Face, file: File): FaceSnap => {
+        const r = res.faces[f];
+        const b = r.blank;
+        const mm = r.scale?.mmPerPx;
+        return {
+          image: { ...r.image, fileName: file.name },
+          calib: EMPTY_CALIBRATION,
+          annotations: [],
+          axes: res.found && mm && b?.dimensions.lengthMm ? { frame: b.frame, keyLengthMm: Math.round(b.dimensions.lengthMm * 10) / 10, stepMm: 1, mmPerPx: mm } : null,
+        };
+      };
+      const both = { recto: snap('recto', recto), verso: snap('verso', verso) };
       setShowOriginal(false);
       setBrightness(0);
       setContrast(1);
-      setImage(img);
-      setCalib(EMPTY_CALIBRATION);
-      setAnnotations([]);
-      setSelected(new Set());
-      setMode('pan');
-      setAnnotationStart(null);
       setSummary(EMPTY_SUMMARY);
-      fit(img);
-      const mm = res.scale.mmPerPx;
-      const b = res.blank;
-      if (mm && b?.dimensions.lengthMm) {
-        setAxes({ frame: b.frame, keyLengthMm: Math.round(b.dimensions.lengthMm * 10) / 10, stepMm: 1, mmPerPx: mm });
-      } else setAxes(null);
-      const name = res.identification.name ? `Clé ${res.identification.brand ? res.identification.brand + ' ' : ''}${res.identification.name}` : 'Clé non identifiée';
-      setInfo(`${name} — ${res.scale.message}`);
-      await runAnalyze(img, EMPTY_CALIBRATION, 0);
+      setFaces(both);
+      setFace('recto');
+      await loadFace(both.recto);
+      const id = res.identification;
+      const name = id.name ? `Clé ${id.brand ? id.brand + ' ' : ''}${id.name}` : 'Clé non identifiée';
+      setInfo(`${name} — ${res.message}`);
+      if (!res.found) {
+        // Ébauche introuvable en API et en recherche DOM : l'utilisateur saisit l'échelle (appliquée aux deux faces).
+        setLastAxesInput((prev) => ({ ...prev, keyLengthMm: null }));
+        setAxesDialog(true);
+      }
     });
 
   const exportBlank = () =>
@@ -538,6 +576,17 @@ export default function App() {
         const frame = axes?.frame ?? (await api.keyFrame(image));
         const mmPerPx = keyLengthMm / frame.lengthPx;
         setAxes({ frame, keyLengthMm, stepMm, mmPerPx });
+        // Recto / verso : la même dimension de clé calibre aussi l'autre face (sa propre longueur en pixels).
+        if (faces) {
+          const other: Face = face === 'recto' ? 'verso' : 'recto';
+          const snap = faces[other];
+          try {
+            const f2 = snap.axes?.frame ?? (await api.keyFrame(snap.image));
+            setFaces({ ...faces, [other]: { ...snap, axes: { frame: f2, keyLengthMm, stepMm, mmPerPx: keyLengthMm / f2.lengthPx } } });
+          } catch {
+            /* pas de clé détectée sur l'autre face : elle reste sans axes */
+          }
+        }
         setInfo(
           `Axes X,Y : clé de ${keyLengthMm} mm = ${frame.lengthPx.toFixed(1)} px → ${mmPerPx.toFixed(5)} mm/px ; graduations tous les ${stepMm} mm. ` +
             'Échelle indicative (perspective et coplanarité non garanties).',
@@ -606,6 +655,7 @@ export default function App() {
         setCalib(session.calib);
         setAnnotations(session.annotations);
         setAxes(session.axes);
+        setFaces(null);
         setSelected(new Set());
         setShowOriginal(false);
         setBrightness(session.brightness);
@@ -804,6 +854,16 @@ export default function App() {
 
       <Box sx={{ px: 1, pt: 1, display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
         <Chip size="small" color={summaryColor} variant={summary.level === 'none' ? 'outlined' : 'filled'} label={summary.text} sx={{ maxWidth: '100%' }} />
+        {faces && (
+          <ToggleButtonGroup size="small" exclusive value={face} onChange={(_, v) => v && switchFace(v)} disabled={busy}>
+            <ToggleButton value="recto" sx={{ py: 0.25, px: 1.5 }}>
+              Recto
+            </ToggleButton>
+            <ToggleButton value="verso" sx={{ py: 0.25, px: 1.5 }}>
+              Verso
+            </ToggleButton>
+          </ToggleButtonGroup>
+        )}
         {mode !== 'pan' && (
           <Chip size="small" color="warning" label={mode === 'manual' ? 'Calibration' : mode === 'origin' ? 'Origine des axes' : 'Tracé des repères'} onDelete={stopMode} />
         )}
@@ -872,7 +932,7 @@ export default function App() {
         </Box>
       </Drawer>
 
-      {identifyOpen && <IdentifyDialog onClose={() => setIdentifyOpen(false)} onApply={(res, recto) => void applyIdentification(res, recto)} />}
+      {identifyOpen && <IdentifyDialog onClose={() => setIdentifyOpen(false)} onApply={(res, recto, verso) => void applyIdentification(res, recto, verso)} />}
       {axesDialog && (
         <AxesDialog
           keyLengthMm={axes?.keyLengthMm ?? lastAxesInput.keyLengthMm}
@@ -930,6 +990,15 @@ export default function App() {
       />
     </Box>
   );
+}
+
+type Face = 'recto' | 'verso';
+
+interface FaceSnap {
+  image: LoadedImage;
+  calib: Calibration;
+  annotations: Annotation[];
+  axes: Axes | null;
 }
 
 interface DrawerItem {

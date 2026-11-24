@@ -21,7 +21,7 @@ import type { IdentifyResult } from '../types';
 interface Props {
   onClose: () => void;
   /** Applique le résultat : recto ouvert dans la visionneuse, axes X,Y calibrés. */
-  onApply: (res: IdentifyResult, recto: File) => void;
+  onApply: (res: IdentifyResult, recto: File, verso: File) => void;
 }
 
 function PhotoSlot({ label, file, onFile }: { label: string; file: File | null; onFile: (f: File) => void }) {
@@ -103,7 +103,6 @@ export function IdentifyDialog({ onClose, onApply }: Props) {
 
   const id = result?.identification;
   const dims = result?.catalog?.dimensions;
-  const mm = result?.blank?.dimensions;
   return (
     <Dialog open onClose={busy ? undefined : onClose} fullWidth maxWidth="sm">
       <DialogTitle>Identifier la clé — recto et verso</DialogTitle>
@@ -142,25 +141,48 @@ export function IdentifyDialog({ onClose, onApply }: Props) {
                 {id.name ?? 'Non identifiée'} {id.brand && <Chip size="small" label={id.brand} sx={{ ml: 1, verticalAlign: 'middle' }} />}
               </Typography>
               <Typography variant="body2" color="text.secondary">
-                Confiance {Math.round(id.confidence * 100)} %{id.stampedText.length ? ` · gravé : ${id.stampedText.join(' · ')}` : ''}
+                Confiance {Math.round(id.confidence * 100)} %
                 {id.cutSides ? ` · taillée sur ${id.cutSides} bord${id.cutSides === 'deux' ? 's' : ''}` : ''}
+                {id.note ? ` · ${id.note}` : ''}
               </Typography>
-              {id.note && (
-                <Typography variant="body2" color="text.secondary">
-                  {id.note}
-                </Typography>
-              )}
-              {id.candidates.length > 1 && (
-                <Stack direction="row" spacing={0.5} sx={{ mt: 1, flexWrap: 'wrap', gap: 0.5 }}>
-                  {id.candidates.map((c) => (
-                    <Chip key={`${c.brand}-${c.reference}`} size="small" variant="outlined" label={`${c.brand} ${c.reference}`} onClick={() => setReference(c.reference)} />
-                  ))}
-                </Stack>
-              )}
             </Box>
             <Box>
               <Typography variant="overline" color="text.secondary">
-                Cotes de l’ébauche ({result.catalog?.method === 'dom' ? 'pages publiques' : result.catalog?.method === 'api' ? 'API' : 'non trouvées'})
+                Textes lus sur l’ébauche (JSON)
+              </Typography>
+              <Stack spacing={0.5}>
+                {(['fabricant', 'reference', 'autre'] as const).map((kind) => {
+                  const items = id.texts.filter((t) => t.kind === kind);
+                  if (!items.length) return null;
+                  return (
+                    <Stack key={kind} direction="row" spacing={0.5} sx={{ flexWrap: 'wrap', gap: 0.5, alignItems: 'center' }}>
+                      <Typography variant="caption" sx={{ width: 78, flexShrink: 0 }}>
+                        {kind === 'fabricant' ? 'Fabricants' : kind === 'reference' ? 'Références' : 'Autres'}
+                      </Typography>
+                      {items.map((t, i) => (
+                        <Chip
+                          key={`${t.text}-${i}`}
+                          size="small"
+                          color={kind === 'fabricant' ? 'secondary' : kind === 'reference' ? 'primary' : 'default'}
+                          variant={kind === 'autre' ? 'outlined' : 'filled'}
+                          label={`${t.text} · ${t.face}`}
+                          onClick={kind === 'reference' ? () => setReference(t.text) : undefined}
+                        />
+                      ))}
+                    </Stack>
+                  );
+                })}
+              </Stack>
+              <Box
+                component="pre"
+                sx={{ m: 0, mt: 1, p: 1, bgcolor: 'grey.100', borderRadius: 1, fontSize: 11, maxHeight: 120, overflow: 'auto' }}
+              >
+                {JSON.stringify({ fabricants: id.fabricants, references: id.references, textes: id.texts }, null, 2)}
+              </Box>
+            </Box>
+            <Box>
+              <Typography variant="overline" color="text.secondary">
+                Cotes de l’ébauche — {result.found ? `trouvées (${result.catalog?.method === 'dom' ? 'pages publiques' : 'API'})` : 'introuvables'}
               </Typography>
               <Typography variant="body2">
                 {dims && Object.keys(dims).length
@@ -179,14 +201,18 @@ export function IdentifyDialog({ onClose, onApply }: Props) {
                 </Link>
               ))}
             </Box>
-            <Alert severity={result.scale.source === 'catalogue' ? 'success' : result.scale.source ? 'info' : 'warning'}>
-              {result.scale.message}
-              {mm?.lengthMm && (
-                <>
-                  <br />
-                  Clé mesurée : {mm.lengthMm} mm · lame {mm.bladeLengthMm} × {mm.bladeWidthMm} mm · tête {mm.headWidthMm} mm.
-                </>
-              )}
+            <Alert severity={result.found ? 'success' : 'warning'}>
+              {result.message}
+              {(['recto', 'verso'] as const).map((f) => {
+                const face = result.faces[f];
+                const d = face.blank?.dimensions;
+                return face.scale?.mmPerPx && d?.lengthMm ? (
+                  <Typography key={f} variant="body2">
+                    {f === 'recto' ? 'Recto' : 'Verso'} : clé {d.lengthMm} mm · lame {d.bladeLengthMm} × {d.bladeWidthMm} mm
+                    {face.scale.ecartPct !== null ? ` · écart pièce ${face.scale.ecartPct} %` : ''}
+                  </Typography>
+                ) : null;
+              })}
             </Alert>
           </Stack>
         )}
@@ -200,8 +226,8 @@ export function IdentifyDialog({ onClose, onApply }: Props) {
             <Button onClick={() => void run()} disabled={busy}>
               Relancer
             </Button>
-            <Button variant="contained" onClick={() => recto && onApply(result, recto)}>
-              Ouvrir le recto avec les axes X,Y
+            <Button variant="contained" onClick={() => recto && verso && onApply(result, recto, verso)}>
+              {result.found ? 'Ouvrir recto / verso avec les repères' : 'Ouvrir et saisir l’échelle'}
             </Button>
           </>
         ) : (

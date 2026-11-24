@@ -37,16 +37,36 @@ test('résultats du moteur HTML : liens décodés', () => {
   ]);
 });
 
-test('identification : réponse normalisée', () => {
-  const id = parseIdentification({ name: ' TE5 ', brand: 'Tesa', stamped_text: ['TE5', 'MADE IN SPAIN', ''], candidates: [{ brand: 'Silca', reference: 'TE5' }, { brand: 'x' }], confidence: 1.4, cut_sides: 'un' });
+test('identification : textes recto / verso triés en fabricants et références (JSON)', () => {
+  const id = parseIdentification({
+    name: ' TE5 ',
+    brand: 'Tesa',
+    texts: [
+      { text: 'TE5', face: 'recto', kind: 'reference' },
+      { text: 'MADE IN SPAIN', face: 'recto', kind: 'autre' },
+      { text: 'TESA', face: 'verso', kind: 'fabricant' },
+      { text: '', face: 'verso', kind: 'reference' },
+      { text: 'X1', face: 'bidon', kind: 'bidon' },
+    ],
+    candidates: [{ brand: 'Silca', reference: 'TE5' }, { brand: 'JMA', reference: 'TE-5D' }, { brand: 'x' }],
+    confidence: 1.4,
+    cut_sides: 'un',
+  });
   assert.equal(id.name, 'TE5');
   assert.equal(id.confidence, 1);
-  assert.deepEqual(id.stampedText, ['TE5', 'MADE IN SPAIN']);
-  assert.equal(id.candidates.length, 1);
+  assert.deepEqual(id.texts, [
+    { text: 'TE5', face: 'recto', kind: 'reference' },
+    { text: 'MADE IN SPAIN', face: 'recto', kind: 'autre' },
+    { text: 'TESA', face: 'verso', kind: 'fabricant' },
+    { text: 'X1', face: 'recto', kind: 'autre' },
+  ]);
+  assert.deepEqual(id.fabricants, ['TESA', 'Tesa']);
+  assert.deepEqual(id.references, ['TE5', 'TE-5D']);
+  assert.equal(id.candidates.length, 2);
   assert.equal(id.cutSides, 'un');
   const empty = parseIdentification(undefined);
   assert.equal(empty.name, null);
-  assert.equal(empty.confidence, 0);
+  assert.deepEqual(empty.references, []);
 });
 
 test('échelle catalogue : longueur de lame en priorité', () => {
