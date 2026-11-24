@@ -79,3 +79,19 @@ test('échelle cran de butée → pointe : accrochée à l’épaulement (longue
   assert.deepEqual(res.snapped, [true, true]);
   assert.ok(Math.abs(res.lengthPx - 800) < 8, `longueur de lame ${res.lengthPx.toFixed(1)} (800 attendu)`);
 });
+
+test('axes X,Y : axe X parallèle au bas de la clé même si les appuis sont de travers', () => {
+  const { rgb, w, h, toImg } = rotatedKey(30);
+  const seg = segment(rgb, w, h);
+  // Appuis de travers : cran près du bas, pointe près du haut (≈ 4° d'écart avec la lame).
+  const res = scaleFromEnds(seg, toImg(335, 85), toImg(1095, 30), null, 'butee');
+  assert.ok(res);
+  // Direction de la lame dans l'image : 30°.
+  const ang = (Math.atan2(res.u[1], res.u[0]) * 180) / Math.PI;
+  assert.ok(Math.abs(ang - 30) < 0.3, `angle de X ${ang.toFixed(2)}° (30° attendu, parallèle au bas de la clé)`);
+  // Origine et pointe sur le bord bas (y = 100 du repère clé) : même distance au bord.
+  const toKeyY = (p: [number, number]) => { const X = p[0] - 800, Y = p[1] - 600, a = Math.PI / 6; return -X * Math.sin(a) + Y * Math.cos(a) + 50; };
+  assert.ok(Math.abs(toKeyY(res.origin) - 100) < 2.5, `origine à y=${toKeyY(res.origin).toFixed(1)} (bord bas y=100)`);
+  assert.ok(Math.abs(toKeyY(res.tip) - 100) < 2.5, `pointe à y=${toKeyY(res.tip).toFixed(1)} (bord bas y=100)`);
+  assert.ok(Math.abs(res.lengthPx - 800) < 10, `longueur ${res.lengthPx.toFixed(1)}`);
+});

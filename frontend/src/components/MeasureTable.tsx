@@ -1,6 +1,7 @@
 import { Table, TableBody, TableCell, TableHead, TableRow, Typography } from '@mui/material';
-import type { Annotation, Point } from '../types';
+import type { Annotation, Axes, Point } from '../types';
 import { dist } from '../lib/geometry';
+import { depthMm, mm3, positionMm } from '../lib/depth';
 
 interface Props {
   annotations: Annotation[];
@@ -12,10 +13,15 @@ interface Props {
   scaleSource: string;
   /** Perspective connue : photo (px) → plan de la clé (mm). */
   toMm?: ((p: Point) => Point) | null;
+  /** Axes X,Y en mm : position X et profondeur (distance au bas de la clé) de chaque repère. */
+  axes?: Axes | null;
 }
 
-/** Tableau des repères — longueurs en mm (3 décimales). Un appui sélectionne / désélectionne une ligne. */
-export function MeasureTable({ annotations, selected, onSelect, umPerPx, scaleSource, toMm }: Props) {
+/**
+ * Tableau des repères — position X, profondeur (depuis le bas de la clé, le long de Y) et longueur, en mm
+ * (3 décimales). Un appui sélectionne / désélectionne une ligne.
+ */
+export function MeasureTable({ annotations, selected, onSelect, umPerPx, scaleSource, toMm, axes }: Props) {
   const lengthUm = (a: Point, b: Point) => (toMm ? dist(toMm(a), toMm(b)) * 1000 : umPerPx ? dist(a, b) * umPerPx : null);
   if (!annotations.length) {
     return (
@@ -36,6 +42,8 @@ export function MeasureTable({ annotations, selected, onSelect, umPerPx, scaleSo
         <TableHead>
           <TableRow>
             <TableCell align="center">Repère</TableCell>
+            <TableCell align="center">X (mm)</TableCell>
+            <TableCell align="center">Profondeur (mm)</TableCell>
             <TableCell align="center">Longueur (mm)</TableCell>
           </TableRow>
         </TableHead>
@@ -43,6 +51,8 @@ export function MeasureTable({ annotations, selected, onSelect, umPerPx, scaleSo
           {annotations.map(([a, b], i) => (
             <TableRow key={i} hover selected={selected.has(i)} onClick={() => toggle(i)} sx={{ cursor: 'pointer' }}>
               <TableCell align="center">{i + 1}</TableCell>
+              <TableCell align="center">{(() => { const v = positionMm([a, b], axes); return v === null ? '—' : mm3(v); })()}</TableCell>
+              <TableCell align="center">{(() => { const v = depthMm([a, b], axes); return v === null ? '—' : mm3(v); })()}</TableCell>
               <TableCell align="center">
                 {lengthUm(a, b) !== null ? (lengthUm(a, b)! / 1000).toLocaleString('fr-FR', { minimumFractionDigits: 3, maximumFractionDigits: 3 }) : '—'}
               </TableCell>
