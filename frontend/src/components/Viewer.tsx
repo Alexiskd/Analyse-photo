@@ -28,7 +28,7 @@ const AXES_COLOR = '#00b7ff';
 /** Tracé des axes en perspective (désactivé : axes parallèles au bas de la clé dans l'image). */
 const PERSPECTIVE_AXES = false;
 
-/** Croix latine graduée : X le long de la lame (long), Y perpendiculaire (court), graduations en µm (px sans échelle). */
+/** Croix latine graduée : X le long de la lame (long), Y perpendiculaire (court), graduations en mm (px sans échelle). */
 const projectors = new WeakMap<object, (x: number, y: number) => Point>();
 
 function drawAxes(ctx: CanvasRenderingContext2D, view: View, axes: Axes) {
@@ -81,7 +81,7 @@ function drawAxes(ctx: CanvasRenderingContext2D, view: View, axes: Axes) {
     ctx.fillText(label, to[0] + 8 * Math.cos(ang) + 4, to[1] + 8 * Math.sin(ang) + 5);
   };
   // Échelle connue : valeurs affichées en micromètres.
-  const shown = unit === 'px' ? 'px' : 'µm';
+  const shown = unit === 'px' ? 'px' : 'mm';
   arrow(P(x0, 0), P(x1, 0), `X (${shown})`);
   arrow(P(0, y0), P(0, y1), `Y (${shown})`);
   // Graduations : mineures si assez espacées à l'écran, majeures (et valeurs) toutes les 5.
@@ -99,7 +99,7 @@ function drawAxes(ctx: CanvasRenderingContext2D, view: View, axes: Axes) {
       const [a, b] = along === 'x' ? [P(v, -len), P(v, len)] : [P(-len, v), P(len, v)];
       seg(a, b);
       if (major && showLabels) {
-        const value = unit === 'px' ? String(+(k * stepMm).toFixed(2)) : Math.round(k * stepMm * 1000).toLocaleString('fr-FR');
+        const value = unit === 'px' ? String(+(k * stepMm).toFixed(2)) : (+(k * stepMm).toFixed(2)).toLocaleString('fr-FR');
         const t = along === 'x' ? P(v, -16 / s) : P(16 / s, v);
         ctx.fillText(value, t[0] - (along === 'x' ? ctx.measureText(value).width / 2 : -2), t[1] + 4);
       }

@@ -146,14 +146,14 @@ export class ImageStoreService {
    * Échelle tête → pointe : extrémités accrochées à la séparation entre la texture du métal (apprise sur
    * la ligne cliquée) et celle du fond ; repli sur le détourage si la texture ne sépare pas.
    */
-  scaleEnds(id: string, head: Point, tip: Point): ScaleEnds | null {
+  scaleEnds(id: string, head: Point, tip: Point, start: 'tete' | 'butee' = 'tete'): ScaleEnds | null {
     const image = this.get(id);
     const seg = this.segmentation(id);
     const { scale, gray } = workGray(image.rgb, image.width, image.height);
     const channels = workChannels(image.rgb, image.width, image.height, scale);
     const er = eraseBackground(channels, gray);
     const metal = metalAlongLine((seeds) => textureCutFromSeeds(channels, gray, er.bgAt, seeds), gray.width, gray.height, scale, head, tip);
-    const res = scaleFromEnds(seg, head, tip, metal);
+    const res = scaleFromEnds(seg, head, tip, metal, start);
     if (res) res.engine = metal ? 'texture' : 'detourage';
     return res;
   }

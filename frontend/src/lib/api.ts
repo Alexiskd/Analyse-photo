@@ -84,8 +84,9 @@ export function identifyKey(recto: File, verso: File, reference?: string): Promi
 }
 
 /** Échelle tête → pointe : extrémités accrochées à la clé, axe X collé au bord bas. */
-export const scaleEnds = (id: string, head: Point, tip: Point) =>
-  request<KeyFrame & { head: Point; tip: Point; snapped: [boolean, boolean]; engine?: 'texture' | 'detourage' }>(`/api/images/${id}/scale-ends`, json({ head, tip }));
+/** Échelle : 1er appui = tête ('tete') ou cran de butée ('butee'), 2e appui = pointe. */
+export const scaleEnds = (id: string, head: Point, tip: Point, start: 'tete' | 'butee' = 'butee') =>
+  request<KeyFrame & { head: Point; tip: Point; snapped: [boolean, boolean]; engine?: 'texture' | 'detourage' }>(`/api/images/${id}/scale-ends`, json({ head, tip, start }));
 
 export const snapMarker = (id: string, point: Point) =>
   request<{ segment: [Point, Point] }>(`/api/images/${id}/snap`, json({ point }));

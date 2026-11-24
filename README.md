@@ -218,6 +218,12 @@ de points IA passent par l'homographie inverse, et une **vue 3D** (orbitale) mon
 caméra. Limite : l'inclinaison se déduit de la convergence des bords de la lame — peu précise sur une
 photo prise presque à la verticale.
 
+### Échelle : cran de butée → pointe (mm)
+
+L'utilisateur calibre l'échelle sur la **longueur de lame**. Il appuie d'abord sur le **cran de butée** (l'épaulement qui limite l'entrée dans le cylindre), puis sur la **pointe**, et saisit la longueur en mm (préremplie par la longueur de lame du catalogue si la clé a été identifiée).
+- Le 1er appui est accroché à l'épaulement : là où la clé s'élargit nettement (au moins ×1,25 la largeur de lame) en venant de la pointe, près de l'appui. Route : `POST /api/images/:id/scale-ends { head, tip, start: "butee" }`.
+- L'origine se trouve au cran de butée, sur le bord bas de la lame. Les graduations des axes et les **repères sont exprimés en mm** (3 décimales).
+
 ### Échelle posée comme un repère (tête → pointe)
 
 Le bouton **Échelle** fonctionne comme **Repère**. On appuie d'abord sur la **tête** de la clé, puis sur sa **pointe**, puis on saisit la longueur réelle
