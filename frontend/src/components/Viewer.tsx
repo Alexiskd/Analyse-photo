@@ -1,14 +1,17 @@
 import { useEffect, useRef } from 'react';
-import type { AiPoint, Annotation, Axes, Mode, Point, View } from '../types';
+import type { AiPoint, Annotation, Axes, Mode, Placement, Point, View } from '../types';
 import { depthMm, mm3 } from '../lib/depth';
-import { scaleOf, toImage, toScreen, zoomAt } from '../lib/geometry';
+import { placed, scaleOf, toImage, toScreen, zoomAt } from '../lib/geometry';
 import { makeProjector } from '../lib/perspective';
 
 interface Props {
   source: CanvasImageSource | null;
   width: number;
   height: number;
+  /** Vue commune (zoom et déplacement partagés par recto et verso). */
   view: View;
+  /** Placement d'affichage de cette photo (rotation, échelle, centre) ; la photo elle-même n'est jamais modifiée. */
+  place?: Placement | null;
   onViewChange: (v: View) => void;
   onSize: (w: number, h: number) => void;
   onFit: () => void;
@@ -139,7 +142,9 @@ export function Viewer(p: Props) {
     frame.current = null;
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const { source, width, height, view, pts, annotations, annotationStart, axes } = latest.current;
+    const { source, width, height, pts, annotations, annotationStart, axes } = latest.current;
+    // Vue effective de cette photo : vue commune + placement (rotation dents au nord, échelle liée).
+    const view = placed(latest.current.view, latest.current.place);
     const dpr = window.devicePixelRatio || 1;
     const { w, h } = size.current;
     const ctx = canvas.getContext('2d')!;
@@ -150,7 +155,11 @@ export function Viewer(p: Props) {
     const s = scaleOf(view);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = s > 1 ? 'low' : 'high';
-    ctx.drawImage(source, view.offset[0], view.offset[1], width * s, height * s);
+    // Photo complète, à sa taille d'origine, dessinée tournée et mise à l'échelle par la vue (pixels inchangés).
+    const ca = Math.cos(view.angle ?? 0) * s, sa = Math.sin(view.angle ?? 0) * s;
+    ctx.setTransform(dpr * ca, dpr * sa, -dpr * sa, dpr * ca, dpr * view.offset[0], dpr * view.offset[1]);
+    ctx.drawImage(source, 0, 0, width, height);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     if (axes) drawAxes(ctx, view, axes);
 
@@ -326,7 +335,7 @@ export function Viewer(p: Props) {
     drag.current = null;
     if (!d || !p.source || p.mode === 'pan' || d.dragged) return;
     const [x, y] = local(e);
-    const pt = toImage(p.view, x, y);
+    const pt = toImage(placed(p.view, p.place), x, y);
     p.onImageClick(pt, pt[0] >= 0 && pt[0] < p.width && pt[1] >= 0 && pt[1] < p.height);
   };
 

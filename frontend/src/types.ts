@@ -14,6 +14,8 @@ export interface ImageInfo {
 }
 
 export interface LoadedImage extends ImageInfo {
+  /** Placement d'affichage (rotation, échelle, centre) ; absent = photo telle quelle, centrée. */
+  place?: Placement;
   fileName: string;
 }
 
@@ -110,6 +112,19 @@ export interface View {
   base: number;
   zoom: number;
   offset: Point;
+  /** Rotation d'affichage (radians, sens horaire à l'écran). La photo n'est jamais tournée elle-même. */
+  angle?: number;
+}
+
+/**
+ * Placement d'affichage d'une photo dans l'espace commun de la visionneuse (recto et verso partagent la même vue) :
+ * rotation (dents au nord), facteur d'échelle (même taille de clé à l'écran sur les deux faces) et centre de la clé.
+ * Les pixels de la photo ne changent jamais : seul l'affichage (et l'échelle par-dessus) s'adapte.
+ */
+export interface Placement {
+  angle: number;
+  scale: number;
+  center: Point;
 }
 
 export const EMPTY_CALIBRATION: Calibration = {

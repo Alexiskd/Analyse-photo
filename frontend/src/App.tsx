@@ -47,7 +47,7 @@ import SaveAltIcon from '@mui/icons-material/SaveAlt';
 import TuneIcon from '@mui/icons-material/Tune';
 import UndoIcon from '@mui/icons-material/Undo';
 import * as api from './lib/api';
-import { dist, fitView, rotatePoint, toBottomEdge } from './lib/geometry';
+import { dist, fitPlaced, placeOf, toBottomEdge } from './lib/geometry';
 import { makeImageToModel } from './lib/perspective';
 import { buildReport, buildSession, download, readSession, renderAnnotated } from './lib/files';
 import { shrinkPhoto } from './lib/photo';
@@ -210,8 +210,9 @@ export default function App() {
     return canvas;
   }, [bitmap, showOriginal, b, c, showCutout, cutout]);
 
-  const fit = (img: { width: number; height: number } | null = image) => {
-    if (img) setView(fitView(img.width, img.height, canvasSize.current.w, canvasSize.current.h));
+  /** Vue qui montre toute la photo (complète, avec son placement : dents au nord, échelle liée à l'autre face). */
+  const fit = (img: LoadedImage | null = image) => {
+    if (img) setView(fitPlaced(img, canvasSize.current.w, canvasSize.current.h));
   };
 
   const runAnalyze = async (img: LoadedImage | null, cal: Calibration, nAnnotations: number) => {
@@ -237,15 +238,24 @@ export default function App() {
 
   // ---------- Actions (portage 1:1 de la v2.5) ----------
 
-  /** Envoi puis alignement (dents au nord, horizontale) ; image d'origine si pas de clé. */
+  /**
+   * Envoi de la photo, puis placement d'AFFICHAGE : rotation pour mettre les dents au nord, centrée sur la clé.
+   * La photo n'est ni tournée, ni recadrée, ni redimensionnée : elle reste complète et à sa taille d'origine.
+   */
   const uploadAligned = async (file: File): Promise<{ img: LoadedImage; angle: number | null }> => {
     // Photo réduite et recompressée dans le navigateur avant l'envoi (souvent ×5 à ×10 plus légère).
     const uploaded = await api.uploadImage(await shrinkPhoto(file), file.name);
+    const img: LoadedImage = { ...uploaded, fileName: file.name };
     try {
-      const a = await api.alignImage(uploaded.id);
-      return { img: { ...a.image, fileName: file.name }, angle: a.angleDeg };
+      const kf = await api.keyFrame(img);
+      // n (vers les entailles) doit pointer vers le haut de l'écran : angle tel que R(angle)·n = (0, −1).
+      const angle = -Math.PI / 2 - Math.atan2(kf.n[1], kf.n[0]);
+      const mx = (kf.xMin + kf.xMax) / 2, my = (kf.yMin + kf.yMax) / 2;
+      const center: Point = [kf.origin[0] + mx * kf.u[0] + my * kf.n[0], kf.origin[1] + mx * kf.u[1] + my * kf.n[1]];
+      const deg = Math.round(((((angle * 180) / Math.PI) % 360) + 540) % 360 - 180);
+      return { img: { ...img, place: { angle, scale: 1, center } }, angle: deg };
     } catch {
-      return { img: { ...uploaded, fileName: file.name }, angle: null };
+      return { img, angle: null };
     }
   };
 
@@ -266,17 +276,14 @@ export default function App() {
       }
       const snap = async (img: LoadedImage): Promise<FaceSnap> => ({ image: img, calib: EMPTY_CALIBRATION, annotations: [], axes: await pixelAxes(img) });
       const both = { recto: await snap(r.img), verso: await snap(v.img) };
-      // Même échelle : le verso est agrandi / réduit pour que la clé ait la même longueur en pixels.
+      // Même taille de clé à l'écran : le zoom du verso est lié à l'échelle du recto (rapport des longueurs de clé).
+      // Les photos ne sont pas redimensionnées ; seul l'affichage s'adapte.
       const lr = both.recto.axes?.frame.lengthPx, lv = both.verso.axes?.frame.lengthPx;
       let scaleNote = '';
       if (lr && lv && Math.abs(lr / lv - 1) > 0.005) {
-        try {
-          const img = { ...(await api.resizeImage(both.verso.image.id, lr / lv)), fileName: verso.name };
-          both.verso = await snap(img);
-          scaleNote = ` Verso mis à l'échelle du recto (×${(lr / lv).toFixed(3)}).`;
-        } catch {
-          /* échelle différente conservée */
-        }
+        const pl = placeOf(both.verso.image);
+        both.verso = { ...both.verso, image: { ...both.verso.image, place: { ...pl, scale: lr / lv } } };
+        scaleNote = ` Verso affiché à l'échelle du recto (zoom ×${(lr / lv).toFixed(3)}, photo inchangée).`;
       }
       setShowOriginal(false);
       setShowCutout(true);
@@ -286,8 +293,8 @@ export default function App() {
       setFaces(both);
       setFace('recto');
       await loadFace(both.recto);
-      const deg = (a: number | null) => (a === null ? 'non alignée (clé introuvable)' : `tournée de ${a}°`);
-      setInfo(`Recto (${recto.name}, ${deg(r.angle)}) et verso (${verso.name}, ${deg(v.angle)}) analysés : dents au nord, même échelle, zoom commun aux deux photos.${scaleNote}`);
+      const deg = (a: number | null) => (a === null ? 'clé introuvable, affichée telle quelle' : `affichée tournée de ${a}°`);
+      setInfo(`Recto (${recto.name}, ${deg(r.angle)}) et verso (${verso.name}, ${deg(v.angle)}) analysés : photos complètes, dents au nord, même échelle et zoom commun aux deux faces.${scaleNote}`);
     });
 
   const openPhoto = (file: File) =>
@@ -319,7 +326,7 @@ export default function App() {
       setAxes(null);
       setFaces(null);
       fit(img);
-      setInfo(`${file.name} — recto chargé${angle === null ? '' : `, aligné (tournée de ${angle}°)`}. Ajoutez le VERSO (bouton « Verso ») : les deux faces sont toujours analysées ensemble.`);
+      setInfo(`${file.name} — recto chargé, photo complète${angle === null ? '' : `, affichée dents au nord (tournée de ${angle}°)`}. Ajoutez le VERSO (bouton « Verso ») : les deux faces sont toujours analysées ensemble.`);
       setAxes(await pixelAxes(img));
       await runAnalyze(img, EMPTY_CALIBRATION, 0);
     });
@@ -538,34 +545,15 @@ export default function App() {
     }
   };
 
-  const rotate = (clockwise: boolean) =>
-    image &&
-    withBusy(async () => {
-      let rotated;
-      try {
-        rotated = await api.rotateImage(image.id, clockwise);
-      } catch (e) {
-        setInfo(errorText(e));
-        return;
-      }
-      const rp = (p: Point) => rotatePoint(p, image.width, image.height, clockwise);
-      const next: Calibration = {
-        ...calib,
-        pts: mode === 'manual' ? [] : calib.pts.map(rp),
-        autoCenter: calib.autoCenter ? rp(calib.autoCenter) : null,
-      };
-      const nextAnn = annotations.map(([a, b]) => [rp(a), rp(b)] as Annotation);
-      const img = { ...rotated, fileName: image.fileName };
-      setImage(img);
-      setCalib(next);
-      setAnnotations(nextAnn);
-      setAxes(null);
-      setMode('pan');
-      setAnnotationStart(null);
-      fit(img);
-      await runAnalyze(img, next, nextAnn.length);
-      setInfo('Photo tournée de 90°. Repères conservés.');
-    });
+  /** Rotation de 90° de l'AFFICHAGE : la photo, les repères et les axes ne bougent pas dans l'image. */
+  const rotate = (clockwise: boolean) => {
+    if (!image) return;
+    const pl = placeOf(image);
+    const img = { ...image, place: { ...pl, angle: pl.angle + (clockwise ? Math.PI / 2 : -Math.PI / 2) } };
+    setImage(img);
+    fit(img);
+    setInfo('Affichage tourné de 90°. Photo, repères et axes inchangés.');
+  };
 
   const saveAnnotated = () =>
     image &&
@@ -965,6 +953,7 @@ export default function App() {
             width={image?.width ?? 0}
             height={image?.height ?? 0}
             view={view}
+            place={image ? placeOf(image) : null}
             onViewChange={setView}
             onSize={(w, h) => (canvasSize.current = { w, h })}
             onFit={() => fit()}
@@ -987,6 +976,7 @@ export default function App() {
             width={otherSnap.image.width}
             height={otherSnap.image.height}
             view={view}
+            place={placeOf(otherSnap.image)}
             onViewChange={setView}
             onSize={() => undefined}
             onFit={() => fit()}
