@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { AiPoint, Annotation, Axes, Mode, Point, View } from '../types';
+import { depthMm, mm3 } from '../lib/depth';
 import { scaleOf, toImage, toScreen, zoomAt } from '../lib/geometry';
 import { makeProjector } from '../lib/perspective';
 
@@ -184,7 +185,9 @@ export function Viewer(p: Props) {
       ctx.moveTo(x1, y1);
       ctx.lineTo(x2, y2);
       ctx.stroke();
-      ctx.fillText(String(i + 1), x2 + 7, y2 - 2);
+      // Numéro du repère et, si l'échelle est connue, sa profondeur en mm (distance au bas de la clé).
+      const d = depthMm([a, b], axes);
+      ctx.fillText(d === null ? String(i + 1) : `${i + 1} · ${mm3(d)} mm`, x2 + 7, y2 - 2);
     });
     // Nuage de points IA : point + repère horizontal (parallèle à l'axe X du cadre de l'échelle).
     const { aiPoints, aiAxis } = latest.current;

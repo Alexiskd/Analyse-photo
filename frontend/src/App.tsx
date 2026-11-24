@@ -1053,7 +1053,7 @@ export default function App() {
                     onRead={() => void readBitting()}
                   />
                 )}
-                <MeasureTable annotations={annotations} selected={selected} onSelect={setSelected} umPerPx={umPerPx} scaleSource={scaleSource} toMm={toMm} />
+                <MeasureTable annotations={annotations} selected={selected} onSelect={setSelected} umPerPx={umPerPx} scaleSource={scaleSource} toMm={toMm} axes={mmAxes} />
               </>
             )}
           </Box>

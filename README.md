@@ -212,8 +212,12 @@ en mm (préremplie par la longueur de lame du catalogue si la clé a été ident
 - Le 1er appui est accroché à l'épaulement : là où la clé s'élargit nettement (au moins ×1,25 la largeur de lame) en venant
   de la pointe, près de l'appui. Le 2e est accroché à l'extrémité réelle de la pointe. Route :
   `POST /api/images/:id/scale-ends { head, tip, start: "butee" }`.
-- L'axe X suit la lame du cran de butée à la pointe, collé au bord bas (côté opposé aux entailles) ; l'axe Y part vers
-  les entailles. L'origine se trouve au cran de butée. Échelle (mm/px) = longueur saisie ÷ distance cran → pointe en pixels ;
+- L'axe X est **parallèle au bas de la clé** (dos de la lame, côté opposé aux entailles) et collé à lui, quelle que
+  soit la direction des deux appuis : le bord bas est ajusté par moindres carrés sur le Y minimal de la clé, colonne par
+  colonne (entre 10 % et 85 % de la longueur, rejet des colonnes aberrantes), puis le cran et la pointe sont recherchés
+  le long de cette direction. L'axe Y part vers les entailles.
+- **Profondeur des repères en mm** : pour chaque repère, distance de son extrémité la plus haute à l'axe X (bas de la clé),
+  le long de Y, affichée sur la photo à côté du numéro et dans le tableau (colonnes X, Profondeur, Longueur, en mm). L'origine se trouve au cran de butée. Échelle (mm/px) = longueur saisie ÷ distance cran → pointe en pixels ;
   la perspective est recalculée avec cette échelle. Les graduations et les **repères sont exprimés en mm** (3 décimales).
 - Recto / verso : l'autre face est calibrée avec le même rapport de longueur de clé. **Repères → Déplacer l'origine des axes**
   fait glisser le croisement le long de X. Les axes sont enregistrés dans la session et dans le rapport JSON (`axes_xy`).

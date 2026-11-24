@@ -1,9 +1,9 @@
 /**
- * Échelle posée comme un repère : l'utilisateur place la tête puis la pointe de la clé.
+ * Axes X,Y posés comme un repère : l'utilisateur place le cran de butée (ou la tête) puis la pointe de la clé.
  * Chaque appui est accroché à l'extrémité réelle de la clé (point le plus avancé du métal dans
  * la direction tête → pointe, au voisinage de l'appui), c'est-à-dire sur la ligne de séparation entre
- * la texture du métal et celle du fond (moteur de texture appris sur la ligne cliquée). L'axe X va de la tête (0) à la pointe,
- * dans la direction choisie, collé au bord bas de la clé (côté opposé aux entailles).
+ * la texture du métal et celle du fond (moteur de texture appris sur la ligne cliquée). L'axe X va du cran (0) à la pointe,
+ * PARALLÈLE au bord bas de la clé (dos de la lame, côté opposé aux entailles) et collé à lui.
  */
 import { Point } from './analysis.types';
 import { KeyFrame, Segmentation, keyFrame } from './segmentation';
@@ -29,6 +29,8 @@ export function scaleFromEnds(
   metal?: Uint8Array | null,
   /** 'butee' : le 1er appui est le cran de butée (épaulement qui limite l'entrée dans le cylindre). */
   start: 'tete' | 'butee' = 'tete',
+  /** Direction de l'axe X imposée (usage interne : 2e passe, parallèle au bord bas) ; sinon celle des appuis. */
+  dir?: Point,
 ): ScaleEnds | null {
   const base = keyFrame(seg);
   if (!base && !metal) return null;
@@ -36,8 +38,8 @@ export function scaleFromEnds(
   const dy = tipTap[1] - headTap[1];
   const len = Math.hypot(dx, dy);
   if (len < 10) return null;
-  const ux = dx / len;
-  const uy = dy / len;
+  const ux = dir ? dir[0] : dx / len;
+  const uy = dir ? dir[1] : dy / len;
   // Normale orientée comme celle de la clé : du bord bas (dos) vers les entailles.
   let nx = -uy;
   let ny = ux;
@@ -100,32 +102,97 @@ export function scaleFromEnds(
   }
   if (sTip - sHead < 10) return null;
 
-  // Bord bas : Y minimal de la clé entre la tête et la pointe ; haut : Y maximal.
-  let tMin = Infinity, tMax = -Infinity;
-  for (const [s, t] of pts) {
-    if (s < sHead || s > sTip) continue;
-    if (t < tMin) tMin = t;
-    if (t > tMax) tMax = t;
+  // Bord bas (dos de la lame) : droite ajustée sur le Y minimal de la clé, colonne par colonne, entre le cran (ou la
+  // tête) et la pointe. L'axe X est rendu PARALLÈLE à ce bord, quelle que soit la direction des deux appuis.
+  const bottom = fitBottomEdge(pts, sHead, sTip, 1 / seg.scale);
+  const a = bottom?.a ?? 0, b = bottom?.b ?? 0;
+  // Appuis de travers (> 0,05°) : 2e passe dans la direction du bord bas, pour que le cran de butée et la
+  // pointe soient cherchés le long de la lame elle-même.
+  if (!dir && bottom && Math.abs(b) > 1e-3) {
+    const k0 = Math.hypot(1, b);
+    const again = scaleFromEnds(seg, headTap, tipTap, metal, start, [(ux + b * nx) / k0, (uy + b * ny) / k0]);
+    if (again) return again;
   }
-  if (!Number.isFinite(tMin)) { tMin = 0; tMax = 0; }
+  const k = Math.hypot(1, b);
+  // Nouveaux axes : u' le long du bord bas, n' perpendiculaire (toujours vers les entailles).
+  const u2: Point = [(ux + b * nx) / k, (uy + b * ny) / k];
+  const n2: Point = [(nx - b * ux) / k, (ny - b * uy) / k];
+  // Coordonnées dans le nouveau repère (origine : appui « tête »).
+  const sOf = (sv: number, tv: number) => (sv + b * tv) / k;
+  const tOf = (sv: number, tv: number) => (tv - b * sv) / k;
+  // Extrémités ramenées sur le bord bas ; le bord bas est à t' = a / k dans le nouveau repère.
+  const s0 = sOf(sHead, a + b * sHead), s1 = sOf(sTip, a + b * sTip);
+  let tLine = a / k;
+  let tTop = -Infinity;
+  for (const [sv, tv] of pts) {
+    const s2 = sOf(sv, tv);
+    if (s2 < s0 || s2 > s1) continue;
+    const t2 = tOf(sv, tv);
+    if (t2 > tTop) tTop = t2;
+  }
+  if (!bottom) {
+    // Pas de bord exploitable : Y minimal de la clé, comme avant.
+    tLine = Infinity;
+    for (const [sv, tv] of pts) if (sv >= sHead && sv <= sTip && tv < tLine) tLine = tv;
+    if (!Number.isFinite(tLine)) tLine = 0;
+  }
+  if (!Number.isFinite(tTop)) tTop = tLine;
 
-  const at = (s: number, t: number): Point => [headTap[0] + s * ux + t * nx, headTap[1] + s * uy + t * ny];
-  const origin = at(sHead, tMin);
-  const L = sTip - sHead;
+  const at = (sv: number, tv: number): Point => [headTap[0] + sv * u2[0] + tv * n2[0], headTap[1] + sv * u2[1] + tv * n2[1]];
+  const origin = at(s0, tLine);
+  const L = s1 - s0;
   return {
     origin,
-    u: [ux, uy],
-    n: [nx, ny],
+    u: u2,
+    n: n2,
     xMin: 0,
     xMax: L,
     yMin: 0,
-    yMax: tMax - tMin,
+    yMax: tTop - tLine,
     lengthPx: L,
     componentId: base?.componentId ?? 0,
     head: origin,
-    tip: at(sTip, tMin),
+    tip: at(s1, tLine),
     snapped: [headHit, tipHit],
   };
+}
+
+/**
+ * Droite du bord bas de la lame, t = a + b·s, dans le repère des appuis : Y minimal de la clé par colonne de 1 px
+ * (s en pixels de la photo), entre 10 % et 85 % de la longueur (on évite l'épaulement et le biseau de la pointe),
+ * puis moindres carrés avec rejet itératif des colonnes trop éloignées (bavures, ombre résiduelle).
+ * null si moins de 8 colonnes exploitables.
+ */
+export function fitBottomEdge(pts: Array<[number, number]>, sHead: number, sTip: number, bin = 1): { a: number; b: number } | null {
+  const L = sTip - sHead;
+  const lo = sHead + 0.1 * L, hi = sTip - 0.15 * L;
+  const nb = Math.max(1, Math.ceil((hi - lo) / bin));
+  const tMin = new Float64Array(nb).fill(Infinity);
+  for (const [sv, tv] of pts) {
+    if (sv < lo || sv >= hi) continue;
+    const i = Math.min(nb - 1, Math.floor((sv - lo) / bin));
+    if (tv < tMin[i]) tMin[i] = tv;
+  }
+  let S: Array<[number, number]> = [];
+  for (let i = 0; i < nb; i++) if (Number.isFinite(tMin[i])) S.push([lo + (i + 0.5) * bin, tMin[i]]);
+  if (S.length < 8) return null;
+  let a = 0, b = 0;
+  for (let it = 0; it < 4; it++) {
+    const n = S.length;
+    let sx = 0, sy = 0, sxx = 0, sxy = 0;
+    for (const [x, y] of S) { sx += x; sy += y; sxx += x * x; sxy += x * y; }
+    const den = n * sxx - sx * sx;
+    if (Math.abs(den) < 1e-9) return null;
+    b = (n * sxy - sx * sy) / den;
+    a = (sy - b * sx) / n;
+    const r = S.map(([x, y]) => Math.abs(y - (a + b * x)));
+    const med = [...r].sort((p, q) => p - q)[r.length >> 1];
+    const lim = Math.max(1.5 * bin, 3 * med);
+    const kept = S.filter((_, j) => r[j] <= lim);
+    if (kept.length === S.length || kept.length < 8) break;
+    S = kept;
+  }
+  return { a, b };
 }
 
 /**
