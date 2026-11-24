@@ -35,6 +35,7 @@ niveaux de gris, variance du Laplacien, médian 5×5, réduction INTER_AREA, Can
 | GET | `/api/images/:id/blank[?mmPerPx=]` | **Ébauche** de la clé plate : dimensions (px et mm), contour, repère X,Y, échelle |
 | GET | `/api/images/:id/blank/png` | Ébauche détourée, recadrée sur la clé (PNG transparent) |
 | POST | `/api/images/:id/ai-markers` | Repères IA : un segment par entaille de la clé plate (API Claude) |
+| POST | `/api/images/:id/resize` | `{ factor }` : mise à l'échelle (recto et verso à la même échelle) |
 | POST | `/api/images/:id/align` | Tête à l'ouest, pointe à l'est, lame horizontale ; image recadrée autour de la clé |
 | POST | `/api/images/:id/scale-ends` | Échelle posée comme un repère : tête et pointe de la clé → axe X collé au bord bas |
 | GET | `/api/images/:id/ndarray?pixels=400` | Photo réduite en tableau équivalent numpy JSON `{shape: [h, w, 3], dtype, data}` |
@@ -63,7 +64,10 @@ Chaque photo est :
 2. **alignée** avec `POST /api/images/:id/align` (`align.ts`) : rotation à angle libre sans miroir (le recto reste un recto) pour mettre la **tête à l'ouest** et la **pointe à l'est**, lame horizontale, puis recadrage autour de la clé (marge de 20 % de sa longueur) ;
 3. analysée de nouveau sur l'image alignée : détourage, repère X,Y, rapport.
 
-On passe de l'une à l'autre avec **Recto / Verso**.
+4. **mise à la même échelle** : le verso est agrandi ou réduit (`POST /api/images/:id/resize { factor }`) pour que la clé y ait la même longueur en pixels que sur le recto.
+
+**Affichage simultané** : le recto est en haut, le verso en bas, avec le **même zoom et le même déplacement**. Zoomer ou glisser l'un déplace l'autre, et le zoom reste fixe quand on change de face.
+Les outils agissent sur la face active (cadre bleu). On change de face avec la pastille Recto / Verso, un double-clic ou les boutons.
 
 ### Découpage par trois filtres : IA, texture, palette
 

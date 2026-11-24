@@ -37,3 +37,24 @@ for (const [deg, headRight] of [[35, false], [-120, true], [90, false], [170, tr
     assert.ok(res.width < 1400 && res.height < 600, `taille ${res.width}×${res.height}`);
   });
 }
+
+test('recto / verso : alignement puis mise à la même échelle (même longueur de clé en pixels)', async () => {
+  const sharp = (await import('sharp')).default;
+  const { ImageStoreService } = await import('../src/analysis/image-store.service');
+  const store = new ImageStoreService();
+  const png = async (deg: number, headRight: boolean, k: number) => {
+    const { rgb, w, h } = photo(deg, headRight);
+    return sharp(Buffer.from(rgb), { raw: { width: w, height: h, channels: 3 } }).resize(Math.round(w * k), Math.round(h * k)).png().toBuffer();
+  };
+  const recto = await store.add(await png(20, false, 1));
+  const verso = await store.add(await png(-150, true, 0.8)); // photo prise de plus loin
+  store.align(recto.id);
+  store.align(verso.id);
+  const lr = keyFrame(store.segmentation(recto.id))!.lengthPx;
+  const lv = keyFrame(store.segmentation(verso.id))!.lengthPx;
+  assert.ok(Math.abs(lv / lr - 0.8) < 0.03, `rapport avant ${lv / lr}`);
+  await store.resize(verso.id, lr / lv);
+  const fv = keyFrame(store.segmentation(verso.id))!;
+  assert.ok(Math.abs(fv.lengthPx - lr) < 10, `verso ${fv.lengthPx.toFixed(1)} / recto ${lr.toFixed(1)}`);
+  assert.ok(fv.u[0] > 0.999, 'verso : tête à l’ouest');
+});

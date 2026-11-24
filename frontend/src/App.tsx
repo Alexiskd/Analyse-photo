@@ -100,6 +100,8 @@ export default function App() {
   const [snapToEdge, setSnapToEdge] = useState(true);
   const [showCutout, setShowCutout] = useState(false);
   const [cutout, setCutout] = useState<ImageBitmap | null>(null);
+  // Autre face (recto / verso) affichée en même temps, même zoom.
+  const [otherBitmap, setOtherBitmap] = useState<ImageBitmap | null>(null);
   const [axes, setAxes] = useState<Axes | null>(null);
   const [axesDialog, setAxesDialog] = useState(false);
   // Palette couleur (clé / ombre / fond) et suppression de l'ombre (booléen).
@@ -169,6 +171,23 @@ export default function App() {
       cancelled = true;
     };
   }, [image?.id, image?.version, showCutout]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Autre face : photo (ou clé détourée) chargée pour l'affichage simultané recto / verso.
+  const otherFace: Face = face === 'recto' ? 'verso' : 'recto';
+  const otherSnap = faces ? faces[otherFace] : null;
+  useEffect(() => {
+    setOtherBitmap(null);
+    if (!otherSnap) return;
+    let cancelled = false;
+    fetch(showCutout ? api.cutoutUrl(otherSnap.image) : api.imageUrl(otherSnap.image))
+      .then((r) => (r.ok ? r.blob() : Promise.reject(new Error('Autre face indisponible'))))
+      .then((b) => createImageBitmap(b))
+      .then((bmp) => !cancelled && setOtherBitmap(bmp))
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [otherSnap?.image.id, otherSnap?.image.version, showCutout]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Réglages visuels appliqués à l'affichage seulement : pixel × contraste + luminosité.
   const b = useDeferredValue(brightness);
@@ -247,6 +266,18 @@ export default function App() {
       }
       const snap = async (img: LoadedImage): Promise<FaceSnap> => ({ image: img, calib: EMPTY_CALIBRATION, annotations: [], axes: await pixelAxes(img) });
       const both = { recto: await snap(r.img), verso: await snap(v.img) };
+      // Même échelle : le verso est agrandi / réduit pour que la clé ait la même longueur en pixels.
+      const lr = both.recto.axes?.frame.lengthPx, lv = both.verso.axes?.frame.lengthPx;
+      let scaleNote = '';
+      if (lr && lv && Math.abs(lr / lv - 1) > 0.005) {
+        try {
+          const img = { ...(await api.resizeImage(both.verso.image.id, lr / lv)), fileName: verso.name };
+          both.verso = await snap(img);
+          scaleNote = ` Verso mis à l'échelle du recto (×${(lr / lv).toFixed(3)}).`;
+        } catch {
+          /* échelle différente conservée */
+        }
+      }
       setShowOriginal(false);
       setShowCutout(true);
       setBrightness(0);
@@ -257,7 +288,7 @@ export default function App() {
       setFace('recto');
       await loadFace(both.recto);
       const deg = (a: number | null) => (a === null ? 'non alignée (clé introuvable)' : `tournée de ${a}°`);
-      setInfo(`Recto (${recto.name}, ${deg(r.angle)}) et verso (${verso.name}, ${deg(v.angle)}) analysés : tête à l'ouest, pointe à l'est. Boutons Recto / Verso pour basculer.`);
+      setInfo(`Recto (${recto.name}, ${deg(r.angle)}) et verso (${verso.name}, ${deg(v.angle)}) analysés : tête à l'ouest, pointe à l'est, même échelle, zoom commun aux deux photos.${scaleNote}`);
     });
 
   const openPhoto = (file: File) =>
@@ -306,7 +337,7 @@ export default function App() {
   };
 
   /** Charge une face (photo + calibration + repères + axes) dans la visionneuse. */
-  const loadFace = async (snap: FaceSnap) => {
+  const loadFace = async (snap: FaceSnap, keepView = false) => {
     setImage(snap.image);
     setAiCloud(snap.aiCloud ?? null);
     setCalib(snap.calib);
@@ -315,7 +346,8 @@ export default function App() {
     setSelected(new Set());
     setMode('pan');
     setAnnotationStart(null);
-    fit(snap.image);
+    // Recto et verso à la même échelle : le zoom reste fixe quand on change de face.
+    if (!keepView) fit(snap.image);
     await runAnalyze(snap.image, snap.calib, snap.annotations.length);
   };
 
@@ -325,7 +357,7 @@ export default function App() {
     const saved = { ...faces, [face]: { image, calib, annotations, axes, aiCloud } };
     setFaces(saved);
     setFace(target);
-    void withBusy(() => loadFace(saved[target]));
+    void withBusy(() => loadFace(saved[target], true));
   };
 
   /**
@@ -1016,24 +1048,71 @@ export default function App() {
       </Box>
 
       <Box sx={{ position: 'relative', flex: 1, display: 'flex', flexDirection: 'column', minHeight: 180 }}>
-      <Viewer
-        source={source}
-        width={image?.width ?? 0}
-        height={image?.height ?? 0}
-        view={view}
-        onViewChange={setView}
-        onSize={(w, h) => (canvasSize.current = { w, h })}
-        onFit={() => fit()}
-        mode={mode}
-        pts={calib.pts}
-        annotations={annotations}
-        annotationStart={annotationStart}
-        axes={axes}
-        aiPoints={aiCloud?.points}
-        aiAxis={aiCloud?.frame?.u ?? axes?.frame.u ?? null}
-        onImageClick={onImageClick}
-        compact={mobile}
-      />
+      {(() => {
+        const main = (
+          <Viewer
+            source={source}
+            width={image?.width ?? 0}
+            height={image?.height ?? 0}
+            view={view}
+            onViewChange={setView}
+            onSize={(w, h) => (canvasSize.current = { w, h })}
+            onFit={() => fit()}
+            mode={mode}
+            pts={calib.pts}
+            annotations={annotations}
+            annotationStart={annotationStart}
+            axes={axes}
+            aiPoints={aiCloud?.points}
+            aiAxis={aiCloud?.frame?.u ?? axes?.frame.u ?? null}
+            onImageClick={onImageClick}
+            compact={mobile}
+          />
+        );
+        if (!faces || !otherSnap) return main;
+        // Recto et verso affichés ensemble (recto en haut), même échelle et MÊME ZOOM : déplacer ou
+        // zoomer l'une déplace l'autre. Les outils agissent sur la face active (cadre bleu).
+        const other = (
+          <Viewer
+            source={otherBitmap}
+            width={otherSnap.image.width}
+            height={otherSnap.image.height}
+            view={view}
+            onViewChange={setView}
+            onSize={() => undefined}
+            onFit={() => fit()}
+            mode="pan"
+            pts={[]}
+            annotations={otherSnap.annotations}
+            annotationStart={null}
+            axes={otherSnap.axes}
+            onImageClick={() => undefined}
+            compact={mobile}
+          />
+        );
+        const pane = (f: Face, node: ReactNode) => (
+          <Box
+            key={f}
+            onDoubleClick={() => f !== face && switchFace(f)}
+            sx={{ position: 'relative', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', border: 2, borderColor: f === face ? 'primary.main' : 'transparent', borderRadius: 1 }}
+          >
+            {node}
+            <Chip
+              size="small"
+              label={f === 'recto' ? 'Recto' : 'Verso'}
+              color={f === face ? 'primary' : 'default'}
+              onClick={() => f !== face && switchFace(f)}
+              sx={{ position: 'absolute', top: 6, right: 6, zIndex: 2 }}
+            />
+          </Box>
+        );
+        return (
+          <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 0.5, minHeight: 0 }}>
+            {pane('recto', face === 'recto' ? main : other)}
+            {pane('verso', face === 'verso' ? main : other)}
+          </Box>
+        );
+      })()}
         {show3d && mmAxes?.pose && <Pose3DView pose={mmAxes.pose} onClose={() => setShow3d(false)} />}
       </Box>
 

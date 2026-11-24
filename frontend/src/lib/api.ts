@@ -30,6 +30,9 @@ export function uploadImage(file: Blob, name = 'photo.png'): Promise<ImageInfo> 
   return request<ImageInfo>('/api/images', { method: 'POST', body: form });
 }
 
+/** Mise à l'échelle (recto et verso à la même échelle à l'écran). */
+export const resizeImage = (id: string, factor: number) => request<ImageInfo>(`/api/images/${id}/resize`, json({ factor }));
+
 /** Alignement : tête à l'ouest, pointe à l'est, lame horizontale ; image recadrée autour de la clé. */
 export const alignImage = (id: string) => request<{ image: ImageInfo; angleDeg: number }>(`/api/images/${id}/align`, json({}));
 
