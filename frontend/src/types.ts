@@ -6,6 +6,8 @@ export interface ImageInfo {
   width: number;
   height: number;
   version: number;
+  /** Arrière-plan : retiré par IA (rembg) dès le chargement, ou détourage local sans IA. */
+  background?: 'removed-ai' | 'local';
 }
 
 export interface LoadedImage extends ImageInfo {

@@ -2,7 +2,8 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { randomUUID } from 'node:crypto';
 import sharp from 'sharp';
 import { Gray, glareAndDark, laplacianVariance, rgbToGray } from './vision';
-import { Segmentation, alphaMask, segment } from './segmentation';
+import { Segmentation, alphaMask, segment, segmentFromAlpha } from './segmentation';
+import { removeBackground, rotateMask } from './background-removal';
 import { GlobalStats } from './analysis.logic';
 import { ImageInfo } from './analysis.types';
 
@@ -22,6 +23,8 @@ interface StoredImage {
   gray?: Gray;
   stats?: GlobalStats;
   seg?: Segmentation;
+  /** Masque alpha IA (rembg), aux dimensions de la photo ; absent = détourage local. */
+  alpha?: Uint8Array;
 }
 
 /** Stockage en mémoire des photos décodées (RGB brut), limité aux plus récentes. */
@@ -57,6 +60,8 @@ export class ImageStoreService {
       version: 1,
       touched: Date.now(),
     };
+    // Arrière-plan retiré automatiquement dès le chargement (rembg, comme remove.bg).
+    image.alpha = (await removeBackground(image.rgb, image.width, image.height)) ?? undefined;
     this.images.set(image.id, image);
     this.evict();
     return this.info(image);
@@ -70,7 +75,13 @@ export class ImageStoreService {
   }
 
   info(image: StoredImage): ImageInfo {
-    return { id: image.id, width: image.width, height: image.height, version: image.version };
+    return {
+      id: image.id,
+      width: image.width,
+      height: image.height,
+      version: image.version,
+      background: image.alpha ? 'removed-ai' : 'local',
+    };
   }
 
   gray(id: string): Gray {
@@ -102,6 +113,10 @@ export class ImageStoreService {
   /** Détourage de la clé (calculé une fois par photo). */
   segmentation(id: string): Segmentation {
     const image = this.get(id);
+    if (!image.seg && image.alpha) {
+      const ai = segmentFromAlpha(image.alpha, image.width, image.height);
+      if (ai.components.length) image.seg = ai;
+    }
     image.seg ??= segment(image.rgb, image.width, image.height);
     return image.seg;
   }
@@ -110,7 +125,10 @@ export class ImageStoreService {
   async cutout(id: string, crop?: [number, number, number, number]): Promise<Buffer> {
     const image = this.get(id);
     const seg = this.segmentation(id);
-    const alpha = await sharp(Buffer.from(alphaMask(seg)), { raw: { width: seg.width, height: seg.height, channels: 1 } })
+    // Masque IA : bords adoucis comme remove.bg ; sinon masque local (0/255) agrandi.
+    const alpha = image.alpha
+      ? Buffer.from(image.alpha.buffer, image.alpha.byteOffset, image.alpha.length)
+      : await sharp(Buffer.from(alphaMask(seg)), { raw: { width: seg.width, height: seg.height, channels: 1 } })
       .resize(image.width, image.height, { fit: 'fill', kernel: 'linear' })
       .extractChannel(0) // sharp renvoie sinon 3 canaux : le masque alpha doit n'en avoir qu'un
       .raw()
@@ -149,14 +167,15 @@ export class ImageStoreService {
         out[d + 2] = rgb[s + 2];
       }
     }
-    Object.assign(image, { rgb: out, width: h, height: w, version: image.version + 1 });
+    const alpha = image.alpha ? rotateMask(image.alpha, w, h, clockwise) : undefined;
+    Object.assign(image, { rgb: out, width: h, height: w, version: image.version + 1, alpha });
     image.gray = image.stats = image.seg = undefined;
     return this.info(image);
   }
 
   private bytes(): number {
     let total = 0;
-    for (const img of this.images.values()) total += img.rgb.length + (img.gray?.data.length ?? 0);
+    for (const img of this.images.values()) total += img.rgb.length + (img.gray?.data.length ?? 0) + (img.alpha?.length ?? 0);
     return total;
   }
 

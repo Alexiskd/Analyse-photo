@@ -38,6 +38,18 @@ niveaux de gris, variance du Laplacien, médian 5×5, réduction INTER_AREA, Can
 | POST | `/api/images/:id/scale-ends` | Échelle posée comme un repère : tête et pointe de la clé → axe X collé au bord bas |
 | GET | `/api/images/:id/bitting` | Code de taille : profondeur et niveau de chaque coupe (sans IA) |
 
+### Suppression automatique de l'arrière-plan (rembg)
+
+Dès qu'une photo est envoyée (`POST /api/images` ou `/api/measure`), l'arrière-plan est retiré
+automatiquement par IA, comme sur remove.bg, avec [rembg](https://github.com/danielgatis/rembg) (licence MIT).
+Le masque obtenu sert au détourage, à l'ébauche, aux repères et au code de taille ; l'interface affiche
+directement la clé détourée. `ImageInfo.background` vaut `removed-ai` (rembg) ou `local` (détourage sans IA,
+utilisé si rembg n'est pas configuré ou ne répond pas).
+
+rembg tourne dans un service séparé (`rembg/Dockerfile`) : sur Render, créer un Web Service Docker avec
+**Root Directory = `rembg`**, puis renseigner `REMBG_URL` sur le service principal.
+Le modèle `isnet-general-use` demande environ 1 Go de RAM : sur l'offre gratuite (512 Mo), utiliser `REMBG_MODEL=u2netp`.
+
 ### Contour de la clé et repères accrochés (sans IA)
 
 Le fond est supprimé automatiquement (`backend/src/analysis/segmentation.ts`) : contours nets (Canny)
@@ -196,6 +208,9 @@ Variables d'environnement du serveur :
 | `MAX_IMAGE_EDGE` | 3000 | Côté le plus long conservé ; les photos plus grandes sont réduites à l'ouverture |
 | `MAX_IMAGES` | 12 | Nombre de photos gardées en mémoire |
 | `MAX_STORE_MB` | 120 | Budget mémoire des photos ; les plus anciennes sont retirées au-delà |
+| `REMBG_URL` | — | Adresse du service rembg (ex. `https://analyse-photo-rembg.onrender.com`) ; vide = détourage local |
+| `REMBG_MODEL` | `isnet-general-use` | Modèle rembg (`u2netp` pour 512 Mo de RAM, `birefnet-general` pour la meilleure qualité) |
+| `REMBG_TIMEOUT_MS` | `60000` | Délai maximal de réponse de rembg |
 | `MALLOC_ARENA_MAX` | — | À fixer à `2` sur Render (limite la fragmentation mémoire de sharp/libvips) |
 
 ## Lancer
