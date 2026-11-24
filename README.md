@@ -77,7 +77,7 @@ message), `dimensions` (longueur, lame, tête en px et mm), `frame` (axes X,Y), 
 Dès l'ouverture d'une photo, le repère X,Y est posé sur la clé détourée et gradué en **pixels** de l'image
 (le plan de l'image est toujours en pixels). L'axe X est **collé au bord bas de la clé**, selon son
 orientation : droite parallèle à la lame qui touche le point le plus bas de toute la clé (côté opposé aux
-entailles). Les graduations passent en **mm** dès qu'une échelle est connue (catalogue ou saisie), en
+entailles). Les graduations passent en **µm** dès qu'une échelle est connue (catalogue ou saisie), en
 perspective si la position de la caméra est calculée.
 
 ### Identification recto / verso et calibrage X,Y automatique
@@ -133,7 +133,7 @@ Le bouton **Échelle** fonctionne comme **Repère**. On appuie d'abord sur la **
 ### Axes X,Y (croix latine)
 
 Le bouton **X,Y** demande la **dimension de la clé** (longueur totale, tête → pointe, en mm) et l'**échelle**
-(pas des graduations, en mm), puis trace une croix latine graduée sur la clé détourée, pour toute clé plate et toute orientation :
+(pas des graduations, en µm), puis trace une croix latine graduée sur la clé détourée, pour toute clé plate et toute orientation :
 X le long du dos rectiligne de la lame (ou de son axe central pour une clé réversible), orienté vers la
 pointe (la tête est l'extrémité la plus large) ; Y perpendiculaire, orienté vers les entailles, croisant X
 à l'épaulement détecté (là où la largeur passe de celle de la lame à celle de la tête ; au tiers de la

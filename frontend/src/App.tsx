@@ -566,7 +566,7 @@ export default function App() {
           }
         }
         setInfo(
-          `Axes X,Y : clé de ${keyLengthMm} mm = ${frame.lengthPx.toFixed(1)} px ; graduations tous les ${stepMm} mm. ` +
+          `Axes X,Y : clé de ${keyLengthMm} mm = ${frame.lengthPx.toFixed(1)} px ; graduations tous les ${Math.round(stepMm * 1000).toLocaleString('fr-FR')} µm. ` +
             (pose
               ? `Perspective : caméra à ${pose.distanceMm} mm, inclinée de ${pose.tiltDeg}° (focale supposée ${pose.intrinsics.focal35} mm éq. 24×36).`
               : 'Perspective non calculable : échelle uniforme (indicative).'),
