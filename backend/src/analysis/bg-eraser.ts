@@ -105,6 +105,101 @@ export function backgroundModel(R: Uint8Array, G: Uint8Array, B: Uint8Array, w: 
   };
 }
 
+/**
+ * Modèle de fond LOCAL : couleur médiane par tuile, tuiles « fond » = même teinte que le fond global et
+ * luminosité proche de la médiane de leurs voisines (7×7 tuiles) ; les autres tuiles (clé, objets)
+ * prennent la couleur des tuiles de fond voisines. Interpolation bilinéaire entre centres de tuiles.
+ * Suit les reflets et dégradés forts (fond brillant, similicuir) qu'une surface quadratique ne suit pas.
+ * Renvoie aussi le masque des tuiles de fond (pour les statistiques du fond).
+ */
+export function localBackgroundModel(R: Uint8Array, G: Uint8Array, B: Uint8Array, w: number, h: number) {
+  const tile = Math.max(8, Math.round(Math.min(w, h) / 24));
+  const gw = Math.max(1, Math.floor(w / tile)), gh = Math.max(1, Math.floor(h / tile));
+  const med = (v: number[]) => (v.length ? [...v].sort((a, b) => a - b)[v.length >> 1] : 0);
+  const C: Array<[number, number, number]> = [];
+  for (let ty = 0; ty < gh; ty++) for (let tx = 0; tx < gw; tx++) {
+    const r: number[] = [], g: number[] = [], b: number[] = [];
+    for (let y = ty * tile; y < (ty + 1) * tile; y += 2) for (let x = tx * tile; x < (tx + 1) * tile; x += 2) {
+      const i = y * w + x;
+      r.push(R[i]); g.push(G[i]); b.push(B[i]);
+    }
+    C.push([med(r), med(g), med(b)]);
+  }
+  const lum = (c: number[]) => c[0] + c[1] + c[2] + 1;
+  const chroma = (c: number[]) => [c[0] / lum(c), c[1] / lum(c), c[2] / lum(c)];
+  // Teinte du fond : médiane des tuiles (le fond est majoritaire).
+  const ch = C.map(chroma);
+  const gc = [0, 1, 2].map((k) => med(ch.map((c) => c[k])));
+  // Reflet proche de la saturation : un canal plafonne à 255 avant les autres, la teinte dérive (tolérance doublée).
+  const cand = ch.map((c, k) => Math.abs(c[0] - gc[0]) + Math.abs(c[1] - gc[1]) + Math.abs(c[2] - gc[2]) < (Math.max(...C[k]) >= 170 ? 0.08 : 0.04));
+  // Départ : tuiles de la teinte du fond, proches de la luminosité médiane ET de leurs voisines (graines sûres).
+  const gl = med(C.map(lum));
+  let isBg = cand.map((c, k) => c && Math.abs(lum(C[k]) / gl - 1) < 0.2);
+  // Croissance tuile par tuile : une tuile rejoint le fond si une voisine directe de fond a presque la
+  // même luminosité (±12 %) — un dégradé ou un reflet est suivi pas à pas, la rupture nette de la clé
+  // (ou une tuile à moitié couverte par la clé) arrête la croissance.
+  for (let it = 0; it < gw + gh; it++) {
+    let changed = false;
+    const next = isBg.slice();
+    for (let ty = 0; ty < gh; ty++) for (let tx = 0; tx < gw; tx++) {
+      const k = ty * gw + tx;
+      if (isBg[k] || !cand[k]) continue;
+      for (let dy = -1; dy <= 1 && !next[k]; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const yy = ty + dy, xx = tx + dx;
+        if ((!dx && !dy) || yy < 0 || xx < 0 || yy >= gh || xx >= gw) continue;
+        const j = yy * gw + xx;
+        if (isBg[j] && Math.abs(lum(C[k]) / lum(C[j]) - 1) < 0.12) { next[k] = true; changed = true; break; }
+      }
+    }
+    isBg = next;
+    if (!changed) break;
+  }
+  if (!isBg.some(Boolean)) isBg = cand.some(Boolean) ? cand : C.map(() => true);
+  // Valeur de fond par tuile : la sienne, sinon médiane des tuiles de fond voisines (rayon croissant).
+  const V: Array<[number, number, number]> = C.map((c, k) => {
+    if (isBg[k]) return c;
+    const tx = k % gw, ty = (k - tx) / gw;
+    for (let rad = 1; rad <= Math.max(gw, gh); rad++) {
+      const r: number[] = [], g: number[] = [], b: number[] = [];
+      for (let dy = -rad; dy <= rad; dy++) for (let dx = -rad; dx <= rad; dx++) {
+        const yy = ty + dy, xx = tx + dx;
+        if (yy < 0 || xx < 0 || yy >= gh || xx >= gw || !isBg[yy * gw + xx]) continue;
+        const c2 = C[yy * gw + xx];
+        r.push(c2[0]); g.push(c2[1]); b.push(c2[2]);
+      }
+      if (r.length >= 3 || (r.length && rad > 3)) return [med(r), med(g), med(b)];
+    }
+    return c;
+  });
+  const model = (x: number, y: number): [number, number, number] => {
+    const fx = Math.min(gw - 1, Math.max(0, x / tile - 0.5)), fy = Math.min(gh - 1, Math.max(0, y / tile - 0.5));
+    const x0 = Math.floor(fx), y0 = Math.floor(fy), x1 = Math.min(gw - 1, x0 + 1), y1 = Math.min(gh - 1, y0 + 1);
+    const ax = fx - x0, ay = fy - y0;
+    const a = V[y0 * gw + x0], b = V[y0 * gw + x1], c = V[y1 * gw + x0], d = V[y1 * gw + x1];
+    return [0, 1, 2].map((k) => (a[k] * (1 - ax) + b[k] * ax) * (1 - ay) + (c[k] * (1 - ax) + d[k] * ax) * ay) as [number, number, number];
+  };
+  // Affinage : la médiane d'une tuile en partie couverte par la clé est tirée vers le métal. On la
+  // recalcule sur les seuls pixels proches du modèle (±15 %), deux fois.
+  for (let pass = 0; pass < 2; pass++) {
+    const nextV = V.map((v) => v.slice() as [number, number, number]);
+    for (let ty = 0; ty < gh; ty++) for (let tx = 0; tx < gw; tx++) {
+      const r: number[] = [], g: number[] = [], b: number[] = [];
+      let total = 0;
+      for (let y = ty * tile; y < (ty + 1) * tile; y += 2) for (let x = tx * tile; x < (tx + 1) * tile; x += 2) {
+        total++;
+        const i = y * w + x;
+        const e = model(x, y);
+        if (Math.abs((R[i] + G[i] + B[i] + 1) / (e[0] + e[1] + e[2] + 1) - 1) > 0.15) continue;
+        r.push(R[i]); g.push(G[i]); b.push(B[i]);
+      }
+      if (r.length >= total * 0.25) nextV[ty * gw + tx] = [med(r), med(g), med(b)];
+    }
+    for (let k = 0; k < V.length; k++) V[k] = nextV[k];
+  }
+  const bgTile = (x: number, y: number) => isBg[Math.min(gh - 1, Math.floor(y / tile)) * gw + Math.min(gw - 1, Math.floor(x / tile))];
+  return { model, bgTile, tile, gw, gh, isBg };
+}
+
 /** Morphologie carrée (rayon r), séparable : dilatation (max) ou érosion (min). */
 function morph(src: Uint8Array, w: number, h: number, r: number, dilate: boolean): Uint8Array {
   const tmp = new Uint8Array(w * h);
@@ -182,10 +277,8 @@ export function eraseBackground(
   const n = w * h;
   const gray = medianBlur5(grayWork);
   const edges = canny(gray, 40, 100, sobel(gray));
-  const bg = backgroundModel(R, G, B, w, h);
+  const { model: bg, tile, gw, gh, isBg } = localBackgroundModel(R, G, B, w, h);
   const chromaT = opts.chroma ?? 0.065;
-  const brighterT = opts.brighter ?? 1.1;
-  const textureT = opts.texture ?? 6;
 
   // Écart-type local (rayon 2) du gris, par images intégrales.
   const I1 = new Float64Array((w + 1) * (h + 1)), I2 = new Float64Array((w + 1) * (h + 1));
@@ -207,6 +300,62 @@ export function eraseBackground(
     return Math.sqrt(Math.max(0, s2 / k - m * m));
   };
 
+  // Seuils LOCAUX adaptés au fond (par tuile de fond) : un fond granuleux ou brillant (similicuir noir,
+  // reflet) varie beaucoup plus qu'un papier blanc, et son grain est plus marqué dans les zones éclairées.
+  // Par tuile : 90e centile de l'écart au modèle et de la texture des pixels de fond (métal exclu).
+  const q = (v: number[], p: number) => (v.length ? [...v].sort((a, b) => a - b)[Math.floor((v.length - 1) * p)] : NaN);
+  const devT = new Float64Array(gw * gh).fill(NaN), texT = new Float64Array(gw * gh).fill(NaN);
+  for (let ty = 0; ty < gh; ty++) for (let tx = 0; tx < gw; tx++) {
+    const k = ty * gw + tx;
+    // Tuiles de fond entourées de fond seulement : celles qui touchent la clé contiennent du métal.
+    let inner = isBg[k];
+    for (let dy = -1; dy <= 1 && inner; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const yy = ty + dy, xx = tx + dx;
+      if (yy >= 0 && xx >= 0 && yy < gh && xx < gw && !isBg[yy * gw + xx]) { inner = false; break; }
+    }
+    if (!inner) continue;
+    const dv: number[] = [], tv: number[] = [];
+    for (let y = ty * tile; y < (ty + 1) * tile; y += 2) for (let x = tx * tile; x < (tx + 1) * tile; x += 2) {
+      const i = y * w + x;
+      const e = bg(x, y);
+      const le = e[0] + e[1] + e[2] + 1, lp = R[i] + G[i] + B[i] + 1;
+      const d = Math.abs(lp / le - 1);
+      const dc = Math.abs(R[i] / lp - e[0] / le) + Math.abs(G[i] / lp - e[1] / le) + Math.abs(B[i] / lp - e[2] / le);
+      if (d > 0.5 || dc > 0.04) continue;
+      dv.push(d);
+      tv.push(sd(x, y));
+    }
+    if (dv.length >= 8) { devT[k] = q(dv, 0.9); texT[k] = q(tv, 0.9); }
+  }
+  // Tuiles sans mesure (clé, objets) : médiane des tuiles mesurées voisines, sinon globale.
+  const fill = (arr: Float64Array) => {
+    const all = Array.from(arr).filter(Number.isFinite);
+    const glob = all.length ? q(all, 0.5) : 0;
+    const out = Float64Array.from(arr);
+    for (let k = 0; k < arr.length; k++) {
+      if (Number.isFinite(arr[k])) continue;
+      const tx = k % gw, ty = (k - tx) / gw;
+      let v = NaN;
+      for (let rad = 1; rad <= 4 && !Number.isFinite(v); rad++) {
+        const near: number[] = [];
+        for (let dy = -rad; dy <= rad; dy++) for (let dx = -rad; dx <= rad; dx++) {
+          const yy = ty + dy, xx = tx + dx;
+          if (yy >= 0 && xx >= 0 && yy < gh && xx < gw && Number.isFinite(arr[yy * gw + xx])) near.push(arr[yy * gw + xx]);
+        }
+        if (near.length) v = q(near, 0.5);
+      }
+      out[k] = Number.isFinite(v) ? v : glob;
+    }
+    return out;
+  };
+  const devL = fill(devT), texL = fill(texT);
+  const at = (arr: Float64Array, x: number, y: number) => {
+    const fx = Math.min(gw - 1, Math.max(0, x / tile - 0.5)), fy = Math.min(gh - 1, Math.max(0, y / tile - 0.5));
+    const x0 = Math.floor(fx), y0 = Math.floor(fy), x1 = Math.min(gw - 1, x0 + 1), y1 = Math.min(gh - 1, y0 + 1);
+    const ax = fx - x0, ay = fy - y0;
+    return (arr[y0 * gw + x0] * (1 - ax) + arr[y0 * gw + x1] * ax) * (1 - ay) + (arr[y1 * gw + x0] * (1 - ax) + arr[y1 * gw + x1] * ax) * ay;
+  };
+
   let mask: Uint8Array = new Uint8Array(n);
   const shadowLike = new Uint8Array(n);
   for (let y = 0; y < h; y++) {
@@ -219,12 +368,17 @@ export function eraseBackground(
       const dc = Math.abs(R[i] / lp - e[0] / le) + Math.abs(G[i] / lp - e[1] / le) + Math.abs(B[i] / lp - e[2] / le);
       // L'ombre prend un léger reflet chaud du métal (écart de teinte ≈ 0,045 mesuré) : une teinte
       // modérément différente ne suffit donc pas, il faut aussi la texture du métal.
+      // Seuils locaux (× 2 le grain du fond voisin) ; options = valeurs imposées.
+      const dHi = at(devL, x, y);
+      const brighterT = opts.brighter ?? Math.max(1.1, 1 + 2 * dHi);
+      const darkerT = Math.max(0.05, Math.min(0.25, 1 - 2 * dHi));
+      const textureT = opts.texture ?? Math.max(6, 2 * at(texL, x, y));
       let fg = false;
-      if (ratio > brighterT || ratio < 0.25) fg = true;
+      if (ratio > brighterT || ratio < darkerT) fg = true;
       else if (dc > chromaT) fg = true;
       else if (ratio < 0.93 || dc > chromaT / 2) fg = sd(x, y) > textureT;
       mask[i] = fg ? 1 : 0;
-      if (!fg && ratio >= 0.25 && ratio < 0.95 && dc <= chromaT) shadowLike[i] = 1;
+      if (!fg && ratio >= darkerT && ratio < 0.95 && dc <= chromaT) shadowLike[i] = 1;
     }
   }
   // Nettoyage : fermeture (relie le métal autour des zones lisses), trous remplis, ouverture.
