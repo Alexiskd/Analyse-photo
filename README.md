@@ -41,6 +41,15 @@ Variables d'environnement du serveur :
 | `CLAUDE_API_KEY` | Clé API Claude (obligatoire pour les repères IA ; `ANTHROPIC_API_KEY` est aussi accepté) |
 | `CLAUDE_MODEL` | Modèle utilisé, `claude-opus-5-5` par défaut |
 
+### Mémoire
+
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `MAX_IMAGE_EDGE` | 3000 | Côté le plus long conservé ; les photos plus grandes sont réduites à l'ouverture |
+| `MAX_IMAGES` | 12 | Nombre de photos gardées en mémoire |
+| `MAX_STORE_MB` | 120 | Budget mémoire des photos ; les plus anciennes sont retirées au-delà |
+| `MALLOC_ARENA_MAX` | — | À fixer à `2` sur Render (limite la fragmentation mémoire de sharp/libvips) |
+
 ## Lancer
 
 Windows : double-cliquer sur `LANCER.bat` (Node.js 20 ou plus récent requis), puis ouvrir http://localhost:3000.

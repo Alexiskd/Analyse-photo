@@ -324,7 +324,7 @@ export default function App() {
     image &&
     withBusy(async () => {
       try {
-        const png = await (await fetch(api.imageUrl(image))).blob();
+        const png = await (await fetch(api.imageUrl(image, 'png'))).blob();
         download(await buildSession(png, { calib, annotations, brightness, contrast }), 'session.mbsession');
         setInfo('Session enregistrée.');
       } catch (e) {
