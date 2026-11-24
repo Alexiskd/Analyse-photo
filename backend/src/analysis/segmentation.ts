@@ -14,6 +14,8 @@ export interface Component {
   ux: number;
   uy: number;
   extent: number;
+  /** Point du bord rectiligne (dos de la lame) s'il a été trouvé, sinon null. */
+  edge: Point | null;
 }
 
 export interface Segmentation {
@@ -158,11 +160,15 @@ export function segment(rgb: Uint8Array, width: number, height: number): Segment
     const vyy = s.syy / area - cy * cy;
     const vxy = s.sxy / area - cx * cy;
     const angle = 0.5 * Math.atan2(2 * vxy, vxx - vyy);
-    components.push({ id, area, cx, cy, ux: Math.cos(angle), uy: Math.sin(angle), extent: Math.hypot(s.x1 - s.x0, s.y1 - s.y0) });
+    components.push({ id, area, cx, cy, ux: Math.cos(angle), uy: Math.sin(angle), extent: Math.hypot(s.x1 - s.x0, s.y1 - s.y0), edge: null });
   });
   for (const c of components) {
     const axis = straightEdgeAxis(objs.labels, w, h, c);
-    if (axis) [c.ux, c.uy] = axis;
+    if (axis) {
+      c.ux = axis.ux;
+      c.uy = axis.uy;
+      c.edge = axis.point;
+    }
   }
   return { width: w, height: h, scale, labels: objs.labels, components };
 }
@@ -171,7 +177,7 @@ export function segment(rgb: Uint8Array, width: number, height: number): Segment
  * Direction du plus long bord rectiligne du contour (dos de la lame d'une clé plate), par RANSAC.
  * Renvoie null si aucun segment droit assez long (pièce, objet rond).
  */
-function straightEdgeAxis(labels: Int32Array, w: number, h: number, c: Component): [number, number] | null {
+function straightEdgeAxis(labels: Int32Array, w: number, h: number, c: Component): { ux: number; uy: number; point: Point } | null {
   const xs: number[] = [];
   const ys: number[] = [];
   for (let y = 1; y < h - 1; y++) {
@@ -218,7 +224,92 @@ function straightEdgeAxis(labels: Int32Array, w: number, h: number, c: Component
   const mx = sx / n;
   const my = sy / n;
   const angle = 0.5 * Math.atan2(2 * (sxy / n - mx * my), sxx / n - mx * mx - (syy / n - my * my));
-  return [Math.cos(angle), Math.sin(angle)];
+  return { ux: Math.cos(angle), uy: Math.sin(angle), point: [mx, my] };
+}
+
+export interface KeyFrame {
+  /** Origine des axes (croisement de la croix), en pixels de la photo originale. */
+  origin: Point;
+  /** Axe X : le long de la lame, de la tête vers la pointe (vecteur unitaire). */
+  u: Point;
+  /** Axe Y : perpendiculaire, du dos de la lame vers les entailles (vecteur unitaire). */
+  n: Point;
+  /** Étendue de la clé autour de l'origine, en pixels de la photo originale. */
+  xMin: number;
+  xMax: number;
+  yMin: number;
+  yMax: number;
+  /** Longueur de la clé (tête → pointe) en pixels. */
+  lengthPx: number;
+}
+
+/**
+ * Repère de la clé en forme de croix latine : X sur le dos de la lame (bord rectiligne), orienté
+ * vers la pointe ; Y perpendiculaire, croisant X au tiers de la longueur côté tête.
+ */
+export function keyFrame(seg: Segmentation): KeyFrame | null {
+  const candidates = seg.components.filter((c) => c.edge);
+  const pool = candidates.length ? candidates : seg.components;
+  if (!pool.length) return null;
+  const c = pool.reduce((a, b) => (b.area > a.area ? b : a));
+  const { width: w, labels, scale } = seg;
+  const [px, py] = c.edge ?? [c.cx, c.cy];
+  let ux = c.ux;
+  let uy = c.uy;
+  let nx = -uy;
+  let ny = ux;
+  let sMin = Infinity, sMax = -Infinity;
+  const pts: Array<[number, number]> = [];
+  for (let i = 0; i < labels.length; i++) {
+    if (labels[i] !== c.id) continue;
+    const x = i % w;
+    const y = (i - x) / w;
+    const sv = (x - px) * ux + (y - py) * uy;
+    const tv = (x - px) * nx + (y - py) * ny;
+    pts.push([sv, tv]);
+    if (sv < sMin) sMin = sv;
+    if (sv > sMax) sMax = sv;
+  }
+  // La tête est l'extrémité la plus large : X est orienté vers l'autre extrémité (la pointe).
+  const band = (sMax - sMin) * 0.15;
+  const width = (lo: number, hi: number) => {
+    let a = Infinity, b = -Infinity;
+    for (const [sv, tv] of pts) if (sv >= lo && sv <= hi) { a = Math.min(a, tv); b = Math.max(b, tv); }
+    return b - a;
+  };
+  if (width(sMax - band, sMax) > width(sMin, sMin + band)) {
+    ux = -ux; uy = -uy;
+    [sMin, sMax] = [-sMax, -sMin];
+    for (const p of pts) p[0] = -p[0];
+  }
+  nx = -uy;
+  ny = ux;
+  // Y positif vers l'intérieur de la clé (du dos de la lame vers les entailles).
+  let sumT = 0;
+  for (const p of pts) sumT += p[1];
+  if (sumT < 0) {
+    nx = -nx; ny = -ny;
+    for (const p of pts) p[1] = -p[1];
+  }
+  let tMin = Infinity, tMax = -Infinity;
+  for (const [, tv] of pts) { tMin = Math.min(tMin, tv); tMax = Math.max(tMax, tv); }
+  // Sans bord rectiligne (clé réversible) : X passe par le milieu de la clé.
+  const mid = c.edge ? 0 : (tMin + tMax) / 2;
+  tMin -= mid;
+  tMax -= mid;
+  const s0 = sMin + (sMax - sMin) / 3;
+  const ox = px + s0 * ux + mid * nx;
+  const oy = py + s0 * uy + mid * ny;
+  return {
+    origin: [ox / scale, oy / scale],
+    u: [ux, uy],
+    n: [nx, ny],
+    xMin: (sMin - s0) / scale,
+    xMax: (sMax - s0) / scale,
+    yMin: tMin / scale,
+    yMax: tMax / scale,
+    lengthPx: (sMax - sMin) / scale,
+  };
 }
 
 /** Masque alpha (0/255) à la taille de travail, pour le PNG détouré. */

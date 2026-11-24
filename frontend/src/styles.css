@@ -243,3 +243,21 @@ body {
   gap: 6px;
   margin-top: 8px;
 }
+
+.dialog input[type='text'] {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  padding: 4px 6px;
+  font: inherit;
+  border: 1px solid #adadad;
+}
+.dialog .hint {
+  color: #555;
+  font-size: 12px;
+  margin: 6px 0 0;
+}
+.dialog button:disabled {
+  color: #999;
+  cursor: not-allowed;
+}

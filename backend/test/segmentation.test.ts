@@ -62,3 +62,16 @@ test('repère accroché : droit, d’un bord du contour à l’autre', () => {
   // Clic loin de la clé : pas de repère.
   assert.equal(snapMarker(seg, gray, [1500, 820]), null);
 });
+
+test('axes X,Y : X sur le dos de la lame vers la pointe, Y au tiers côté tête', async () => {
+  const { keyFrame } = await import('../src/analysis/segmentation');
+  const [w, h] = [1600, 900];
+  const { rgb, bladeBottom } = keyPhoto(w, h);
+  const f = keyFrame(segment(rgb, w, h))!;
+  assert.ok(f, 'pas de repère');
+  assert.ok(f.u[0] > 0.999, `X non orienté vers la pointe : ${f.u}`);
+  assert.ok(f.n[1] < -0.999, `Y non orienté vers les entailles : ${f.n}`);
+  assert.ok(Math.abs(f.origin[1] - bladeBottom) <= 3, `origine hors du dos de la lame : ${f.origin}`);
+  assert.ok(Math.abs(f.lengthPx - 1100) <= 6, `longueur ${f.lengthPx}`);
+  assert.ok(Math.abs(f.origin[0] - (300 + 1100 / 3)) <= 6, `origine ${f.origin}`);
+});

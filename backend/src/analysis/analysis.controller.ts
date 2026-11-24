@@ -17,7 +17,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { ImageStoreService } from './image-store.service';
 import { ClaudeMarkersService } from './claude-markers.service';
 import { analyze, detectCoin } from './analysis.logic';
-import { snapMarker } from './segmentation';
+import { KeyFrame, keyFrame, snapMarker } from './segmentation';
 import { AiMarkersResult, AnalyzeRequest, AnalyzeResult, DetectCoinResult, ImageInfo, Point } from './analysis.types';
 
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -78,6 +78,14 @@ export class AnalysisController {
   @Header('Cache-Control', 'private, max-age=3600')
   async cutout(@Param('id', ParseUUIDPipe) id: string): Promise<StreamableFile> {
     return new StreamableFile(await this.store.cutout(id), { type: 'image/png' });
+  }
+
+  /** Axes X,Y de la clé (croix latine) : X sur le dos de la lame vers la pointe, Y perpendiculaire. */
+  @Get(':id/key-frame')
+  frame(@Param('id', ParseUUIDPipe) id: string): KeyFrame {
+    const res = keyFrame(this.store.segmentation(id));
+    if (!res) throw new UnprocessableEntityException('Aucune clé détectée sur la photo.');
+    return res;
   }
 
   /** Repère accroché au contour : perpendiculaire à la lame, d'un bord du métal à l'autre. */
