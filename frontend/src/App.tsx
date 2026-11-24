@@ -60,6 +60,9 @@ import { Viewer } from './components/Viewer';
 import { ImageSettings } from './components/ImageSettings';
 import { MeasureTable } from './components/MeasureTable';
 import { BittingCard } from './components/BittingCard';
+
+/** Carte « Code de taille » sous la visualisation : masquée (et plus lue automatiquement). */
+const SHOW_BITTING = false;
 import { PaletteDialog } from './components/PaletteDialog';
 import { AxesDialog } from './components/AxesDialog';
 import { IdentifyDialog } from './components/IdentifyDialog';
@@ -900,7 +903,7 @@ export default function App() {
   };
   // Relecture automatique : nouvelle photo (ou rotation), nouvelle échelle, nouveau pas.
   useEffect(() => {
-    if (image) void readBitting();
+    if (image && SHOW_BITTING) void readBitting();
     else setBitting(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [image?.id, image?.version, mmAxes?.mmPerPx, depthStep.mm]);
@@ -1078,7 +1081,7 @@ export default function App() {
               </Box>
             ) : (
               <>
-                {image && (
+                {image && SHOW_BITTING && (
                   <BittingCard
                     bitting={bitting}
                     loading={bittingBusy}
