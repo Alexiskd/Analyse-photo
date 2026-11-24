@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ServeStaticModule } from '@nestjs/serve-static';
 import { join } from 'node:path';
 import { AnalysisModule } from './analysis/analysis.module';
+import { ConfigController } from './config.controller';
 
 @Module({
   imports: [
@@ -12,5 +13,6 @@ import { AnalysisModule } from './analysis/analysis.module';
       exclude: ['/api/{*path}'],
     }),
   ],
+  controllers: [ConfigController],
 })
 export class AppModule {}
