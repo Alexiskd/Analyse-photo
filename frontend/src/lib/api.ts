@@ -1,4 +1,4 @@
-import type { AiMarkersResult, AnalyzeResult, Blank, Calibration, IdentifyResult, KeyFrame, Mat3, Point, Pose, DetectCoinResult, ImageInfo } from '../types';
+import type { AiMarkersResult, AnalyzeResult, Bitting, Blank, Calibration, IdentifyResult, KeyFrame, Mat3, Point, Pose, DetectCoinResult, ImageInfo } from '../types';
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
@@ -42,6 +42,15 @@ export const keyFrame = (img: ImageInfo) => request<KeyFrame>(`/api/images/${img
 /** Ébauche de la clé : dimensions, contour, repère. Sans mmPerPx, le serveur cherche la pièce de 2 €. */
 export const blank = (img: ImageInfo, mmPerPx?: number | null) =>
   request<Blank>(`/api/images/${img.id}/blank?v=${img.version}${mmPerPx ? `&mmPerPx=${mmPerPx}` : ''}`);
+
+/** Code de taille : profondeur et niveau de chaque coupe. Sans pas de profondeur, pas estimé (niveaux relatifs). */
+export function bitting(img: ImageInfo, p: { mmPerPx?: number | null; depthStepMm?: number | null; stepSource?: 'catalogue' | 'client' }): Promise<Bitting> {
+  const q = new URLSearchParams({ v: String(img.version) });
+  if (p.mmPerPx) q.set('mmPerPx', String(p.mmPerPx));
+  if (p.depthStepMm) q.set('depthStepMm', String(p.depthStepMm));
+  if (p.depthStepMm && p.stepSource) q.set('stepSource', p.stepSource);
+  return request<Bitting>(`/api/images/${img.id}/bitting?${q}`);
+}
 
 export const blankPngUrl = (img: ImageInfo) => `/api/images/${img.id}/blank/png?v=${img.version}`;
 

@@ -94,7 +94,7 @@ export class IdentifyController {
       }
       catalog ??= res;
     }
-    const found = !!catalog && Object.keys(catalog.dimensions).length > 0;
+    const found = !!catalog && !!(catalog.dimensions.bladeLengthMm || catalog.dimensions.keyLengthMm || catalog.dimensions.bladeWidthMm);
 
     // 4) Repère X,Y calibré sur chaque face : cote catalogue ÷ même cote mesurée sur cette face.
     const basisLabel = { lame: 'longueur de lame', longueur: 'longueur totale', largeur: 'largeur de lame' };

@@ -182,11 +182,39 @@ export interface IdentifyResult {
   identification: KeyIdentification;
   catalog: {
     reference: string;
-    dimensions: { keyLengthMm?: number; bladeLengthMm?: number; bladeWidthMm?: number };
+    dimensions: { keyLengthMm?: number; bladeLengthMm?: number; bladeWidthMm?: number; depthStepMm?: number };
     method: 'dom' | 'api' | null;
     sources: Array<{ url: string; title?: string }>;
     message: string;
   } | null;
   faces: { recto: FaceResult; verso: FaceResult };
+  message: string;
+}
+
+/** Une coupe du code de taille (de l'épaulement vers la pointe). */
+export interface BittingCut {
+  index: number;
+  xPx: number;
+  depthPx: number;
+  point: Point;
+  xUm: number | null;
+  depthUm: number | null;
+  level: number;
+  deviation: number;
+  doubtful: boolean;
+}
+
+/** Code de taille lu sur la lame (GET /api/images/:id/bitting). */
+export interface Bitting {
+  code: string;
+  cuts: BittingCut[];
+  unit: 'um' | 'px';
+  bladeHeightPx: number;
+  bladeHeightUm: number | null;
+  stepPx: number;
+  stepUm: number | null;
+  stepSource: 'catalogue' | 'client' | 'estime';
+  levels: 'absolus' | 'relatifs';
+  confidence: number;
   message: string;
 }

@@ -36,6 +36,7 @@ niveaux de gris, variance du Laplacien, médian 5×5, réduction INTER_AREA, Can
 | GET | `/api/images/:id/blank/png` | Ébauche détourée, recadrée sur la clé (PNG transparent) |
 | POST | `/api/images/:id/ai-markers` | Repères IA : un segment par entaille de la clé plate (API Claude) |
 | POST | `/api/images/:id/scale-ends` | Échelle posée comme un repère : tête et pointe de la clé → axe X collé au bord bas |
+| GET | `/api/images/:id/bitting` | Code de taille : profondeur et niveau de chaque coupe (sans IA) |
 
 ### Contour de la clé et repères accrochés (sans IA)
 
@@ -139,6 +140,22 @@ pointe (la tête est l'extrémité la plus large) ; Y perpendiculaire, orienté 
 longueur si l'épaulement n'est pas net). L'échelle (mm/px) = longueur saisie ÷ longueur de la clé détourée en
 pixels (`GET /api/images/:id/key-frame`). **Repères → Déplacer l'origine des axes** fait glisser le
 croisement le long de X. Les axes sont enregistrés dans la session et dans le rapport JSON (`axes_xy`).
+
+### Code de taille (sans IA)
+
+`GET /api/images/:id/bitting?mmPerPx=&depthStepMm=&stepSource=catalogue|client` (ou `keyLengthMm=`) lit le
+**code de taille** de la clé, de l'épaulement vers la pointe. Il est aussi renvoyé dans le champ `bitting` de `POST /api/measure` (`depthStepMm` en option).
+
+- **Profil de lame** : dans le repère X,Y de la clé, hauteur de la lame (Y maximal) pour chaque position le long de X,
+  affinée sur la photo en niveaux de gris, avec une précision sous-pixel. Le détourage comble le fond des entailles étroites ; l'affinage retrouve le vrai fond.
+- **Coupes** : chaque creux fermé du profil est une coupe. Sa profondeur est la hauteur nominale de la lame
+  (90ᵉ centile) moins la hauteur au fond de la coupe. Pour un fond plat, la position retenue est le centre du palier.
+- **Niveaux** : avec le pas de profondeur du fabricant (`depthStepMm`, lu dans les cotes catalogue s'il est publié, ou saisi), les niveaux sont
+  absolus : niveau = profondeur / pas, et le niveau 0 correspond à la lame non taillée. Sans pas, celui-ci est estimé à partir des profondeurs mesurées.
+  Les niveaux sont alors relatifs : 1 correspond à la coupe la moins profonde.
+- **Réponse** : `{ code: "24352", cuts: [{ index, xUm, depthUm, level, deviation, doubtful, point }], stepUm, stepSource, levels, confidence, message }`.
+  Une coupe est marquée `doubtful` si son écart dépasse 25 % du pas. Sans échelle, les valeurs sont en pixels.
+- **Interface** : la carte « Code de taille » de l'onglet Repères se relit automatiquement à chaque photo, échelle ou pas. Les coupes douteuses y apparaissent en orange.
 
 ### Repères IA : nuage de points dans le cadre de l'échelle
 

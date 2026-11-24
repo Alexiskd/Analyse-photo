@@ -76,3 +76,9 @@ test('échelle catalogue : longueur de lame en priorité', () => {
   assert.equal(catalogScale(m, { bladeWidthMm: 9.9 })!.basis, 'largeur');
   assert.equal(catalogScale(m, {}), null);
 });
+
+test('DOM : pas de profondeur (code de taille)', () => {
+  assert.deepEqual(parseDimensions(['Blade Length 27 mm', 'Depth increment 0.5 mm']), { bladeLengthMm: 27, depthStepMm: 0.5 });
+  assert.deepEqual(parseDimensions(['Pas de profondeur : 0,3 mm']), { depthStepMm: 0.3 });
+  assert.deepEqual(parseDimensions(['Depth step 4 mm']), {});
+});
