@@ -5,12 +5,13 @@ import { AiFrame, AiMarkersResult, Point } from './analysis.types';
 import { claudeMessages, hasClaudeKey } from './claude-client';
 import { AI_MAX_EDGE, PROMPT, TOOL, buildPointCloud, parseHoles, parseMarkers } from './claude-markers.logic';
 import { keyFrame, snapMarker } from './segmentation';
+import { Mat3, applyH, invertH } from './pose';
 
 @Injectable()
 export class ClaudeMarkersService {
   constructor(private readonly store: ImageStoreService) {}
 
-  async detect(id: string, opts: { frame?: AiFrame | null; mmPerPx?: number | null } = {}): Promise<AiMarkersResult> {
+  async detect(id: string, opts: { frame?: AiFrame | null; mmPerPx?: number | null; homography?: Mat3 | null } = {}): Promise<AiMarkersResult> {
     if (!hasClaudeKey()) throw new ServiceUnavailableException('Clé API Claude absente : définissez CLAUDE_API_KEY sur le serveur.');
     const image = this.store.get(id);
     const scale = Math.min(1, AI_MAX_EDGE / Math.max(image.width, image.height));
@@ -59,7 +60,9 @@ export class ClaudeMarkersService {
     const kf = keyFrame(seg);
     const frame: AiFrame | null = opts.frame ?? (kf ? { origin: kf.origin, u: kf.u, n: kf.n } : null);
     if (!frame) return { ...base, points: [], frame: null, mmPerPx: opts.mmPerPx ?? null };
-    const cloud = buildPointCloud(cuts, holes, frame, opts.mmPerPx ?? null);
+    // Perspective connue : les mm viennent de l'homographie inverse (photo → plan de la clé).
+    const inv = opts.homography ? invertH(opts.homography) : null;
+    const cloud = buildPointCloud(cuts, holes, frame, opts.mmPerPx ?? null, inv ? (p) => applyH(inv, p) : undefined);
     return { annotations: cloud.annotations, points: cloud.points, frame, mmPerPx: opts.mmPerPx ?? null, note: base.note };
   }
 }

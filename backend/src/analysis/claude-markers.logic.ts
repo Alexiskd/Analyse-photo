@@ -120,6 +120,8 @@ export function buildPointCloud(
   holes: Array<{ type: 'alveole' | 'percage'; center: Point }>,
   frame: AiFrame,
   mmPerPx: number | null,
+  /** Photo → plan de la clé (mm), si la perspective est connue. */
+  toMm?: (p: Point) => Point,
 ): { annotations: Array<[Point, Point]>; points: AiPoint[] } {
   const [ox, oy] = frame.origin;
   const r2 = (v: number) => Math.round(v * 100) / 100;
@@ -135,15 +137,18 @@ export function buildPointCloud(
   ]
     .map((it) => ({ ...it, ...toFrame(it.p) }))
     .sort((a, b) => a.x - b.x || a.y - b.y);
-  const points: AiPoint[] = items.map((it, i) => ({
-    numero: i + 1,
-    type: it.type,
-    image_px: [r2(it.p[0]), r2(it.p[1])],
-    x_px: r2(it.x),
-    y_px: r2(it.y),
-    x_mm: mmPerPx ? r3(it.x * mmPerPx) : null,
-    y_mm: mmPerPx ? r3(it.y * mmPerPx) : null,
-  }));
+  const points: AiPoint[] = items.map((it, i) => {
+    const mm = toMm ? toMm(it.p) : null;
+    return {
+      numero: i + 1,
+      type: it.type,
+      image_px: [r2(it.p[0]), r2(it.p[1])],
+      x_px: r2(it.x),
+      y_px: r2(it.y),
+      x_mm: mm ? r3(mm[0]) : mmPerPx ? r3(it.x * mmPerPx) : null,
+      y_mm: mm ? r3(mm[1]) : mmPerPx ? r3(it.y * mmPerPx) : null,
+    };
+  });
   const annotations = items
     .filter((it) => it.type === 'cuvette')
     .map((it): [Point, Point] => [it.p, [ox + it.x * frame.u[0], oy + it.x * frame.u[1]]]);

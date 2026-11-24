@@ -75,6 +75,23 @@ export interface KeyFrame {
   lengthPx: number;
 }
 
+export type Mat3 = [number, number, number, number, number, number, number, number, number];
+
+/** Position de la caméra par rapport à la clé (GET /api/images/:id/pose). */
+export interface Pose {
+  /** mm du plan de la clé (X vers la pointe, Y vers les entailles) → px de la photo. */
+  homography: Mat3;
+  intrinsics: { f: number; cx: number; cy: number; width: number; height: number; focal35: number };
+  rotation: Mat3;
+  translation: [number, number, number];
+  cameraPosition: [number, number, number];
+  tiltDeg: number;
+  distanceMm: number;
+  corners: { image: [Point, Point, Point, Point]; model: [Point, Point, Point, Point] };
+  reprojErrorPx: number;
+  mirrored: boolean;
+}
+
 /** Axes gradués affichés : repère + échelle saisie par l'utilisateur. */
 export interface Axes {
   frame: KeyFrame;
@@ -83,6 +100,8 @@ export interface Axes {
   /** Pas des graduations, saisi. */
   stepMm: number;
   mmPerPx: number;
+  /** Perspective (position de la caméra) : graduations projetées par three.js. */
+  pose?: Pose | null;
 }
 
 export interface View {
@@ -145,11 +164,10 @@ export interface FaceResult {
     mmPerPx: number | null;
     source: 'catalogue' | null;
     basis: 'lame' | 'longueur' | 'largeur' | null;
-    coinMmPerPx: number | null;
-    ecartPct: number | null;
     message: string;
   } | null;
   blank: Blank | null;
+  pose: Pose | null;
 }
 
 export interface IdentifyResult {

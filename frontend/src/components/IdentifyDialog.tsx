@@ -209,7 +209,7 @@ export function IdentifyDialog({ onClose, onApply }: Props) {
                 return face.scale?.mmPerPx && d?.lengthMm ? (
                   <Typography key={f} variant="body2">
                     {f === 'recto' ? 'Recto' : 'Verso'} : clé {d.lengthMm} mm · lame {d.bladeLengthMm} × {d.bladeWidthMm} mm
-                    {face.scale.ecartPct !== null ? ` · écart pièce ${face.scale.ecartPct} %` : ''}
+                    {face.pose ? ` · caméra ${face.pose.distanceMm} mm, ${face.pose.tiltDeg}°` : ''}
                   </Typography>
                 ) : null;
               })}
