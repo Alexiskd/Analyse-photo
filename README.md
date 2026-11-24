@@ -73,15 +73,22 @@ Priorité de l'échelle : `mmPerPx` fourni → pièce de 2 € détectée → `k
 ### Identification recto / verso et calibrage X,Y automatique
 
 Bouton **Identifier** : l'utilisateur fournit le **recto** et le **verso** de la clé.
-1. **Nom de la clé** : le marquage gravé (référence, marque) est lu par l'API Claude (vision) sur les deux
-   faces ; ébauches candidates proposées. Sans `CLAUDE_API_KEY`, saisir la référence.
+1. **Textes de l'ébauche** : chaque texte gravé du recto et du verso est lu par l'API Claude (vision) et
+   trié dans un JSON — `texts: [{ text, face: recto|verso, kind: fabricant|reference|autre }]`, avec les
+   listes `fabricants` et `references` ; ébauches candidates proposées. Sans `CLAUDE_API_KEY`, saisir la
+   référence.
 2. **Cotes de l'ébauche** (`catalog-lookup.ts`) : recherche dans le **DOM de pages publiques** (moteur
    HTML, fiches produit : tableaux « Blade Length / Blade Width », listes « libellé valeur », FR/EN/ES/IT),
    robots.txt respecté, aucune page protégée par connexion ; à défaut, **API Claude avec recherche web**.
    Résultats gardés 24 h.
-3. **Calibrage X,Y** : mm/px = cote catalogue ÷ même cote mesurée sur le recto (longueur de lame en
-   priorité, sinon longueur totale, sinon largeur de lame) ; la pièce de 2 €, si présente, sert de contrôle
-   (écart affiché).
+   Les références lues sont essayées dans l'ordre (3 au plus).
+3. **Repères X,Y sur les deux photos** : pour chaque face, mm/px = cote catalogue ÷ même cote mesurée sur
+   cette face (longueur de lame en priorité, sinon longueur totale, sinon largeur de lame) ; la pièce de
+   2 €, si présente, sert de contrôle (écart affiché). Bascule **Recto / Verso** dans l'interface, chaque
+   face gardant ses repères et ses axes.
+4. **`found`** (booléen de la réponse) : `false` si l'ébauche est introuvable en API et en recherche DOM —
+   la fenêtre d'échelle s'ouvre alors et l'utilisateur saisit la dimension de la clé, appliquée aux deux
+   faces.
 
 ### Axes X,Y (croix latine)
 

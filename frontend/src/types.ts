@@ -106,7 +106,16 @@ export interface Blank {
   outline: { px: Point[]; mm: Point[] | null };
 }
 
+export interface KeyText {
+  text: string;
+  face: 'recto' | 'verso';
+  kind: 'fabricant' | 'reference' | 'autre';
+}
+
 export interface KeyIdentification {
+  texts: KeyText[];
+  fabricants: string[];
+  references: string[];
   name: string | null;
   brand: string | null;
   stampedText: string[];
@@ -116,8 +125,22 @@ export interface KeyIdentification {
   note: string;
 }
 
-export interface IdentifyResult {
+export interface FaceResult {
   image: ImageInfo;
+  scale: {
+    mmPerPx: number | null;
+    source: 'catalogue' | null;
+    basis: 'lame' | 'longueur' | 'largeur' | null;
+    coinMmPerPx: number | null;
+    ecartPct: number | null;
+    message: string;
+  } | null;
+  blank: Blank | null;
+}
+
+export interface IdentifyResult {
+  /** true si les cotes de l'ébauche ont été trouvées (API ou DOM). */
+  found: boolean;
   identification: KeyIdentification;
   catalog: {
     reference: string;
@@ -126,13 +149,6 @@ export interface IdentifyResult {
     sources: Array<{ url: string; title?: string }>;
     message: string;
   } | null;
-  scale: {
-    mmPerPx: number | null;
-    source: 'catalogue' | 'piece' | null;
-    basis: 'lame' | 'longueur' | 'largeur' | null;
-    coinMmPerPx: number | null;
-    ecartPct: number | null;
-    message: string;
-  };
-  blank: Blank | null;
+  faces: { recto: FaceResult; verso: FaceResult };
+  message: string;
 }
