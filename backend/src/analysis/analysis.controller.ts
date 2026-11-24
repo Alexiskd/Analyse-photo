@@ -277,6 +277,19 @@ export class AnalysisController {
     return { segment: res.segment };
   }
 
+  /** Mise à l'échelle { factor } (recto et verso à la même échelle à l'écran). */
+  @Post(':id/resize')
+  resize(@Param('id', ParseUUIDPipe) id: string, @Body() body: { factor?: unknown }): Promise<ImageInfo> {
+    if (typeof body?.factor !== 'number') throw new BadRequestException('factor (nombre) attendu.');
+    return this.store.resize(id, body.factor);
+  }
+
+  /** Alignement : tête à l'ouest, pointe à l'est, lame horizontale, recadrage autour de la clé. */
+  @Post(':id/align')
+  align(@Param('id', ParseUUIDPipe) id: string): { image: ImageInfo; angleDeg: number } {
+    return this.store.align(id);
+  }
+
   @Post(':id/rotate')
   rotate(@Param('id', ParseUUIDPipe) id: string, @Body() body: { clockwise?: unknown }): ImageInfo {
     if (typeof body?.clockwise !== 'boolean') throw new BadRequestException('clockwise invalide');

@@ -1,8 +1,9 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import sharp from 'sharp';
 import { Gray, glareAndDark, laplacianVariance, rgbToGray } from './vision';
-import { Segmentation, alphaMask, alphaToWork, segment, workChannels, workGray } from './segmentation';
+import { Segmentation, alphaMask, alphaToWork, keyFrame, segment, workChannels, workGray } from './segmentation';
+import { alignKey } from './align';
 import { NdArray, claudeMask, djangoMask, djangoUrl, gridFilter, maskToNdArray, refineMask, toNdArray } from './claude-cutout';
 import { eraseBackground } from './bg-eraser';
 import { textureCutFromSeeds } from './texture';
@@ -238,6 +239,47 @@ export class ImageStoreService {
         const height = Math.min(image.height - top, crop[3] + 2 * m);
         return sharp(png).extract({ left, top, width, height }).png({ compressionLevel: 6 }).toBuffer();
       });
+  }
+
+  /**
+   * Alignement : tête à l'ouest, pointe à l'est, lame horizontale (rotation libre, sans miroir),
+   * recadrage autour de la clé. Le détourage, la palette, etc. sont recalculés sur l'image alignée.
+   */
+  align(id: string): { image: ImageInfo; angleDeg: number } {
+    const image = this.get(id);
+    const frame = keyFrame(this.segmentation(id));
+    if (!frame) throw new UnprocessableEntityException('Alignement impossible : aucune clé détectée sur la photo.');
+    const res = alignKey(image.rgb, image.width, image.height, frame, image.alpha);
+    Object.assign(image, { rgb: res.rgb, width: res.width, height: res.height, alpha: res.alpha, version: image.version + 1 });
+    image.gray = image.stats = image.seg = image.palette = image.claudeSeg = undefined;
+    return { image: this.info(image), angleDeg: res.angleDeg };
+  }
+
+  /**
+   * Mise à l'échelle (facteur 0,25 à 4) : sert à mettre recto et verso à la même échelle à l'écran
+   * (même longueur de clé en pixels). Détourage et analyses recalculés.
+   */
+  async resize(id: string, factor: number): Promise<ImageInfo> {
+    if (!Number.isFinite(factor) || factor < 0.25 || factor > 4) throw new BadRequestException('Facteur invalide (0,25 à 4).');
+    const image = this.get(id);
+    const width = Math.max(1, Math.round(image.width * factor));
+    const height = Math.max(1, Math.round(image.height * factor));
+    const raw = (data: Uint8Array, channels: 1 | 3) =>
+      sharp(Buffer.from(data.buffer, data.byteOffset, data.length), { raw: { width: image.width, height: image.height, channels } })
+        .resize(width, height, { fit: 'fill', kernel: factor < 1 ? 'lanczos3' : 'cubic' })
+        .raw()
+        .toBuffer();
+    const rgb = await raw(image.rgb, 3);
+    const alpha = image.alpha ? await raw(image.alpha, 1) : undefined;
+    Object.assign(image, {
+      rgb: new Uint8Array(rgb.buffer, rgb.byteOffset, rgb.length),
+      alpha: alpha ? new Uint8Array(alpha.buffer, alpha.byteOffset, alpha.length) : undefined,
+      width,
+      height,
+      version: image.version + 1,
+    });
+    image.gray = image.stats = image.seg = image.palette = image.claudeSeg = undefined;
+    return this.info(image);
   }
 
   /** Rotation de 90° (sens horaire ou antihoraire), même convention que cv2.rotate. */
