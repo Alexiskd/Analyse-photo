@@ -13,9 +13,10 @@ interface Props {
 /** Saisie de la dimension de la clé et de l'échelle (pas des graduations) pour les axes X,Y. */
 export function AxesDialog({ keyLengthMm, stepMm, hasAxes, onApply, onRemove, onClose }: Props) {
   const [length, setLength] = useState(keyLengthMm ? String(keyLengthMm) : '');
-  const [step, setStep] = useState(String(stepMm));
+  // Pas des graduations saisi en micromètres (stocké en mm).
+  const [step, setStep] = useState(String(Math.round(stepMm * 1000)));
   const l = Number(length.replace(',', '.'));
-  const st = Number(step.replace(',', '.'));
+  const st = Number(step.replace(',', '.').replace(/\s/g, '')) / 1000;
   const lengthOk = Number.isFinite(l) && l > 0 && l <= 500;
   const stepOk = Number.isFinite(st) && st > 0 && (!lengthOk || st <= l);
   const valid = lengthOk && stepOk;
@@ -54,7 +55,8 @@ export function AxesDialog({ keyLengthMm, stepMm, hasAxes, onApply, onRemove, on
           value={step}
           onChange={(e) => setStep(e.target.value)}
           error={!stepOk}
-          slotProps={{ input: { endAdornment: <InputAdornment position="end">mm</InputAdornment> }, htmlInput: { inputMode: 'decimal' } }}
+          helperText="1 000 µm = 1 mm"
+          slotProps={{ input: { endAdornment: <InputAdornment position="end">µm</InputAdornment> }, htmlInput: { inputMode: 'numeric' } }}
         />
         <DialogContentText variant="body2" sx={{ mt: 1 }}>
           X suit la lame vers la pointe (dos rectiligne, ou axe central pour une clé réversible) ; Y la croise à
