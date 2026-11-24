@@ -15,17 +15,15 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ImageStoreService } from './image-store.service';
-import { ClaudeMarkersService } from './claude-markers.service';
 import { analyze, detectCoin } from './analysis.logic';
 import { Blank, extractBlank } from './blank';
 import { Bitting, readBitting } from './bitting';
 import { AutoScale, MeasureOptions, autoScale, measure } from './measure';
-import { Mat3, Pose, estimatePose } from './pose';
+import { Pose, estimatePose } from './pose';
 import { KeyFrame, keyFrame, snapMarker } from './segmentation';
 import { ScaleEnds } from './scale-ends';
 import { Palette } from './palette';
-import { NdArray } from './claude-cutout';
-import { AiMarkersResult, AnalyzeRequest, AnalyzeResult, DetectCoinResult, ImageInfo, Point } from './analysis.types';
+import { AnalyzeRequest, AnalyzeResult, DetectCoinResult, ImageInfo, Point } from './analysis.types';
 
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const numOrNull = (v: unknown, field: string): number | null => {
@@ -107,42 +105,13 @@ export class MeasureController {
 
 @Controller('api/images')
 export class AnalysisController {
-  constructor(
-    private readonly store: ImageStoreService,
-    private readonly claude: ClaudeMarkersService,
-  ) {}
-
-  /** Repères IA : nuage de points (cuvettes, alvéoles, perçages) dans le cadre de l'échelle. */
-  @Post(':id/ai-markers')
-  aiMarkers(
-    @Param('id', ParseUUIDPipe) id: string,
-    @Body() body: { frame?: unknown; mmPerPx?: unknown; homography?: unknown } = {},
-  ): Promise<AiMarkersResult> {
-    const f = body?.frame as { origin?: unknown; u?: unknown; n?: unknown } | undefined;
-    const frame = f && isPoint(f.origin) && isPoint(f.u) && isPoint(f.n) ? { origin: f.origin, u: f.u, n: f.n } : null;
-    const mm = isNum(body?.mmPerPx) && body.mmPerPx > 0 && body.mmPerPx < 10 ? body.mmPerPx : null;
-    const hm = Array.isArray(body?.homography) && body.homography.length === 9 && body.homography.every(isNum) ? (body.homography as Mat3) : null;
-    return this.claude.detect(id, { frame, mmPerPx: mm, homography: hm });
-  }
+  constructor(private readonly store: ImageStoreService) {}
 
   @Post()
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 80 * 1024 * 1024 } }))
   upload(@UploadedFile() file?: Express.Multer.File, @Body() body: { removeShadow?: string } = {}): Promise<ImageInfo> {
     if (!file?.buffer?.length) throw new BadRequestException('Aucune photo reçue');
     return this.store.add(file.buffer, body?.removeShadow === undefined ? undefined : bool(body.removeShadow));
-  }
-
-  /** Photo réduite en tableau équivalent numpy JSON : { shape: [h, w, 3], dtype: 'uint8', data }. */
-  @Get(':id/ndarray')
-  ndarray(@Param('id', ParseUUIDPipe) id: string, @Query('pixels') pixels?: string): NdArray {
-    return this.store.ndarray(id, pixels ? Number(pixels) : undefined);
-  }
-
-  /** Détourage par l'API Claude (tableau numpy → masque numpy), affiné au pixel ; { reset: true } pour l'annuler. */
-  @Post(':id/claude-cutout')
-  claudeCutout(@Param('id', ParseUUIDPipe) id: string, @Body() body: { pixels?: unknown; reset?: unknown } = {}) {
-    const pixels = typeof body?.pixels === 'number' ? body.pixels : undefined;
-    return this.store.claudeCutout(id, pixels, body?.reset === true);
   }
 
   /** Palette couleur clé / ombre / fond et booléen « ombre présente ». */

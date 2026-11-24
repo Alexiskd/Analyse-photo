@@ -50,7 +50,7 @@ export interface ShadowInfo {
 export interface SegmentOptions {
   /** Retirer l'ombre portée si elle est présente (défaut : true). */
   removeShadow?: boolean;
-  /** Filtre IA : masque (0/1) à la taille de travail (Claude ou rembg). */
+  /** Filtre IA : masque (0/1) à la taille de travail (rembg). */
   aiMask?: Uint8Array | null;
 }
 
@@ -144,7 +144,7 @@ export function segment(rgb: Uint8Array, width: number, height: number, opts: Se
 }
 
 /**
- * Détourage à partir d'un masque déjà calculé à la taille de travail (ex. masque Claude affiné) :
+ * Détourage à partir d'un masque déjà calculé à la taille de travail (ex. masque rembg) :
  * mêmes étapes que segment() ensuite (moteur d'ombre, objets, axe de la lame).
  */
 export function segmentFromWorkMask(mask: Uint8Array, rgb: Uint8Array, width: number, height: number, gray: Gray, edges: Uint8Array, opts: SegmentOptions = {}): Segmentation {

@@ -2,7 +2,7 @@
  * Découpage par TROIS FILTRES : IA, texture, palette. D'autres objets peuvent être sur la photo
  * (stylo, pièce, carton…) : chaque filtre donne, pour chaque pixel, une probabilité « métal de la clé ».
  *
- * 0. Objet de référence (graine) : parmi les objets du masque IA (Claude ou rembg) s'il existe, sinon de
+ * 0. Objet de référence (graine) : parmi les objets du masque IA (rembg) s'il existe, sinon de
  *    la gomme de fond, celui qui ressemble le plus à du métal (peu saturé, texturé, allongé).
  * 1. Filtre TEXTURE  : moteur de texture appris sur la graine (texture.ts), score → probabilité.
  * 2. Filtre PALETTE  : couleurs de la clé (k-moyennes sur la graine) contre couleurs du reste de la photo
@@ -132,7 +132,7 @@ export function paletteFilter(
 /**
  * Fusion des trois filtres.
  * @param eraser masque de la gomme de fond (bord exact, objets candidats)
- * @param ai masque IA à la taille de travail (Claude ou rembg), ou null
+ * @param ai masque IA à la taille de travail (rembg), ou null
  */
 export function fuseFilters(
   channels: [Uint8Array, Uint8Array, Uint8Array],

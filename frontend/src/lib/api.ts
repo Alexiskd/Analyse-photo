@@ -1,4 +1,4 @@
-import type { AiMarkersResult, AnalyzeResult, Bitting, Blank, ClaudeCutout, NdArray, Palette, Calibration, IdentifyResult, KeyFrame, Mat3, Point, Pose, DetectCoinResult, ImageInfo } from '../types';
+import type { AnalyzeResult, Bitting, Blank, Palette, Calibration, IdentifyResult, KeyFrame, Point, Pose, DetectCoinResult, ImageInfo } from '../types';
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
@@ -65,13 +65,6 @@ export const palette = (img: ImageInfo) => request<Palette>(`/api/images/${img.i
 export const setRemoveShadow = (id: string, remove: boolean) =>
   request<{ image: ImageInfo; palette: Palette }>(`/api/images/${id}/shadow`, json({ remove }));
 
-/** Photo réduite en tableau équivalent numpy JSON ({ shape: [h, w, 3], dtype, data }). */
-export const ndarray = (img: ImageInfo, pixels = 400) => request<NdArray>(`/api/images/${img.id}/ndarray?pixels=${pixels}`);
-
-/** Détourage par l'API Claude (service Django numpy, ou JavaScript) ; reset = revenir au détourage local. */
-export const claudeCutout = (id: string, p: { pixels?: number; reset?: boolean } = {}) =>
-  request<ClaudeCutout>(`/api/images/${id}/claude-cutout`, json(p));
-
 export const blankPngUrl = (img: ImageInfo) => `/api/images/${img.id}/blank/png?v=${img.version}`;
 
 /** Identification recto / verso + calibrage automatique par les cotes catalogue de l'ébauche. */
@@ -90,13 +83,6 @@ export const scaleEnds = (id: string, head: Point, tip: Point, start: 'tete' | '
 
 export const snapMarker = (id: string, point: Point) =>
   request<{ segment: [Point, Point] }>(`/api/images/${id}/snap`, json({ point }));
-
-/** Repères IA dans le cadre de l'échelle affiché (axes X,Y), s'il existe. */
-export const aiMarkers = (id: string, frame?: { origin: Point; u: Point; n: Point } | null, mmPerPx?: number | null, homography?: Mat3 | null) =>
-  request<AiMarkersResult>(
-    `/api/images/${id}/ai-markers`,
-    json({ frame: frame ?? undefined, mmPerPx: mmPerPx ?? undefined, homography: homography ?? undefined }),
-  );
 
 /** Position de la caméra par rapport à la clé (perspective), à partir des cotes de lame ou de l'échelle. */
 export function pose(img: ImageInfo, p: { bladeLengthMm?: number; bladeWidthMm?: number; mmPerPx?: number }): Promise<Pose> {

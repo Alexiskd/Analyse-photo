@@ -27,7 +27,6 @@ import {
 import AddIcon from '@mui/icons-material/Add';
 import AddPhotoAlternateIcon from '@mui/icons-material/AddPhotoAlternate';
 import AnalyticsIcon from '@mui/icons-material/Analytics';
-import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
 import CameraAltIcon from '@mui/icons-material/CameraAlt';
 import ContentCutIcon from '@mui/icons-material/ContentCut';
 import DeleteIcon from '@mui/icons-material/Delete';
@@ -52,6 +51,7 @@ import * as api from './lib/api';
 import { dist, fitView, rotatePoint, toBottomEdge } from './lib/geometry';
 import { makeImageToModel } from './lib/perspective';
 import { buildReport, buildSession, download, readSession, renderAnnotated } from './lib/files';
+import { shrinkPhoto } from './lib/photo';
 import { Viewer } from './components/Viewer';
 import { ImageSettings } from './components/ImageSettings';
 import { MeasureTable } from './components/MeasureTable';
@@ -63,7 +63,6 @@ import { Pose3DView } from './components/Pose3DView';
 import {
   EMPTY_CALIBRATION,
   type Annotation,
-  type AiMarkersResult,
   type Axes,
   type Bitting,
   type Palette,
@@ -119,7 +118,6 @@ export default function App() {
   const [bittingError, setBittingError] = useState<string | null>(null);
   const [depthStep, setDepthStep] = useState<{ mm: number | null; fromCatalog: boolean }>({ mm: null, fromCatalog: false });
   const [identifyOpen, setIdentifyOpen] = useState(false);
-  const [aiCloud, setAiCloud] = useState<AiMarkersResult | null>(null);
   const [show3d, setShow3d] = useState(true);
   // Recto / verso : chaque face garde sa photo, sa calibration, ses repères et ses axes X,Y.
   const [faces, setFaces] = useState<Record<Face, FaceSnap> | null>(null);
@@ -242,7 +240,8 @@ export default function App() {
 
   /** Envoi puis alignement (dents au nord, horizontale) ; image d'origine si pas de clé. */
   const uploadAligned = async (file: File): Promise<{ img: LoadedImage; angle: number | null }> => {
-    const uploaded = await api.uploadImage(file, file.name);
+    // Photo réduite et recompressée dans le navigateur avant l'envoi (souvent ×5 à ×10 plus légère).
+    const uploaded = await api.uploadImage(await shrinkPhoto(file), file.name);
     try {
       const a = await api.alignImage(uploaded.id);
       return { img: { ...a.image, fileName: file.name }, angle: a.angleDeg };
@@ -260,8 +259,8 @@ export default function App() {
       setPendingRecto(null);
       let r, v;
       try {
-        r = await uploadAligned(recto);
-        v = await uploadAligned(verso);
+        // Recto et verso envoyés en même temps.
+        [r, v] = await Promise.all([uploadAligned(recto), uploadAligned(verso)]);
       } catch (e) {
         alert(errorText(e) || 'Image illisible');
         return;
@@ -285,7 +284,6 @@ export default function App() {
       setBrightness(0);
       setContrast(1);
       setResults('');
-      setAiCloud(null);
       setFaces(both);
       setFace('recto');
       await loadFace(both.recto);
@@ -321,7 +319,6 @@ export default function App() {
       setResults('');
       setAxes(null);
       setFaces(null);
-      setAiCloud(null);
       fit(img);
       setInfo(`${file.name} — recto chargé${angle === null ? '' : `, aligné (tournée de ${angle}°)`}. Ajoutez le VERSO (bouton « Verso ») : les deux faces sont toujours analysées ensemble.`);
       setAxes(await pixelAxes(img));
@@ -341,7 +338,6 @@ export default function App() {
   /** Charge une face (photo + calibration + repères + axes) dans la visionneuse. */
   const loadFace = async (snap: FaceSnap, keepView = false) => {
     setImage(snap.image);
-    setAiCloud(snap.aiCloud ?? null);
     setCalib(snap.calib);
     setAnnotations(snap.annotations);
     setAxes(snap.axes);
@@ -356,7 +352,7 @@ export default function App() {
   /** Bascule recto ↔ verso en conservant l'état de la face quittée. */
   const switchFace = (target: Face) => {
     if (!faces || !image || target === face) return;
-    const saved = { ...faces, [face]: { image, calib, annotations, axes, aiCloud } };
+    const saved = { ...faces, [face]: { image, calib, annotations, axes } };
     setFaces(saved);
     setFace(target);
     void withBusy(() => loadFace(saved[target], true));
@@ -448,48 +444,6 @@ export default function App() {
     );
   };
 
-  const aiMarkers = () =>
-    image &&
-    withBusy(async () => {
-      setMode('pan');
-      setAnnotationStart(null);
-      setInfo('Repères IA : analyse des cuvettes, alvéoles et perçages par Claude…');
-      try {
-        const res = await api.aiMarkers(image.id, axes?.frame, mmAxes?.mmPerPx, mmAxes?.pose?.homography);
-        const next = [...annotations, ...res.annotations];
-        setAnnotations(next);
-        setSelected(new Set());
-        setAiCloud(res);
-        const pts = res.points ?? [];
-        const count = (t: string) => pts.filter((p) => p.type === t).length;
-        const note = res.note ? ` ${res.note}` : '';
-        setInfo(
-          pts.length
-            ? `Repères IA : ${count('cuvette')} cuvette(s), ${count('alveole')} alvéole(s), ${count('percage')} perçage(s) — nuage de points ` +
-                `${res.mmPerPx ? 'en mm dans le cadre de l’échelle' : 'en px (pas d’échelle)'} ; positions à vérifier.${note}`
-            : `Repères IA : aucune cuvette, alvéole ni perçage repéré.${note}`,
-        );
-        await runAnalyze(image, calib, next.length);
-      } catch (e) {
-        setInfo(errorText(e));
-      }
-    });
-
-  const exportAiCloud = () => {
-    if (!aiCloud?.points?.length) return setInfo('Lancez d’abord « Repères IA ».');
-    const data = {
-      fichier: image?.fileName,
-      face: faces ? face : undefined,
-      cadre: aiCloud.frame,
-      mm_par_px: aiCloud.mmPerPx,
-      unite: aiCloud.mmPerPx ? 'mm' : 'px',
-      note_cadre: 'X : le long de la lame depuis l’origine (épaulement) ; Y : depuis l’axe X (dos de la lame), vers les entailles.',
-      points: aiCloud.points,
-    };
-    download(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), 'nuage_points_ia.json');
-    setInfo('Nuage de points IA enregistré (JSON).');
-  };
-
   const undoAnnotation = () => {
     if (annotationStart) setAnnotationStart(null);
     else if (annotations.length) setAnnotations(annotations.slice(0, -1));
@@ -502,7 +456,6 @@ export default function App() {
     if (!annotations.length && !annotationStart) return;
     if (!confirm('Effacer tous les repères visuels ?')) return;
     setAnnotations([]);
-    setAiCloud(null);
     setSelected(new Set());
     setAnnotationStart(null);
     setMode('pan');
@@ -608,7 +561,6 @@ export default function App() {
       setCalib(next);
       setAnnotations(nextAnn);
       setAxes(null);
-      setAiCloud(null);
       setMode('pan');
       setAnnotationStart(null);
       fit(img);
@@ -702,37 +654,6 @@ export default function App() {
     }
   };
 
-  /** Détourage par l'API Claude : tableau numpy JSON → masque numpy, affiné puis affiché détouré. */
-  const claudeCutout = (reset = false) =>
-    image &&
-    withBusy(async () => {
-      setInfo(reset ? 'Retour au détourage local…' : 'Détourage Claude : envoi du tableau numpy…');
-      try {
-        const res = await api.claudeCutout(image.id, { reset });
-        setImage({ ...res.image, fileName: image.fileName });
-        setShowCutout(!reset);
-        setInfo(
-          reset
-            ? 'Détourage local rétabli.'
-            : `Détourage Claude (${res.engine === 'django' ? 'service Django numpy' : 'JavaScript'}) : ${(res.input?.[0] ?? 0) * (res.input?.[1] ?? 0)} pixels envoyés ${JSON.stringify(res.input)} → masque ${JSON.stringify(res.mask?.shape)} → filtre, puis découpe au pixel dans le filtre.${res.note ? ' ' + res.note : ''}`,
-        );
-      } catch (e) {
-        setInfo(errorText(e));
-      }
-    });
-
-  const exportNdarray = () =>
-    image &&
-    withBusy(async () => {
-      try {
-        const a = await api.ndarray(image);
-        download(new Blob([JSON.stringify(a)], { type: 'application/json' }), 'image_numpy.json');
-        setInfo(`Tableau numpy ${JSON.stringify(a.shape)} exporté (image_numpy.json).`);
-      } catch (e) {
-        setInfo(errorText(e));
-      }
-    });
-
   const startScale = () => {
     if (!image) return;
     setMode('scale');
@@ -802,7 +723,6 @@ export default function App() {
         setAxes(session.axes);
         setFaces(null);
         setPendingRecto(null);
-        setAiCloud(null);
         setSelected(new Set());
         setShowOriginal(false);
         setBrightness(session.brightness);
@@ -880,7 +800,6 @@ export default function App() {
     { label: 'Ouvrir recto + verso', short: 'Ouvrir', icon: <AddPhotoAlternateIcon />, onClick: () => photoInput.current?.click(), primary: true, always: true },
     { label: 'Identifier (recto / verso)', short: 'Identifier', icon: <KeyIcon />, onClick: () => setIdentifyOpen(true), primary: true, always: true },
     { label: 'Tracer repère', short: 'Repère', icon: <LinearScaleIcon />, onClick: startAnnotation, primary: true },
-    { label: 'Repères IA', short: 'IA', icon: <AutoAwesomeIcon />, onClick: aiMarkers },
     { label: 'Échelle butée → pointe', short: 'Échelle', icon: <StraightenIcon />, onClick: startScale, primary: true },
     { label: 'X,Y', short: 'X,Y', icon: <AddIcon />, onClick: openAxesDialog, primary: true },
     { label: 'Annuler repère', short: 'Annuler', icon: <UndoIcon />, onClick: undoAnnotation },
@@ -901,7 +820,6 @@ export default function App() {
         { label: 'Exporter clé détourée (PNG)', icon: <ContentCutIcon />, onClick: exportCutout },
         { label: 'Récupérer l’ébauche (JSON : dimensions, contour)', icon: <KeyIcon />, onClick: exportBlank },
         { label: 'Ébauche détourée recadrée (PNG)', icon: <KeyIcon />, onClick: exportBlankPng },
-        { label: 'Exporter nuage de points IA (JSON)', icon: <AutoAwesomeIcon />, onClick: exportAiCloud },
       ],
     },
     {
@@ -914,9 +832,6 @@ export default function App() {
         { label: 'Afficher original (sans réglages)', checked: showOriginal, onClick: () => setShowOriginal(!showOriginal) },
         { label: 'Afficher la clé détourée', checked: showCutout, onClick: () => setShowCutout(!showCutout) },
         { label: 'Palette couleur et ombre…', icon: <PaletteIcon />, onClick: () => void openPalette() },
-        { label: 'Détourage Claude (tableau numpy)', icon: <AutoAwesomeIcon />, onClick: () => claudeCutout() },
-        { label: 'Revenir au détourage local', onClick: () => claudeCutout(true) },
-        { label: 'Exporter l’image en tableau numpy (JSON)', icon: <FileDownloadIcon />, onClick: exportNdarray },
         { label: 'Vue 3D de la caméra (three.js)', checked: show3d, onClick: () => setShow3d(!show3d) },
         { label: 'Masquer les résultats', checked: hideResults, onClick: () => setHideResults(!hideResults), hint: 'F8' },
         { label: 'Plein écran', checked: fullscreen, onClick: () => toggleFullscreen(), hint: 'F11' },
@@ -1066,8 +981,7 @@ export default function App() {
             annotations={annotations}
             annotationStart={annotationStart}
             axes={axes}
-            aiPoints={aiCloud?.points}
-            aiAxis={aiCloud?.frame?.u ?? axes?.frame.u ?? null}
+            aiAxis={axes?.frame.u ?? null}
             onImageClick={onImageClick}
             compact={mobile}
           />
@@ -1273,7 +1187,6 @@ interface FaceSnap {
   calib: Calibration;
   annotations: Annotation[];
   axes: Axes | null;
-  aiCloud?: AiMarkersResult | null;
 }
 
 interface DrawerItem {

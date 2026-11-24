@@ -1,4 +1,0 @@
-Django>=5.1,<6
-numpy>=2.0
-Pillow>=11
-gunicorn>=23
