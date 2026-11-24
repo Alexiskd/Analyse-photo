@@ -150,7 +150,7 @@ export function textureCut(
         if (j >= 0 && core[j] && !comp[j]) { comp[j] = id; q.push(j); }
       }
     }
-    if (!border && q.length >= 30) metal.push(...q);
+    if (!border && q.length >= 30) for (const i of q) metal.push(i);
   }
   // Fond : bande au bord (6 %) hors métal, et fond de la gomme loin de la clé (> 8 px).
   const near = morph(seed, w, h, 8, true);
