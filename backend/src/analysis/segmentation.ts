@@ -313,6 +313,8 @@ export interface KeyFrame {
   yMax: number;
   /** Longueur de la clé (tête → pointe) en pixels. */
   lengthPx: number;
+  /** Composante (objet) de la clé dans la segmentation. */
+  componentId: number;
 }
 
 /**
@@ -391,6 +393,7 @@ export function keyFrame(seg: Segmentation): KeyFrame | null {
     yMin: tMin / scale,
     yMax: tMax / scale,
     lengthPx: (sMax - sMin) / scale,
+    componentId: c.id,
   };
 }
 

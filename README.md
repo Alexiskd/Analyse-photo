@@ -26,6 +26,8 @@ niveaux de gris, variance du Laplacien, médian 5×5, réduction INTER_AREA, Can
 | POST | `/api/images/:id/analyze` | Rapport qualité + calibration |
 | POST | `/api/images/:id/snap` `{point}` | Repère accroché au contour : droit, d'un bord de la clé à l'autre |
 | GET | `/api/images/:id/cutout` | Clé détourée : PNG à fond transparent |
+| GET | `/api/images/:id/blank[?mmPerPx=]` | **Ébauche** de la clé plate : dimensions (px et mm), contour, repère X,Y, échelle |
+| GET | `/api/images/:id/blank/png` | Ébauche détourée, recadrée sur la clé (PNG transparent) |
 | POST | `/api/images/:id/ai-markers` | Repères IA : un segment par entaille de la clé plate (API Claude) |
 
 ### Contour de la clé et repères accrochés (sans IA)
@@ -39,6 +41,17 @@ mode « Tracer repère » place un repère perpendiculaire au dos de la lame, du
 contour, affiné au pixel près sur la photo en pleine résolution. On enchaîne les clics ; Échap termine.
 **Affichage → Afficher la clé détourée** montre la clé sans fond ; **Session → Exporter clé détourée**
 l'enregistre en PNG transparent.
+
+### Ébauche et échelle automatique
+
+À l'ouverture d'une photo, la pièce de 2 € est cherchée automatiquement. Si elle est trouvée, l'échelle
+(mm/px = 25,75 mm ÷ diamètre) est appliquée à l'ébauche détourée : longueur de la clé mesurée en mm et
+axes X,Y gradués posés sans saisie. Sinon, le bouton X,Y permet de saisir la dimension de la clé.
+
+`GET /api/images/:id/blank` renvoie l'ébauche mesurée sur la photo : longueur totale, longueur et largeur
+de la lame, largeur de la tête (px, et mm si l'échelle est connue), rectangle englobant, contour simplifié
+(pixels de la photo, et mm dans le repère X,Y de la clé). Échelle : paramètre `mmPerPx`, sinon pièce de
+2 € détectée, sinon aucune. Aucune identification de référence commerciale n'est faite.
 
 ### Axes X,Y (croix latine)
 
