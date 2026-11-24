@@ -2,7 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { randomUUID } from 'node:crypto';
 import sharp from 'sharp';
 import { Gray, glareAndDark, laplacianVariance, rgbToGray } from './vision';
-import { Segmentation, alphaMask, segment, segmentFromAlpha, segmentFromWorkMask, workChannels, workGray } from './segmentation';
+import { Segmentation, alphaMask, alphaToWork, segment, workChannels, workGray } from './segmentation';
 import { NdArray, claudeMask, djangoMask, djangoUrl, gridFilter, maskToNdArray, refineMask, toNdArray } from './claude-cutout';
 import { eraseBackground } from './bg-eraser';
 import { textureCutFromSeeds } from './texture';
@@ -94,6 +94,7 @@ export class ImageStoreService {
       background: image.claudeSeg ? 'claude' : image.alpha ? 'removed-ai' : 'local',
       removeShadow: image.removeShadow,
       shadow: image.seg?.shadow ? { present: image.seg.shadow.present, removed: image.seg.shadow.removed } : undefined,
+      filters: (image.claudeSeg ?? image.seg)?.filters,
     };
   }
 
@@ -127,11 +128,9 @@ export class ImageStoreService {
   segmentation(id: string): Segmentation {
     const image = this.get(id);
     if (image.claudeSeg) return image.claudeSeg;
-    if (!image.seg && image.alpha) {
-      const ai = segmentFromAlpha(image.alpha, image.width, image.height, image.rgb, { removeShadow: image.removeShadow });
-      if (ai.components.length) image.seg = ai;
-    }
-    image.seg ??= segment(image.rgb, image.width, image.height, { removeShadow: image.removeShadow });
+    // Masque rembg (s'il existe) = filtre IA des trois filtres (IA, texture, palette).
+    const aiMask = image.alpha ? alphaToWork(image.alpha, image.width, image.height) : null;
+    image.seg ??= segment(image.rgb, image.width, image.height, { removeShadow: image.removeShadow, aiMask });
     return image.seg;
   }
 
@@ -191,7 +190,8 @@ export class ImageStoreService {
     const { scale, gray } = workGray(image.rgb, image.width, image.height);
     const fine = eraseBackground(workChannels(image.rgb, image.width, image.height, scale), gray);
     const refined = refineMask(mask, gh, gw, fine.mask, fine.gray.width, fine.gray.height);
-    const seg = segmentFromWorkMask(refined, image.rgb, image.width, image.height, fine.gray, fine.edges, { removeShadow: image.removeShadow });
+    // Masque Claude affiné = filtre IA ; fusion avec les filtres texture et palette.
+    const seg = segment(image.rgb, image.width, image.height, { removeShadow: image.removeShadow, aiMask: refined });
     if (!seg.components.length) throw new BadRequestException('Masque Claude sans clé exploitable.');
     image.claudeSeg = seg;
     image.palette = undefined;
@@ -216,10 +216,8 @@ export class ImageStoreService {
   async cutout(id: string, crop?: [number, number, number, number]): Promise<Buffer> {
     const image = this.get(id);
     const seg = this.segmentation(id);
-    // Masque IA : bords adoucis comme remove.bg ; sinon masque local (0/255) agrandi.
-    const alpha = image.alpha && !image.claudeSeg
-      ? shadowFreeAlpha(image.alpha, image.width, image.height, seg)
-      : await sharp(Buffer.from(alphaMask(seg)), { raw: { width: seg.width, height: seg.height, channels: 1 } })
+    // Détourage fusionné (trois filtres : IA, texture, palette) : masque de travail agrandi.
+    const alpha = await sharp(Buffer.from(alphaMask(seg)), { raw: { width: seg.width, height: seg.height, channels: 1 } })
       .resize(image.width, image.height, { fit: 'fill', kernel: 'linear' })
       .extractChannel(0) // sharp renvoie sinon 3 canaux : le masque alpha doit n'en avoir qu'un
       .raw()
@@ -279,21 +277,4 @@ export class ImageStoreService {
       this.images.delete(oldest.id);
     }
   }
-}
-
-/**
- * Masque alpha IA sans l'ombre portée : les pixels d'ombre trouvés par le moteur (taille de travail)
- * sont rendus transparents, si le retrait de l'ombre est actif.
- */
-function shadowFreeAlpha(alpha: Uint8Array, width: number, height: number, seg: Segmentation): Buffer {
-  const out = Buffer.from(alpha);
-  const mask = seg.shadowMask;
-  if (!seg.shadow?.removed || !mask) return out;
-  for (let y = 0; y < height; y++) {
-    const wy = Math.min(seg.height - 1, Math.floor(y * seg.scale));
-    for (let x = 0; x < width; x++) {
-      if (mask[wy * seg.width + Math.min(seg.width - 1, Math.floor(x * seg.scale))]) out[y * width + x] = 0;
-    }
-  }
-  return out;
 }

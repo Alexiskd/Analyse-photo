@@ -243,6 +243,7 @@ export interface Palette {
   ombreSupprimee: boolean;
   ombrePart: number;
   message: string;
+  filtres?: { used: string[]; agreement: Record<string, number>; rejectedObjects: number; seed: string };
 }
 
 /** Tableau équivalent numpy en JSON : np.array(data, dtype) redonne le tableau. */

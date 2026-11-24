@@ -54,6 +54,16 @@ rembg tourne dans un service séparé (`rembg/Dockerfile`) : sur Render, créer 
 **Root Directory = `rembg`**, puis renseigner `REMBG_URL` sur le service principal.
 Le modèle `isnet-general-use` demande environ 1 Go de RAM : sur l'offre gratuite (512 Mo), utiliser `REMBG_MODEL=u2netp`.
 
+### Découpage par trois filtres : IA, texture, palette
+
+`backend/src/analysis/filters.ts`. D'autres objets peuvent être sur la photo (stylo, bouchon, carton…).
+0. **Objet de référence** : parmi les objets du masque IA (Claude ou rembg), sinon de la gomme, on prend celui qui ressemble le plus à du métal : peu saturé, texturé, allongé.
+1. **Filtre texture** : le moteur de texture est appris sur cet objet. Un pixel trop éloigné de la texture du métal (nouveauté) est rejeté.
+2. **Filtre palette** : les couleurs de la clé sont comparées à celles du fond et à celles des **autres objets** (palettes séparées).
+3. **Filtre IA** : le masque IA, s'il existe.
+
+**Fusion** : un pixel est gardé si la moyenne des filtres disponibles dépasse 0,5. Le bord exact est celui de la gomme. Le rapport (filtres utilisés, accord en %, objets écartés) s'affiche dans **Affichage → Palette couleur et ombre…**.
+
 ### Moteur de reconnaissance de texture
 
 `backend/src/analysis/texture.ts`. Chaque pixel reçoit 6 descripteurs :
