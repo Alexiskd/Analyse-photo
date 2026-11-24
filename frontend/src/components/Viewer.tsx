@@ -25,6 +25,8 @@ interface Props {
 }
 
 const AXES_COLOR = '#00b7ff';
+/** Tracé des axes en perspective (désactivé : axes parallèles au bas de la clé dans l'image). */
+const PERSPECTIVE_AXES = false;
 
 /** Croix latine graduée : X le long de la lame (long), Y perpendiculaire (court), graduations en µm (px sans échelle). */
 const projectors = new WeakMap<object, (x: number, y: number) => Point>();
@@ -35,7 +37,9 @@ function drawAxes(ctx: CanvasRenderingContext2D, view: View, axes: Axes) {
   const s = scaleOf(view);
   let P = (x: number, y: number): Point =>
     toScreen(view, [f.origin[0] + x * f.u[0] + y * f.n[0], f.origin[1] + x * f.u[1] + y * f.n[1]]);
-  if (pose && unit === 'mm') {
+  // Axes dessinés dans le plan de l'image, parallèles au bas de la clé (clé alignée horizontalement).
+  // La perspective (pose) sert aux mesures, plus au tracé : projetées, les graduations penchaient.
+  if (pose && unit === 'mm' && PERSPECTIVE_AXES) {
     // Perspective : graduations en mm projetées par la caméra three.js (alignées sur l'angle de la clé).
     let project = projectors.get(pose);
     if (!project) projectors.set(pose, (project = makeProjector(pose)));
