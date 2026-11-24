@@ -152,18 +152,17 @@ export function analyze(gray: Gray, stats: GlobalStats, req: AnalyzeRequest): An
   };
 
   const quality = sharp < 90 ? 'Netteté potentiellement faible' : sharp < 220 ? 'Netteté à vérifier visuellement' : 'Netteté globale plutôt bonne';
+  const hasCalibration = !!(req.diameter || req.autoDiameter || req.manualDiameter);
   const lines = [
     `Qualité photographique : ${quality} (indication, pas validation métrologique)`,
     `Image : ${w} × ${h} px`,
     `${quality} (score Laplacien : ${fmt(sharp, 1)}, indicatif)`,
     `Reflets possibles : ${fmt(glare, 2)}% | Zones sombres : ${fmt(dark, 2)}%`,
   ];
-  lines.push(
-    localSharp !== null
-      ? `Netteté locale (zone de référence) : ${fmt(localSharp, 1)} — score indicatif`
-      : 'Netteté locale : indisponible (calibration nécessaire).',
-  );
-  if (diffPct !== null) {
+  if (localSharp !== null) lines.push(`Netteté locale (zone de référence) : ${fmt(localSharp, 1)} — score indicatif`);
+  if (!hasCalibration) {
+    // Plus de pièce de référence : l'échelle vient des axes X,Y (catalogue de l'ébauche ou saisie).
+  } else if (diffPct !== null) {
     lines.push(`Comparaison auto / manuel : ${fmt(req.autoDiameter!, 1)} / ${fmt(req.manualDiameter!, 1)} px ; écart ${fmt(diffPct, 2)}%`);
     lines.push(
       diffPct > ALERT_PCT
@@ -171,20 +170,21 @@ export function analyze(gray: Gray, stats: GlobalStats, req: AnalyzeRequest): An
         : 'Concordance des calibrations : écart inférieur ou égal à 2 % (précision réelle non garantie).',
     );
   } else lines.push('Comparaison auto / manuel : effectuer les deux calibrations sur la même photo.');
-
   const calibrationAlert =
     diffPct !== null
       ? diffPct > ALERT_PCT
         ? 'À VÉRIFIER — écart supérieur à 2 %'
         : 'CONCORDANCE INDICATIVE — écart ≤ 2 %'
       : 'NON ÉVALUÉE — deux calibrations nécessaires';
-  lines.push('Diagnostic calibration : ' + calibrationAlert);
-  lines.push(
-    calibrated
-      ? `Calibration ${req.method} : ${fmt(req.diameter!, 1)} px pour 25,75 mm → ${fmt(COIN_MM / req.diameter!, 5)} mm/px (indicatif)`
-      : 'Calibration absente ou incohérente : refaire la sélection sur la pièce.',
-  );
-  lines.push(`Perspective : ${req.perspectiveNote}.`);
+  if (hasCalibration) {
+    lines.push('Diagnostic calibration : ' + calibrationAlert);
+    lines.push(
+      calibrated
+        ? `Calibration ${req.method} : ${fmt(req.diameter!, 1)} px pour 25,75 mm → ${fmt(COIN_MM / req.diameter!, 5)} mm/px (indicatif)`
+        : 'Calibration absente ou incohérente : refaire la sélection sur la pièce.',
+    );
+    lines.push(`Perspective : ${req.perspectiveNote}.`);
+  }
   lines.push('Les coordonnées et longueurs des repères sont calculées dans la photo originale, sans facteur de zoom.');
   lines.push(
     'Qualité : ' +
@@ -194,7 +194,7 @@ export function analyze(gray: Gray, stats: GlobalStats, req: AnalyzeRequest): An
           ? 'À CONTRÔLER VISUELLEMENT (netteté moyenne)'
           : 'NETTETÉ GLOBALE SATISFAISANTE (indicatif)'),
   );
-  if (req.coinConfidence !== null) lines.push(`Support du contour circulaire : ${req.coinConfidence}% ; identification de la pièce NON garantie.`);
+  if (hasCalibration && req.coinConfidence !== null) lines.push(`Support du contour circulaire : ${req.coinConfidence}% ; identification de la pièce NON garantie.`);
   lines.push(`Repères visuels numérotés : ${req.annotationsCount} (longueurs image en pixels uniquement).`);
   lines.push('Coplanarité et précision métrologique NON garanties. Aucun code de clé extrait.');
 

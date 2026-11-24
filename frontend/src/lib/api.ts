@@ -1,4 +1,4 @@
-import type { AiMarkersResult, AnalyzeResult, Blank, Calibration, IdentifyResult, KeyFrame, Point, DetectCoinResult, ImageInfo } from '../types';
+import type { AiMarkersResult, AnalyzeResult, Blank, Calibration, IdentifyResult, KeyFrame, Mat3, Point, Pose, DetectCoinResult, ImageInfo } from '../types';
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
@@ -58,8 +58,18 @@ export const snapMarker = (id: string, point: Point) =>
   request<{ segment: [Point, Point] }>(`/api/images/${id}/snap`, json({ point }));
 
 /** Repères IA dans le cadre de l'échelle affiché (axes X,Y), s'il existe. */
-export const aiMarkers = (id: string, frame?: { origin: Point; u: Point; n: Point } | null, mmPerPx?: number | null) =>
-  request<AiMarkersResult>(`/api/images/${id}/ai-markers`, json({ frame: frame ?? undefined, mmPerPx: mmPerPx ?? undefined }));
+export const aiMarkers = (id: string, frame?: { origin: Point; u: Point; n: Point } | null, mmPerPx?: number | null, homography?: Mat3 | null) =>
+  request<AiMarkersResult>(
+    `/api/images/${id}/ai-markers`,
+    json({ frame: frame ?? undefined, mmPerPx: mmPerPx ?? undefined, homography: homography ?? undefined }),
+  );
+
+/** Position de la caméra par rapport à la clé (perspective), à partir des cotes de lame ou de l'échelle. */
+export function pose(img: ImageInfo, p: { bladeLengthMm?: number; bladeWidthMm?: number; mmPerPx?: number }): Promise<Pose> {
+  const q = new URLSearchParams({ v: String(img.version) });
+  for (const [k, v] of Object.entries(p)) if (v) q.set(k, String(v));
+  return request<Pose>(`/api/images/${img.id}/pose?${q}`);
+}
 
 export const analyzeImage = (id: string, calib: Calibration, annotationsCount: number, fileName: string) =>
   request<AnalyzeResult>(

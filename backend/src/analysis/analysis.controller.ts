@@ -19,6 +19,7 @@ import { ClaudeMarkersService } from './claude-markers.service';
 import { analyze, detectCoin } from './analysis.logic';
 import { Blank, extractBlank } from './blank';
 import { AutoScale, MeasureOptions, autoScale, measure } from './measure';
+import { Mat3, Pose, estimatePose } from './pose';
 import { KeyFrame, keyFrame, snapMarker } from './segmentation';
 import { AiMarkersResult, AnalyzeRequest, AnalyzeResult, DetectCoinResult, ImageInfo, Point } from './analysis.types';
 
@@ -96,11 +97,15 @@ export class AnalysisController {
 
   /** Repères IA : nuage de points (cuvettes, alvéoles, perçages) dans le cadre de l'échelle. */
   @Post(':id/ai-markers')
-  aiMarkers(@Param('id', ParseUUIDPipe) id: string, @Body() body: { frame?: unknown; mmPerPx?: unknown } = {}): Promise<AiMarkersResult> {
+  aiMarkers(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: { frame?: unknown; mmPerPx?: unknown; homography?: unknown } = {},
+  ): Promise<AiMarkersResult> {
     const f = body?.frame as { origin?: unknown; u?: unknown; n?: unknown } | undefined;
     const frame = f && isPoint(f.origin) && isPoint(f.u) && isPoint(f.n) ? { origin: f.origin, u: f.u, n: f.n } : null;
     const mm = isNum(body?.mmPerPx) && body.mmPerPx > 0 && body.mmPerPx < 10 ? body.mmPerPx : null;
-    return this.claude.detect(id, { frame, mmPerPx: mm });
+    const hm = Array.isArray(body?.homography) && body.homography.length === 9 && body.homography.every(isNum) ? (body.homography as Mat3) : null;
+    return this.claude.detect(id, { frame, mmPerPx: mm, homography: hm });
   }
 
   @Post()
@@ -143,6 +148,28 @@ export class AnalysisController {
   ): Blank {
     const res = measure(this.store.gray(id), this.store.segmentation(id), options(mmPerPx, keyLengthMm)).blank;
     if (!res) throw new UnprocessableEntityException('Aucune clé détectée sur la photo.');
+    return res;
+  }
+
+  /**
+   * Position de la caméra par rapport à la clé (perspective) : cotes de lame en mm (catalogue),
+   * ou mmPerPx (échelle saisie) ; focale « équivalent 24×36 » optionnelle (26 mm par défaut).
+   */
+  @Get(':id/pose')
+  pose(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query('bladeLengthMm') bladeLengthMm?: string,
+    @Query('bladeWidthMm') bladeWidthMm?: string,
+    @Query('mmPerPx') mmPerPx?: string,
+    @Query('focal35') focal35?: string,
+  ): Pose {
+    const n = (v?: string) => (v === undefined || v === '' ? undefined : Number(v));
+    const dims = { bladeLengthMm: n(bladeLengthMm), bladeWidthMm: n(bladeWidthMm), mmPerPx: n(mmPerPx) };
+    for (const v of Object.values(dims)) if (v !== undefined && !(Number.isFinite(v) && v > 0 && v < 500)) throw new BadRequestException('Cote invalide');
+    const f = n(focal35);
+    const img = this.store.get(id);
+    const res = estimatePose(this.store.segmentation(id), img.width, img.height, dims, f && f > 5 && f < 300 ? f : undefined);
+    if (!res) throw new UnprocessableEntityException('Perspective non calculable : lame de la clé introuvable ou cotes manquantes.');
     return res;
   }
 

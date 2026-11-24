@@ -203,6 +203,24 @@ function widthProfile(pts: Array<[number, number]>, sMin: number, sMax: number) 
   return width;
 }
 
+/**
+ * La tête est du côté de la largeur maximale (profil lissé) : un anneau ou un fil accroché à la tête,
+ * minces, ne trompent pas ce critère comme ils trompaient une moyenne sur les extrémités.
+ */
+function headAtStart(width: Float64Array): boolean {
+  const nb = width.length;
+  const k = Math.max(1, Math.round(nb * 0.03));
+  let best = -1;
+  let at = 0;
+  for (let i = 0; i < nb; i++) {
+    let sum = 0;
+    let cnt = 0;
+    for (let j = Math.max(0, i - k); j <= Math.min(nb - 1, i + k); j++) { sum += width[j]; cnt++; }
+    if (sum / cnt > best) { best = sum / cnt; at = i; }
+  }
+  return at < nb / 2;
+}
+
 const median = (v: number[]) => {
   const a = [...v].sort((x, y) => x - y);
   return a.length ? a[Math.floor(a.length / 2)] : 0;
@@ -219,11 +237,9 @@ function bladeAxis(labels: Int32Array, w: number, c: Component): [number, number
   const len = sMax - sMin;
   const width = widthProfile(pts, sMin, sMax);
   const nb = width.length;
-  const band = Math.max(1, Math.floor(nb * 0.2));
-  const avg = (a: number, b: number) => { let t = 0; for (let k = a; k < b; k++) t += width[k]; return t / Math.max(1, b - a); };
   // Objet peu allongé (pièce) : pas de lame.
   if (len < 1.6 * Math.max(...Array.from(width))) return null;
-  const headAtMin = avg(0, band) > avg(nb - band, nb);
+  const headAtMin = headAtStart(width);
   const lo = headAtMin ? sMin + len * 0.45 : sMin + len * 0.05;
   const hi = headAtMin ? sMax - len * 0.05 : sMax - len * 0.45;
   let n = 0, sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0;
@@ -279,18 +295,18 @@ function straightEdgeAxis(labels: Int32Array, w: number, h: number, c: Component
     // Le dos de la lame est presque parallèle à l'axe de la clé (les côtés de la tête ne le sont pas).
     if (Math.abs(ux * c.ux + uy * c.uy) < Math.cos((20 * Math.PI) / 180)) continue;
     let count = 0;
-    for (let k = 0; k < m; k++) if (Math.abs(-(xs[k] - xs[a]) * uy + (ys[k] - ys[a]) * ux) <= 1) count++;
+    for (let k = 0; k < m; k++) if (Math.abs(-(xs[k] - xs[a]) * uy + (ys[k] - ys[a]) * ux) <= 1.5) count++;
     if (count > best) {
       best = count;
       bestLine = [xs[a], ys[a], ux, uy];
     }
   }
-  if (!bestLine || best < c.extent * 0.25) return null;
+  if (!bestLine || best < c.extent * 0.2) return null;
   // Ajustement final (ACP) sur les points du segment retenu.
   const [x0, y0, ux, uy] = bestLine;
   let n = 0, sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0;
   for (let k = 0; k < m; k++) {
-    if (Math.abs(-(xs[k] - x0) * uy + (ys[k] - y0) * ux) > 1) continue;
+    if (Math.abs(-(xs[k] - x0) * uy + (ys[k] - y0) * ux) > 1.5) continue;
     n++; sx += xs[k]; sy += ys[k]; sxx += xs[k] ** 2; syy += ys[k] ** 2; sxy += xs[k] * ys[k];
   }
   const mx = sx / n;
@@ -338,10 +354,8 @@ export function keyFrame(seg: Segmentation): KeyFrame | null {
   for (const [sv] of pts) { sMin = Math.min(sMin, sv); sMax = Math.max(sMax, sv); }
   let width = widthProfile(pts, sMin, sMax);
   const nb = width.length;
-  const band = Math.max(1, Math.floor(nb * 0.15));
-  const avg = (a: number, b: number) => { let t = 0; for (let k = a; k < b; k++) t += width[k]; return t / Math.max(1, b - a); };
   // La tête est l'extrémité la plus large : X est orienté vers l'autre extrémité (la pointe).
-  if (avg(nb - band, nb) > avg(0, band)) {
+  if (!headAtStart(width)) {
     ux = -ux;
     uy = -uy;
     pts = pts.map(([sv, tv]) => [-sv, -tv]);

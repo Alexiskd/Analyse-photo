@@ -2,7 +2,8 @@ import { BadRequestException, Body, Controller, Get, Param, Post, UnprocessableE
 import { FileFieldsInterceptor } from '@nestjs/platform-express';
 import { ImageStoreService } from './image-store.service';
 import { extractBlank } from './blank';
-import { autoScale, catalogScale } from './measure';
+import { catalogScale } from './measure';
+import { estimatePose } from './pose';
 import { identifyKey, KeyIdentification } from './identify';
 import { CatalogResult, lookupBlank } from './catalog-lookup';
 import { hasClaudeKey } from './claude-client';
@@ -11,7 +12,7 @@ const clean = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim().slic
 
 /**
  * Identification de la clé (recto + verso) et calibrage X,Y automatique par les cotes catalogue
- * de l'ébauche (DOM de pages publiques, sinon API Claude), avec la pièce de 2 € comme contrôle.
+ * de l'ébauche (DOM de pages publiques, sinon API Claude), en perspective (position de la caméra).
  */
 @Controller('api')
 export class IdentifyController {
@@ -70,7 +71,7 @@ export class IdentifyController {
     const faces = await Promise.all([recto, verso].map(async (file) => {
       const image = await this.store.add(file.buffer);
       const seg = this.store.segmentation(image.id);
-      return { image, seg, gray: this.store.gray(image.id), measured: extractBlank(seg, { mmPerPx: null, source: null, coinDiameterPx: null }) };
+      return { image, seg, measured: extractBlank(seg, { mmPerPx: null, source: null, coinDiameterPx: null }) };
     }));
     if (!faces[0].measured) throw new UnprocessableEntityException('Aucune clé détectée sur le recto.');
 
@@ -89,22 +90,24 @@ export class IdentifyController {
     // 4) Repère X,Y calibré sur chaque face : cote catalogue ÷ même cote mesurée sur cette face.
     const basisLabel = { lame: 'longueur de lame', longueur: 'longueur totale', largeur: 'largeur de lame' };
     const out = faces.map((f, idx) => {
-      if (!f.measured) return { image: f.image, scale: null, blank: null };
+      if (!f.measured) return { image: f.image, scale: null, blank: null, pose: null };
       const fromCatalog = found ? catalogScale(f.measured.dimensions, catalog!.dimensions) : null;
-      const coin = autoScale(f.gray, f.seg);
-      const coinMmPerPx = coin.source === 'piece' ? coin.mmPerPx : null;
-      const ecartPct = fromCatalog && coinMmPerPx ? Math.round((Math.abs(fromCatalog.mmPerPx - coinMmPerPx) / coinMmPerPx) * 1000) / 10 : null;
       const mmPerPx = fromCatalog?.mmPerPx ?? null;
-      const blank = extractBlank(f.seg, { mmPerPx, source: mmPerPx ? 'client' : null, coinDiameterPx: coin.coin?.diameterPx ?? null });
+      const blank = extractBlank(f.seg, { mmPerPx, source: mmPerPx ? 'client' : null, coinDiameterPx: null });
+      // Position de la caméra (perspective) à partir du rectangle de la lame et des cotes catalogue.
+      const pose = fromCatalog
+        ? estimatePose(f.seg, f.image.width, f.image.height, { bladeLengthMm: catalog!.dimensions.bladeLengthMm, bladeWidthMm: catalog!.dimensions.bladeWidthMm, mmPerPx: fromCatalog.mmPerPx })
+        : null;
       const face = idx === 0 ? 'Recto' : 'Verso';
       const message = fromCatalog
         ? `${face} : repère X,Y calibré par le catalogue (${basisLabel[fromCatalog.basis]} ${fromCatalog.catalogMm} mm) — ${(fromCatalog.mmPerPx * 1000).toFixed(1)} µm/px` +
-          (ecartPct !== null ? ` ; écart avec la pièce de 2 € : ${ecartPct} %.` : '.')
+          (pose ? ` ; caméra à ${pose.distanceMm} mm, inclinée de ${pose.tiltDeg}°.` : '.')
         : `${face} : ébauche introuvable — saisissez l'échelle manuellement.`;
       return {
         image: f.image,
-        scale: { mmPerPx, source: fromCatalog ? 'catalogue' : null, basis: fromCatalog?.basis ?? null, coinMmPerPx, ecartPct, message },
+        scale: { mmPerPx, source: fromCatalog ? 'catalogue' : null, basis: fromCatalog?.basis ?? null, message },
         blank,
+        pose,
       };
     });
 

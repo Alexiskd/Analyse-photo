@@ -29,7 +29,6 @@ import AddPhotoAlternateIcon from '@mui/icons-material/AddPhotoAlternate';
 import AnalyticsIcon from '@mui/icons-material/Analytics';
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
 import CameraAltIcon from '@mui/icons-material/CameraAlt';
-import CenterFocusStrongIcon from '@mui/icons-material/CenterFocusStrong';
 import ContentCutIcon from '@mui/icons-material/ContentCut';
 import DeleteIcon from '@mui/icons-material/Delete';
 import DeleteSweepIcon from '@mui/icons-material/DeleteSweep';
@@ -41,30 +40,28 @@ import KeyIcon from '@mui/icons-material/Key';
 import LinearScaleIcon from '@mui/icons-material/LinearScale';
 import MenuIcon from '@mui/icons-material/Menu';
 import OpenWithIcon from '@mui/icons-material/OpenWith';
-import RestartAltIcon from '@mui/icons-material/RestartAlt';
 import RotateLeftIcon from '@mui/icons-material/RotateLeft';
 import RotateRightIcon from '@mui/icons-material/RotateRight';
 import SaveIcon from '@mui/icons-material/Save';
 import SaveAltIcon from '@mui/icons-material/SaveAlt';
-import StraightenIcon from '@mui/icons-material/Straighten';
 import TuneIcon from '@mui/icons-material/Tune';
 import UndoIcon from '@mui/icons-material/Undo';
 import * as api from './lib/api';
-import { COIN_MM, dist, fitView, rotatePoint, validDiameter } from './lib/geometry';
+import { dist, fitView, rotatePoint } from './lib/geometry';
+import { makeImageToModel } from './lib/perspective';
 import { buildReport, buildSession, download, readSession, renderAnnotated } from './lib/files';
 import { Viewer } from './components/Viewer';
 import { ImageSettings } from './components/ImageSettings';
 import { MeasureTable } from './components/MeasureTable';
 import { AxesDialog } from './components/AxesDialog';
 import { IdentifyDialog } from './components/IdentifyDialog';
+import { Pose3DView } from './components/Pose3DView';
 import {
   EMPTY_CALIBRATION,
-  type AnalyzeResult,
   type Annotation,
   type AiMarkersResult,
   type Axes,
   type Calibration,
-  type DetectCoinResult,
   type IdentifyResult,
   type LoadedImage,
   type Mode,
@@ -74,7 +71,6 @@ import {
 
 const INITIAL_INFO = 'Ouvrez une photo. Molette : zoom ; glisser : déplacer ; double-clic : ajuster.';
 const INITIAL_RESULTS = 'Contrôle de qualité photographique uniquement. Aucun code de taillage n’est calculé.';
-const EMPTY_SUMMARY = { text: 'Auto : — | Manuel : — | Écart : —', level: 'none' as const };
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export default function App() {
@@ -93,7 +89,6 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [info, setInfo] = useState(INITIAL_INFO);
   const [results, setResults] = useState(INITIAL_RESULTS);
-  const [summary, setSummary] = useState<{ text: string; level: AnalyzeResult['summaryLevel'] }>(EMPTY_SUMMARY);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [snapToEdge, setSnapToEdge] = useState(true);
   const [showCutout, setShowCutout] = useState(false);
@@ -102,6 +97,7 @@ export default function App() {
   const [axesDialog, setAxesDialog] = useState(false);
   const [identifyOpen, setIdentifyOpen] = useState(false);
   const [aiCloud, setAiCloud] = useState<AiMarkersResult | null>(null);
+  const [show3d, setShow3d] = useState(true);
   // Recto / verso : chaque face garde sa photo, sa calibration, ses repères et ses axes X,Y.
   const [faces, setFaces] = useState<Record<Face, FaceSnap> | null>(null);
   const [face, setFace] = useState<Face>('recto');
@@ -181,7 +177,6 @@ export default function App() {
     try {
       const r = await api.analyzeImage(img.id, cal, nAnnotations, img.fileName);
       setResults(r.lines.join('\n'));
-      setSummary({ text: r.summary, level: r.summaryLevel });
       return r;
     } catch (e) {
       setInfo(errorText(e));
@@ -219,64 +214,14 @@ export default function App() {
       setSelected(new Set());
       setMode('pan');
       setAnnotationStart(null);
-      setSummary(EMPTY_SUMMARY);
       setResults('');
       setAxes(null);
       setFaces(null);
       setAiCloud(null);
       fit(img);
-      setInfo(`${file.name} — image chargée. Recherche de la pièce de 2 € et de la clé…`);
-      await autoScale(img, EMPTY_CALIBRATION, 0);
+      setInfo(`${file.name} — image chargée. Échelle : bouton « Identifier » (cotes catalogue) ou « X,Y » (dimension saisie).`);
+      await runAnalyze(img, EMPTY_CALIBRATION, 0);
     });
-
-  const calibFromCoin = (res: DetectCoinResult, base: Calibration): Calibration => {
-    const reset: Calibration = { ...base, pts: [], diameter: null, coinConfidence: res.confidence, perspectiveNote: 'Non évaluée' };
-    return res.status === 'ok'
-      ? {
-          ...reset,
-          pts: res.pts!,
-          diameter: res.diameter!,
-          autoDiameter: res.diameter!,
-          autoCenter: res.center!,
-          method: 'Auto (à confirmer)',
-          perspectiveNote: res.perspectiveNote!,
-        }
-      : { ...reset, method: 'Non calibré' };
-  };
-
-  /**
-   * Échelle automatique : pièce de 2 € détectée → mm/px → ébauche mesurée → axes X,Y gradués
-   * avec la longueur de la clé calculée (aucune saisie). Sans pièce, l'utilisateur saisit la longueur.
-   */
-  const autoScale = async (img: LoadedImage, base: Calibration, nAnnotations: number) => {
-    let coin: DetectCoinResult;
-    try {
-      coin = await api.detectCoin(img.id);
-    } catch (e) {
-      setInfo(errorText(e));
-      return;
-    }
-    const cal = calibFromCoin(coin, base);
-    setCalib(cal);
-    if (coin.status !== 'ok') {
-      await runAnalyze(img, cal, nAnnotations);
-      setInfo(`${img.fileName} — pièce de 2 € non détectée : bouton X,Y pour saisir la dimension de la clé.`);
-      return;
-    }
-    const mmPerPx = COIN_MM / coin.diameter!;
-    try {
-      const b = await api.blank(img, mmPerPx);
-      const lengthMm = Math.round(b.dimensions.lengthMm! * 10) / 10;
-      setAxes({ frame: b.frame, keyLengthMm: lengthMm, stepMm: 1, mmPerPx });
-      setInfo(
-        `Échelle automatique (pièce de 2 €, contour ${coin.confidence} %) : clé de ${lengthMm.toLocaleString('fr-FR')} mm, ` +
-          `${(mmPerPx * 1000).toFixed(1)} µm/px. Vérifiez la ligne verte sur la pièce.`,
-      );
-    } catch (e) {
-      setInfo(`Pièce détectée, mais ${errorText(e).toLowerCase()}`);
-    }
-    await runAnalyze(img, cal, nAnnotations);
-  };
 
   /** Charge une face (photo + calibration + repères + axes) dans la visionneuse. */
   const loadFace = async (snap: FaceSnap) => {
@@ -316,14 +261,16 @@ export default function App() {
           image: { ...r.image, fileName: file.name },
           calib: EMPTY_CALIBRATION,
           annotations: [],
-          axes: res.found && mm && b?.dimensions.lengthMm ? { frame: b.frame, keyLengthMm: Math.round(b.dimensions.lengthMm * 10) / 10, stepMm: 1, mmPerPx: mm } : null,
+          axes:
+            res.found && mm && b?.dimensions.lengthMm
+              ? { frame: b.frame, keyLengthMm: Math.round(b.dimensions.lengthMm * 10) / 10, stepMm: 1, mmPerPx: mm, pose: r.pose }
+              : null,
         };
       };
       const both = { recto: snap('recto', recto), verso: snap('verso', verso) };
       setShowOriginal(false);
       setBrightness(0);
       setContrast(1);
-      setSummary(EMPTY_SUMMARY);
       setFaces(both);
       setFace('recto');
       await loadFace(both.recto);
@@ -341,7 +288,7 @@ export default function App() {
     image &&
     withBusy(async () => {
       try {
-        const scale = axes?.mmPerPx ?? (calib.diameter && validDiameter(calib.diameter, image.width, image.height) ? COIN_MM / calib.diameter : null);
+        const scale = axes?.mmPerPx ?? null;
         const b = await api.blank(image, scale);
         download(new Blob([JSON.stringify({ fichier: image.fileName, ...b }, null, 2)], { type: 'application/json' }), 'ebauche_cle.json');
         const d = b.dimensions;
@@ -368,41 +315,6 @@ export default function App() {
       }
     });
 
-  const autoCoin = () =>
-    image &&
-    withBusy(async () => {
-      setMode('pan');
-      setAnnotationStart(null);
-      let res;
-      try {
-        res = await api.detectCoin(image.id);
-      } catch (e) {
-        setInfo(errorText(e));
-        return;
-      }
-      const next = calibFromCoin(res, calib);
-      setCalib(next);
-      setInfo(res.message);
-      await runAnalyze(image, next, annotations.length);
-    });
-
-  const manual = () => {
-    if (!image) return;
-    setAnnotationStart(null);
-    setMode('manual');
-    setCalib({ ...calib, pts: [], diameter: null, method: 'Manuel (en cours)' });
-    setInfo('Mode manuel : cliquez sur le PREMIER bord de la pièce, puis sur le bord OPPOSÉ. Le déplacement est désactivé pendant la sélection.');
-  };
-
-  const resetCalibration = () => {
-    if (!image) return;
-    setCalib(EMPTY_CALIBRATION);
-    setMode('pan');
-    setAnnotationStart(null);
-    setInfo('Calibration réinitialisée. Photo, zoom et repères conservés.');
-    void runAnalyze(image, EMPTY_CALIBRATION, annotations.length);
-  };
-
   const startAnnotation = () => {
     if (!image) return;
     setMode('annotate');
@@ -421,7 +333,7 @@ export default function App() {
       setAnnotationStart(null);
       setInfo('Repères IA : analyse des cuvettes, alvéoles et perçages par Claude…');
       try {
-        const res = await api.aiMarkers(image.id, axes?.frame, axes?.mmPerPx);
+        const res = await api.aiMarkers(image.id, axes?.frame, axes?.mmPerPx, axes?.pose?.homography);
         const next = [...annotations, ...res.annotations];
         setAnnotations(next);
         setSelected(new Set());
@@ -482,7 +394,7 @@ export default function App() {
 
   const onImageClick = (pt: Point, inside: boolean) => {
     if (!image) return;
-    if (!inside) return setInfo('Cliquez directement sur la pièce, dans la zone de la photo.');
+    if (!inside) return setInfo('Cliquez directement sur la clé, dans la zone de la photo.');
     if (mode === 'origin' && axes) {
       // Le croisement glisse le long de X (l'axe X reste sur le dos de la lame).
       const f = axes.frame;
@@ -523,24 +435,6 @@ export default function App() {
       }
       return;
     }
-    if (mode !== 'manual') return;
-    const pts = [...calib.pts, pt];
-    if (pts.length === 1) {
-      setCalib({ ...calib, pts });
-      setInfo('Premier point enregistré (jaune). Cliquez maintenant sur le bord opposé de la pièce.');
-      return;
-    }
-    const d = dist(pts[0], pts[1]);
-    if (!validDiameter(d, image.width, image.height)) {
-      setCalib({ ...calib, pts: [], diameter: null });
-      setInfo('Diamètre incohérent avec la taille de la photo : recommencez sur les deux bords de la pièce.');
-      return;
-    }
-    const next: Calibration = { ...calib, pts, diameter: d, method: 'Manuel', manualDiameter: d };
-    setCalib(next);
-    setMode('pan');
-    setInfo(`Calibration manuelle enregistrée : ${d.toFixed(1)} pixels ; échelle indicative ${(COIN_MM / d).toFixed(5)} mm/pixel.`);
-    void runAnalyze(image, next, annotations.length);
   };
 
   const rotate = (clockwise: boolean) =>
@@ -600,21 +494,27 @@ export default function App() {
       try {
         const frame = axes?.frame ?? (await api.keyFrame(image));
         const mmPerPx = keyLengthMm / frame.lengthPx;
-        setAxes({ frame, keyLengthMm, stepMm, mmPerPx });
+        // Perspective : position de la caméra estimée sur la lame (échelle saisie, sans pièce de référence).
+        const pose = await api.pose(image, { mmPerPx }).catch(() => null);
+        setAxes({ frame, keyLengthMm, stepMm, mmPerPx, pose });
         // Recto / verso : la même dimension de clé calibre aussi l'autre face (sa propre longueur en pixels).
         if (faces) {
           const other: Face = face === 'recto' ? 'verso' : 'recto';
           const snap = faces[other];
           try {
             const f2 = snap.axes?.frame ?? (await api.keyFrame(snap.image));
-            setFaces({ ...faces, [other]: { ...snap, axes: { frame: f2, keyLengthMm, stepMm, mmPerPx: keyLengthMm / f2.lengthPx } } });
+            const mm2 = keyLengthMm / f2.lengthPx;
+            const pose2 = await api.pose(snap.image, { mmPerPx: mm2 }).catch(() => null);
+            setFaces({ ...faces, [other]: { ...snap, axes: { frame: f2, keyLengthMm, stepMm, mmPerPx: mm2, pose: pose2 } } });
           } catch {
             /* pas de clé détectée sur l'autre face : elle reste sans axes */
           }
         }
         setInfo(
-          `Axes X,Y : clé de ${keyLengthMm} mm = ${frame.lengthPx.toFixed(1)} px → ${mmPerPx.toFixed(5)} mm/px ; graduations tous les ${stepMm} mm. ` +
-            'Échelle indicative (perspective et coplanarité non garanties).',
+          `Axes X,Y : clé de ${keyLengthMm} mm = ${frame.lengthPx.toFixed(1)} px ; graduations tous les ${stepMm} mm. ` +
+            (pose
+              ? `Perspective : caméra à ${pose.distanceMm} mm, inclinée de ${pose.tiltDeg}° (focale supposée ${pose.intrinsics.focal35} mm éq. 24×36).`
+              : 'Perspective non calculable : échelle uniforme (indicative).'),
         );
       } catch (e) {
         setInfo(errorText(e));
@@ -758,9 +658,6 @@ export default function App() {
   const actions: Array<{ label: string; short: string; icon: ReactNode; onClick: () => unknown; primary?: boolean; always?: boolean }> = [
     { label: 'Ouvrir une photo', short: 'Ouvrir', icon: <AddPhotoAlternateIcon />, onClick: () => photoInput.current?.click(), primary: true, always: true },
     { label: 'Identifier (recto / verso)', short: 'Identifier', icon: <KeyIcon />, onClick: () => setIdentifyOpen(true), primary: true, always: true },
-    { label: 'Détection auto', short: 'Pièce auto', icon: <CenterFocusStrongIcon />, onClick: autoCoin },
-    { label: 'Calibration manuelle', short: 'Calibrer', icon: <StraightenIcon />, onClick: manual },
-    { label: 'Réinitialiser calibration', short: 'Réinit.', icon: <RestartAltIcon />, onClick: resetCalibration },
     { label: 'Tracer repère', short: 'Repère', icon: <LinearScaleIcon />, onClick: startAnnotation, primary: true },
     { label: 'Repères IA', short: 'IA', icon: <AutoAwesomeIcon />, onClick: aiMarkers },
     { label: 'X,Y', short: 'X,Y', icon: <AddIcon />, onClick: openAxesDialog, primary: true },
@@ -794,6 +691,7 @@ export default function App() {
         { label: 'Réglages image', icon: <TuneIcon />, onClick: () => setSettingsOpen(true) },
         { label: 'Afficher original (sans réglages)', checked: showOriginal, onClick: () => setShowOriginal(!showOriginal) },
         { label: 'Afficher la clé détourée', checked: showCutout, onClick: () => setShowCutout(!showCutout) },
+        { label: 'Vue 3D de la caméra (three.js)', checked: show3d, onClick: () => setShow3d(!show3d) },
         { label: 'Masquer les résultats', checked: hideResults, onClick: () => setHideResults(!hideResults), hint: 'F8' },
         { label: 'Plein écran', checked: fullscreen, onClick: () => toggleFullscreen(), hint: 'F11' },
         { label: 'Rétablir les réglages image', icon: <ImageIcon />, onClick: resetImageSettings },
@@ -804,23 +702,20 @@ export default function App() {
       items: [
         { label: 'Accrocher au contour de la clé', checked: snapToEdge, onClick: () => setSnapToEdge(!snapToEdge) },
         { label: 'Supprimer repère(s) sélectionné(s)', icon: <DeleteIcon />, onClick: deleteSelected },
-        { label: 'Échelle automatique (pièce de 2 €)', icon: <CenterFocusStrongIcon />, onClick: () => image && withBusy(() => autoScale(image, calib, annotations.length)) },
         { label: 'Axes X,Y : échelle et dimension…', icon: <AddIcon />, onClick: openAxesDialog },
         { label: 'Déplacer l’origine des axes', icon: <OpenWithIcon />, onClick: moveAxesOrigin },
       ],
     },
   ];
 
-  // Échelle des longueurs du tableau : axes X,Y (dimension de clé saisie) en priorité, sinon pièce de 2 €.
-  const coinOk = !!image && calib.diameter !== null && validDiameter(calib.diameter, image.width, image.height);
-  const umPerPx = axes ? axes.mmPerPx * 1000 : coinOk ? (COIN_MM / calib.diameter!) * 1000 : null;
+  // Échelle des longueurs du tableau : axes X,Y (catalogue de l'ébauche ou dimension saisie), en perspective si connue.
+  const umPerPx = axes ? axes.mmPerPx * 1000 : null;
+  const toMm = useMemo(() => (axes?.pose ? makeImageToModel(axes.pose) : null), [axes?.pose]);
   const scaleSource = axes
-    ? `Échelle : axes X,Y (clé de ${axes.keyLengthMm} mm) — ${umPerPx!.toFixed(1)} µm/px, indicative.`
-    : coinOk
-      ? `Échelle : pièce de 2 € (${calib.method}) — ${umPerPx!.toFixed(1)} µm/px, indicative.`
-      : 'Aucune échelle : calibrez la pièce de 2 € ou ajoutez les axes X,Y pour obtenir les longueurs en µm.';
+    ? `Échelle : axes X,Y (clé de ${axes.keyLengthMm} mm)` +
+      (axes.pose ? ` — perspective : caméra à ${axes.pose.distanceMm} mm, inclinée de ${axes.pose.tiltDeg}°.` : ` — ${umPerPx!.toFixed(1)} µm/px, indicative.`)
+    : 'Aucune échelle : bouton « Identifier » (cotes catalogue) ou « X,Y » (dimension saisie) pour obtenir les longueurs en µm.';
 
-  const summaryColor = summary.level === 'alert' ? 'error' : summary.level === 'ok' ? 'success' : 'default';
 
   return (
     <Box sx={{ height: '100dvh', display: 'flex', flexDirection: 'column', bgcolor: 'background.default' }}>
@@ -880,7 +775,6 @@ export default function App() {
       </Box>
 
       <Box sx={{ px: 1, pt: 1, display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
-        <Chip size="small" color={summaryColor} variant={summary.level === 'none' ? 'outlined' : 'filled'} label={summary.text} sx={{ maxWidth: '100%' }} />
         {faces && (
           <ToggleButtonGroup size="small" exclusive value={face} onChange={(_, v) => v && switchFace(v)} disabled={busy}>
             <ToggleButton value="recto" sx={{ py: 0.25, px: 1.5 }}>
@@ -896,6 +790,7 @@ export default function App() {
         )}
       </Box>
 
+      <Box sx={{ position: 'relative', flex: 1, display: 'flex', flexDirection: 'column', minHeight: 180 }}>
       <Viewer
         source={source}
         width={image?.width ?? 0}
@@ -914,6 +809,8 @@ export default function App() {
         onImageClick={onImageClick}
         compact={mobile}
       />
+        {show3d && axes?.pose && <Pose3DView pose={axes.pose} onClose={() => setShow3d(false)} />}
+      </Box>
 
       <Typography variant="body2" color="text.secondary" sx={{ px: 1.5, py: 0.5, minHeight: 28 }}>
         {info}
@@ -931,7 +828,7 @@ export default function App() {
                 {results}
               </Box>
             ) : (
-              <MeasureTable annotations={annotations} selected={selected} onSelect={setSelected} umPerPx={umPerPx} scaleSource={scaleSource} />
+              <MeasureTable annotations={annotations} selected={selected} onSelect={setSelected} umPerPx={umPerPx} scaleSource={scaleSource} toMm={toMm} />
             )}
           </Box>
         </Paper>

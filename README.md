@@ -1,6 +1,8 @@
 # Maison Bouvet — Analyse Photo v3.0 (React + NestJS)
 
-Contrôle photographique et calibration indicative sur une pièce de 2 € (25,75 mm).
+Contrôle photographique de clés plates : détourage, repères, identification de l'ébauche (recto / verso),
+échelle tirée des cotes catalogue (ou saisie) et perspective (position de la caméra, three.js).
+**La pièce de 2 € n'est plus nécessaire.**
 Portage web de `maison_bouvet_analyse_v2_5.py` (Tkinter + OpenCV).
 **Aucun code de clé ni dimension de taillage n'est calculé.**
 
@@ -8,7 +10,7 @@ Portage web de `maison_bouvet_analyse_v2_5.py` (Tkinter + OpenCV).
 
 ```
 frontend/   React 19 + Vite : visionneuse (zoom, déplacement), calibration, repères, sessions, export
-backend/    NestJS 11 : stockage des photos, rotation, détection de la pièce, analyse qualité
+backend/    NestJS 11 : stockage des photos, rotation, détourage, perspective, identification, analyse qualité
 ```
 
 Les traitements OpenCV de la v2.5 sont réécrits en TypeScript pur (`backend/src/analysis/vision.ts`) :
@@ -26,7 +28,7 @@ niveaux de gris, variance du Laplacien, médian 5×5, réduction INTER_AREA, Can
 | POST | `/api/images` (multipart `file`) | Charge une photo (orientation EXIF appliquée) → `{id, width, height, version}` |
 | GET | `/api/images/:id` | Photo en PNG |
 | POST | `/api/images/:id/rotate` `{clockwise}` | Rotation de 90° |
-| POST | `/api/images/:id/detect-coin` | Détection automatique de la pièce |
+| POST | `/api/images/:id/detect-coin` | (ancien) détection de la pièce de 2 €, plus utilisée par l'interface |
 | POST | `/api/images/:id/analyze` | Rapport qualité + calibration |
 | POST | `/api/images/:id/snap` `{point}` | Repère accroché au contour : droit, d'un bord de la clé à l'autre |
 | GET | `/api/images/:id/cutout` | Clé détourée : PNG à fond transparent |
@@ -46,29 +48,27 @@ contour, affiné au pixel près sur la photo en pleine résolution. On enchaîne
 **Affichage → Afficher la clé détourée** montre la clé sans fond ; **Session → Exporter clé détourée**
 l'enregistre en PNG transparent.
 
-### Ébauche et échelle automatique
+### Ébauche et échelle
 
-À l'ouverture d'une photo, la pièce de 2 € est cherchée automatiquement. Si elle est trouvée, l'échelle
-(mm/px = 25,75 mm ÷ diamètre) est appliquée à l'ébauche détourée : longueur de la clé mesurée en mm et
-axes X,Y gradués posés sans saisie. Sinon, le bouton X,Y permet de saisir la dimension de la clé.
+L'échelle vient des cotes catalogue de l'ébauche (bouton **Identifier**, recto / verso) ou de la dimension
+de clé saisie (bouton **X,Y**) ; plus de pièce de référence.
 
 `GET /api/images/:id/blank` renvoie l'ébauche mesurée sur la photo : longueur totale, longueur et largeur
 de la lame, largeur de la tête (px, et mm si l'échelle est connue), rectangle englobant, contour simplifié
-(pixels de la photo, et mm dans le repère X,Y de la clé). Échelle : paramètre `mmPerPx`, sinon pièce de
-2 € détectée, sinon aucune. Aucune identification de référence commerciale n'est faite.
+(pixels de la photo, et mm dans le repère X,Y de la clé). Échelle : paramètre `mmPerPx` ou `keyLengthMm`. Aucune identification de référence commerciale n'est faite.
 
 ### API de mesure en un appel
 
 ```bash
 curl -F file=@cle.jpg https://analyse-photo.onrender.com/api/measure
-# sans pièce de 2 € sur la photo : fournir la longueur réelle de la clé
+# fournir la longueur réelle de la clé pour obtenir les mm
 curl -F file=@cle.jpg -F keyLengthMm=56 https://analyse-photo.onrender.com/api/measure
 ```
 
 Réponse : `image` (id, taille), `scale` (`mmPerPx`, `source` = `client` | `piece` | `longueur` | `null`,
-pièce détectée, message), `dimensions` (longueur, lame, tête en px et mm), `frame` (axes X,Y), `bbox`,
+message), `dimensions` (longueur, lame, tête en px et mm), `frame` (axes X,Y), `bbox`,
 `outline` (contour en px et en mm), `links` (photo, clé détourée, ébauche PNG recadrée…).
-Priorité de l'échelle : `mmPerPx` fourni → pièce de 2 € détectée → `keyLengthMm` fourni.
+Échelle : `mmPerPx` fourni, sinon `keyLengthMm` fourni.
 
 ### Identification recto / verso et calibrage X,Y automatique
 
@@ -83,12 +83,26 @@ Bouton **Identifier** : l'utilisateur fournit le **recto** et le **verso** de la
    Résultats gardés 24 h.
    Les références lues sont essayées dans l'ordre (3 au plus).
 3. **Repères X,Y sur les deux photos** : pour chaque face, mm/px = cote catalogue ÷ même cote mesurée sur
-   cette face (longueur de lame en priorité, sinon longueur totale, sinon largeur de lame) ; la pièce de
-   2 €, si présente, sert de contrôle (écart affiché). Bascule **Recto / Verso** dans l'interface, chaque
+   cette face (longueur de lame en priorité, sinon longueur totale, sinon largeur de lame) ; perspective calculée pour chaque face (position de la caméra). Bascule **Recto / Verso** dans l'interface, chaque
    face gardant ses repères et ses axes.
 4. **`found`** (booléen de la réponse) : `false` si l'ébauche est introuvable en API et en recherche DOM —
    la fenêtre d'échelle s'ouvre alors et l'utilisateur saisit la dimension de la clé, appliquée aux deux
    faces.
+
+### Perspective : position de la caméra (three.js)
+
+`GET /api/images/:id/pose?bladeLengthMm=&bladeWidthMm=` (ou `mmPerPx=`, option `focal35=`) : le rectangle
+de la lame — dos rectiligne, droite des sommets des dents (bord d'origine), épaulement, pointe — et ses
+cotes en mm donnent une homographie plan de la clé → photo, décomposée avec une focale supposée
+(26 mm équivalent 24×36 par défaut, variable `FOCAL_35MM`) : rotation, translation, position de la
+caméra dans le repère de la clé, inclinaison et distance. Une clé vue côté verso (repère indirect) est
+gérée (`mirrored`).
+
+Dans le navigateur, **three.js** place une `PerspectiveCamera` à cette position : les graduations X,Y sont
+projetées en perspective (alignées sur l'angle de la clé), les longueurs du tableau et les mm du nuage
+de points IA passent par l'homographie inverse, et une **vue 3D** (orbitale) montre la clé, ses axes et la
+caméra. Limite : l'inclinaison se déduit de la convergence des bords de la lame — peu précise sur une
+photo prise presque à la verticale.
 
 ### Axes X,Y (croix latine)
 
@@ -165,8 +179,8 @@ Tests de la partie vision : `npm test`.
 - Photo : zoom à deux doigts, déplacement au doigt ; un appui (sans glisser) place un repère.
   La pastille « Tracé des repères » (ou Échap) termine le tracé.
 - Résultats en onglets **Rapport** / **Repères** (appui sur une ligne pour la sélectionner). Le tableau des
-  repères donne les longueurs en **micromètres** : échelle des axes X,Y en priorité, sinon calibration
-  sur la pièce de 2 € ; « — » tant qu’aucune échelle n’est définie.
+  repères donne les longueurs en **micromètres** (échelle des axes X,Y, en perspective si elle est
+  connue) ; « — » tant qu’aucune échelle n’est définie.
 
 ## Raccourcis
 

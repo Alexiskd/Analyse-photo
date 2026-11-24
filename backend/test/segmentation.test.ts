@@ -142,6 +142,11 @@ for (const c of cases) {
     const len = Math.hypot(q[0] - p[0], q[1] - p[1]);
     assert.ok(Math.abs(((q[0] - p[0]) * f.u[0] + (q[1] - p[1]) * f.u[1]) / len) < 0.02, 'repère non perpendiculaire');
     assert.ok(len > 25 && len <= 72, `longueur du repère ${len.toFixed(1)}`);
+    // Position de la caméra (vue de dessus) : trouvée, que la clé soit vue en miroir ou non.
+    const { estimatePose } = await import('../src/analysis/pose');
+    const pose = estimatePose(seg, k.w, k.h, { mmPerPx: 0.05 })!;
+    assert.ok(pose, 'pas de pose');
+    assert.ok(pose.tiltDeg < 12, `inclinaison ${pose.tiltDeg}°`);
   });
 }
 
@@ -171,7 +176,7 @@ test('mesure automatique : priorité mm/px fourni, puis longueur de clé si pas 
   const k = flatKey({ angle: 10, headRight: true, cuts: 'top' });
   const seg = segment(k.rgb, k.w, k.h);
   const gray = rgbToGray(k.rgb, k.w, k.h);
-  // Aucune pièce sur cette photo : sans option, pas d'échelle.
+  // Sans option (plus de pièce de référence) : pas d'échelle.
   const none = autoScale(gray, seg);
   assert.equal(none.source, null);
   assert.equal(none.mmPerPx, null);
@@ -186,21 +191,19 @@ test('mesure automatique : priorité mm/px fourni, puis longueur de clé si pas 
   assert.ok(Math.abs(given.blank!.dimensions.lengthMm! - 110) <= 1);
 });
 
-test('mesure automatique : pièce de 2 € détectée = échelle', async () => {
-  const { autoScale } = await import('../src/analysis/measure');
-  const k = flatKey({ angle: 0, headRight: false, cuts: 'top' });
-  // Ajoute une pièce de 2 € (Ø 200 px → 0,12875 mm/px) en bas à droite.
-  const [cx, cy, r] = [1300, 1000, 100];
-  for (let y = cy - r - 2; y <= cy + r + 2; y++) {
-    for (let x = cx - r - 2; x <= cx + r + 2; x++) {
-      const inside = Math.min(1, Math.max(0, r + 0.5 - Math.hypot(x - cx, y - cy)));
-      if (!inside) continue;
-      const i = (y * k.w + x) * 3;
-      const v = Math.round(inside * (70 + 20 * Math.sin((x + y) / 9)) + (1 - inside) * k.rgb[i]);
-      k.rgb[i] = k.rgb[i + 1] = k.rgb[i + 2] = v;
-    }
-  }
-  const s = autoScale(rgbToGray(k.rgb, k.w, k.h), segment(k.rgb, k.w, k.h), { keyLengthMm: 99 });
-  assert.equal(s.source, 'piece', s.message);
-  assert.ok(Math.abs(s.mmPerPx! - 25.75 / 200) / (25.75 / 200) < 0.02, `mm/px ${s.mmPerPx}`);
+test('perspective : rectangle de la lame et pose sur une photo prise à la verticale', async () => {
+  const { bladeCorners, estimatePose } = await import('../src/analysis/pose');
+  const k = flatKey({ angle: 15, headRight: false, cuts: 'top' });
+  const seg = segment(k.rgb, k.w, k.h);
+  const b = bladeCorners(seg)!;
+  assert.ok(b, 'pas de rectangle de lame');
+  const expected = [k.toGlobal(-250, 35), k.toGlobal(550, 35), k.toGlobal(550, -35), k.toGlobal(-250, -35)];
+  b.corners.forEach((c, i) => {
+    const d = Math.hypot(c[0] - expected[i][0], c[1] - expected[i][1]);
+    assert.ok(d <= 6, `coin ${i} à ${d.toFixed(1)} px`);
+  });
+  const pose = estimatePose(seg, k.w, k.h, { bladeLengthMm: 40, bladeWidthMm: 3.5 })!;
+  assert.ok(pose, 'pas de pose');
+  assert.ok(pose.tiltDeg < 12, `inclinaison ${pose.tiltDeg}° pour une vue de dessus`);
+  assert.ok(pose.reprojErrorPx < 0.01);
 });

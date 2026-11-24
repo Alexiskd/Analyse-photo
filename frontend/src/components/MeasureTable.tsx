@@ -1,5 +1,5 @@
 import { Table, TableBody, TableCell, TableHead, TableRow, Typography } from '@mui/material';
-import type { Annotation } from '../types';
+import type { Annotation, Point } from '../types';
 import { dist } from '../lib/geometry';
 
 interface Props {
@@ -10,10 +10,13 @@ interface Props {
   umPerPx: number | null;
   /** Origine de l'échelle, affichée sous le tableau. */
   scaleSource: string;
+  /** Perspective connue : photo (px) → plan de la clé (mm). */
+  toMm?: ((p: Point) => Point) | null;
 }
 
 /** Tableau des repères — longueurs en micromètres. Un appui sélectionne / désélectionne une ligne. */
-export function MeasureTable({ annotations, selected, onSelect, umPerPx, scaleSource }: Props) {
+export function MeasureTable({ annotations, selected, onSelect, umPerPx, scaleSource, toMm }: Props) {
+  const lengthUm = (a: Point, b: Point) => (toMm ? dist(toMm(a), toMm(b)) * 1000 : umPerPx ? dist(a, b) * umPerPx : null);
   if (!annotations.length) {
     return (
       <Typography variant="body2" color="text.secondary" sx={{ p: 2 }}>
@@ -41,7 +44,7 @@ export function MeasureTable({ annotations, selected, onSelect, umPerPx, scaleSo
             <TableRow key={i} hover selected={selected.has(i)} onClick={() => toggle(i)} sx={{ cursor: 'pointer' }}>
               <TableCell align="center">{i + 1}</TableCell>
               <TableCell align="center">
-                {umPerPx ? Math.round(dist(a, b) * umPerPx).toLocaleString('fr-FR') : '—'}
+                {lengthUm(a, b) !== null ? Math.round(lengthUm(a, b)!).toLocaleString('fr-FR') : '—'}
               </TableCell>
             </TableRow>
           ))}

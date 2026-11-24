@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { AiPoint, Annotation, Axes, Mode, Point, View } from '../types';
 import { scaleOf, toImage, toScreen, zoomAt } from '../lib/geometry';
+import { makeProjector } from '../lib/perspective';
 
 interface Props {
   source: CanvasImageSource | null;
@@ -26,11 +27,22 @@ interface Props {
 const AXES_COLOR = '#00b7ff';
 
 /** Croix latine graduée : X le long de la lame (long), Y perpendiculaire (court), graduations en mm. */
+const projectors = new WeakMap<object, (x: number, y: number) => Point>();
+
 function drawAxes(ctx: CanvasRenderingContext2D, view: View, axes: Axes) {
-  const { frame: f, mmPerPx, stepMm } = axes;
+  const { frame: f, mmPerPx, stepMm, pose } = axes;
   const s = scaleOf(view);
-  const P = (x: number, y: number): Point =>
+  let P = (x: number, y: number): Point =>
     toScreen(view, [f.origin[0] + x * f.u[0] + y * f.n[0], f.origin[1] + x * f.u[1] + y * f.n[1]]);
+  if (pose) {
+    // Perspective : graduations en mm projetées par la caméra three.js (alignées sur l'angle de la clé).
+    let project = projectors.get(pose);
+    if (!project) projectors.set(pose, (project = makeProjector(pose)));
+    const o = pose.corners.image[0];
+    const shift = (f.origin[0] - o[0]) * f.u[0] + (f.origin[1] - o[1]) * f.u[1]; // origine déplacée le long de X
+    const proj = project;
+    P = (x: number, y: number): Point => toScreen(view, proj((x + shift) * mmPerPx, y * mmPerPx));
+  }
   const stepPx = stepMm / mmPerPx;
   const tickScreen = stepPx * s;
   const marginX = (f.xMax - f.xMin) * 0.04;
@@ -90,7 +102,11 @@ function drawAxes(ctx: CanvasRenderingContext2D, view: View, axes: Axes) {
   ctx.arc(o[0], o[1], 4, 0, Math.PI * 2);
   ctx.fill();
   ctx.font = 'bold 12px Arial';
-  ctx.fillText(`0 — échelle ${(mmPerPx * 1000).toFixed(1)} µm/px`, o[0] + 8, o[1] + 16);
+  ctx.fillText(
+    pose ? `0 — perspective : caméra ${pose.distanceMm} mm, ${pose.tiltDeg}°` : `0 — échelle ${(mmPerPx * 1000).toFixed(1)} µm/px`,
+    o[0] + 8,
+    o[1] + 16,
+  );
   ctx.restore();
 }
 
