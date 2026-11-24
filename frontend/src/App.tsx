@@ -40,6 +40,9 @@ export default function App() {
   const [results, setResults] = useState(INITIAL_RESULTS);
   const [summary, setSummary] = useState<{ text: string; level: AnalyzeResult['summaryLevel'] }>(EMPTY_SUMMARY);
   const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [snapToEdge, setSnapToEdge] = useState(true);
+  const [showCutout, setShowCutout] = useState(false);
+  const [cutout, setCutout] = useState<ImageBitmap | null>(null);
   const [busy, setBusy] = useState(false);
   const canvasSize = useRef({ w: 0, h: 0 });
   const photoInput = useRef<HTMLInputElement>(null);
@@ -59,10 +62,31 @@ export default function App() {
     };
   }, [image?.id, image?.version]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Clé détourée (fond transparent), chargée à la demande.
+  useEffect(() => {
+    setCutout(null);
+    if (!image || !showCutout) return;
+    let cancelled = false;
+    setInfo('Détourage de la clé…');
+    fetch(api.cutoutUrl(image))
+      .then((r) => (r.ok ? r.blob() : Promise.reject(new Error('Détourage impossible'))))
+      .then((b) => createImageBitmap(b))
+      .then((bmp) => {
+        if (cancelled) return;
+        setCutout(bmp);
+        setInfo('Clé détourée : fond supprimé automatiquement.');
+      })
+      .catch((e) => !cancelled && setInfo(errorText(e)));
+    return () => {
+      cancelled = true;
+    };
+  }, [image?.id, image?.version, showCutout]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Réglages visuels appliqués à l'affichage seulement : pixel × contraste + luminosité.
   const b = useDeferredValue(brightness);
   const c = useDeferredValue(contrast);
   const source = useMemo<CanvasImageSource | null>(() => {
+    if (showCutout && cutout) return cutout;
     if (!bitmap || showOriginal || (b === 0 && c === 1)) return bitmap;
     const canvas = document.createElement('canvas');
     canvas.width = bitmap.width;
@@ -78,7 +102,7 @@ export default function App() {
     }
     ctx.putImageData(data, 0, 0);
     return canvas;
-  }, [bitmap, showOriginal, b, c]);
+  }, [bitmap, showOriginal, b, c, showCutout, cutout]);
 
   const fit = (img: { width: number; height: number } | null = image) => {
     if (img) setView(fitView(img.width, img.height, canvasSize.current.w, canvasSize.current.h));
@@ -184,7 +208,11 @@ export default function App() {
     if (!image) return;
     setMode('annotate');
     setAnnotationStart(null);
-    setInfo('Repère visuel : cliquez sur le premier point puis sur le second. Deux clics, sans glisser.');
+    setInfo(
+      snapToEdge
+        ? 'Repère accroché au contour : cliquez sur la lame à l’endroit voulu ; le repère se place droit, d’un bord à l’autre. Échap pour terminer.'
+        : 'Repère visuel : cliquez sur le premier point puis sur le second. Deux clics, sans glisser.',
+    );
   };
 
   const aiMarkers = () =>
@@ -236,6 +264,21 @@ export default function App() {
   const onImageClick = (pt: Point, inside: boolean) => {
     if (!image) return;
     if (!inside) return setInfo('Cliquez directement sur la pièce, dans la zone de la photo.');
+    if (mode === 'annotate' && snapToEdge) {
+      void withBusy(async () => {
+        try {
+          const { segment } = await api.snapMarker(image.id, pt);
+          // Mise à jour fonctionnelle : plusieurs clics rapides ne s'écrasent pas.
+          setAnnotations((prev) => {
+            setInfo(`Repère n°${prev.length + 1} accroché au contour (${dist(segment[0], segment[1]).toFixed(1)} px). Cliquez sur une autre entaille, ou Échap pour terminer.`);
+            return [...prev, segment];
+          });
+        } catch (e) {
+          setInfo(errorText(e));
+        }
+      });
+      return;
+    }
     if (mode === 'annotate') {
       if (!annotationStart) {
         setAnnotationStart(pt);
@@ -309,6 +352,19 @@ export default function App() {
       }
     });
 
+  const exportCutout = () =>
+    image &&
+    withBusy(async () => {
+      try {
+        const res = await fetch(api.cutoutUrl(image));
+        if (!res.ok) throw new Error('Détourage impossible');
+        download(await res.blob(), 'cle_detouree.png');
+        setInfo('Clé détourée enregistrée (PNG, fond transparent).');
+      } catch (e) {
+        alert(errorText(e));
+      }
+    });
+
   const analyze = () => image && withBusy(async () => void (await runAnalyze(image, calib, annotations.length)));
 
   const exportReport = () =>
@@ -377,7 +433,14 @@ export default function App() {
   shortcuts.current = (e: KeyboardEvent) => {
     const ctrl = e.ctrlKey || e.metaKey;
     if (e.key === 'F11') toggleFullscreen();
-    else if (e.key === 'Escape') toggleFullscreen(false);
+    else if (e.key === 'Escape') {
+      if (mode !== 'pan') {
+        setMode('pan');
+        setAnnotationStart(null);
+        setInfo('Tracé terminé.');
+      }
+      toggleFullscreen(false);
+    }
     else if (e.key === 'F8') setHideResults((h) => !h);
     else if (ctrl && e.key.toLowerCase() === 'o') photoInput.current?.click();
     else if (ctrl && e.key.toLowerCase() === 's') void saveSession();
@@ -414,6 +477,8 @@ export default function App() {
             items: [
               { type: 'action', label: 'Sauver session', onClick: saveSession, shortcut: 'Ctrl+S' },
               { type: 'action', label: 'Ouvrir session', onClick: () => sessionInput.current?.click() },
+              { type: 'separator' },
+              { type: 'action', label: 'Exporter clé détourée (PNG)', onClick: exportCutout },
             ],
           },
           {
@@ -424,6 +489,7 @@ export default function App() {
               { type: 'action', label: 'Rotation 90° gauche', onClick: () => rotate(false) },
               { type: 'action', label: 'Réglages image', onClick: () => setSettingsOpen(true) },
               { type: 'check', label: 'Afficher original (sans réglages)', checked: showOriginal, onClick: () => setShowOriginal(!showOriginal) },
+              { type: 'check', label: 'Afficher la clé détourée (fond supprimé)', checked: showCutout, onClick: () => setShowCutout(!showCutout) },
               { type: 'separator' },
               { type: 'check', label: 'Plein écran', checked: fullscreen, onClick: () => toggleFullscreen(), shortcut: 'F11' },
               { type: 'check', label: 'Masquer les résultats', checked: hideResults, onClick: () => setHideResults(!hideResults), shortcut: 'F8' },
@@ -432,7 +498,10 @@ export default function App() {
           },
           {
             label: 'Repères',
-            items: [{ type: 'action', label: 'Supprimer repère sélectionné', onClick: deleteSelected }],
+            items: [
+              { type: 'check', label: 'Accrocher les repères au contour de la clé', checked: snapToEdge, onClick: () => setSnapToEdge(!snapToEdge) },
+              { type: 'action', label: 'Supprimer repère sélectionné', onClick: deleteSelected },
+            ],
           },
         ]}
       />
