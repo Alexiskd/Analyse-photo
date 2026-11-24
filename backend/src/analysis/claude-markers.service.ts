@@ -1,15 +1,16 @@
 import { BadGatewayException, Injectable, ServiceUnavailableException } from '@nestjs/common';
 import sharp from 'sharp';
 import { ImageStoreService } from './image-store.service';
-import { AiMarkersResult } from './analysis.types';
+import { AiFrame, AiMarkersResult, Point } from './analysis.types';
 import { claudeMessages, hasClaudeKey } from './claude-client';
-import { AI_MAX_EDGE, PROMPT, TOOL, parseMarkers } from './claude-markers.logic';
+import { AI_MAX_EDGE, PROMPT, TOOL, buildPointCloud, parseHoles, parseMarkers } from './claude-markers.logic';
+import { keyFrame, snapMarker } from './segmentation';
 
 @Injectable()
 export class ClaudeMarkersService {
   constructor(private readonly store: ImageStoreService) {}
 
-  async detect(id: string): Promise<AiMarkersResult> {
+  async detect(id: string, opts: { frame?: AiFrame | null; mmPerPx?: number | null } = {}): Promise<AiMarkersResult> {
     if (!hasClaudeKey()) throw new ServiceUnavailableException('Clé API Claude absente : définissez CLAUDE_API_KEY sur le serveur.');
     const image = this.store.get(id);
     const scale = Math.min(1, AI_MAX_EDGE / Math.max(image.width, image.height));
@@ -40,6 +41,25 @@ export class ClaudeMarkersService {
     })) as { content?: Array<{ type: string; name?: string; input?: unknown }> };
     const call = body?.content?.find((c) => c.type === 'tool_use' && c.name === TOOL.name);
     if (!call) throw new BadGatewayException('Réponse de Claude sans repères.');
-    return parseMarkers(call.input, scale, image.width, image.height);
+    const base = parseMarkers(call.input, scale, image.width, image.height);
+    const holes = parseHoles(call.input, scale, image.width, image.height);
+
+    // Fond de chaque cuvette recalé sur le contour réel de la clé (extrémité la plus proche du point IA).
+    const seg = this.store.segmentation(id);
+    const gray = this.store.gray(id);
+    const tol = Math.min(image.width, image.height) * 0.03;
+    const cuts = base.annotations.map(([bottom]): Point => {
+      const snap = snapMarker(seg, gray, bottom);
+      if (!snap) return bottom;
+      const best = snap.segment.reduce((a, b) => (Math.hypot(b[0] - bottom[0], b[1] - bottom[1]) < Math.hypot(a[0] - bottom[0], a[1] - bottom[1]) ? b : a));
+      return Math.hypot(best[0] - bottom[0], best[1] - bottom[1]) <= tol ? best : bottom;
+    });
+
+    // Cadre de l'échelle : celui des axes X,Y affichés, sinon repère de la clé détourée.
+    const kf = keyFrame(seg);
+    const frame: AiFrame | null = opts.frame ?? (kf ? { origin: kf.origin, u: kf.u, n: kf.n } : null);
+    if (!frame) return { ...base, points: [], frame: null, mmPerPx: opts.mmPerPx ?? null };
+    const cloud = buildPointCloud(cuts, holes, frame, opts.mmPerPx ?? null);
+    return { annotations: cloud.annotations, points: cloud.points, frame, mmPerPx: opts.mmPerPx ?? null, note: base.note };
   }
 }

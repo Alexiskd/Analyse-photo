@@ -61,6 +61,7 @@ import {
   EMPTY_CALIBRATION,
   type AnalyzeResult,
   type Annotation,
+  type AiMarkersResult,
   type Axes,
   type Calibration,
   type DetectCoinResult,
@@ -100,6 +101,7 @@ export default function App() {
   const [axes, setAxes] = useState<Axes | null>(null);
   const [axesDialog, setAxesDialog] = useState(false);
   const [identifyOpen, setIdentifyOpen] = useState(false);
+  const [aiCloud, setAiCloud] = useState<AiMarkersResult | null>(null);
   // Recto / verso : chaque face garde sa photo, sa calibration, ses repères et ses axes X,Y.
   const [faces, setFaces] = useState<Record<Face, FaceSnap> | null>(null);
   const [face, setFace] = useState<Face>('recto');
@@ -221,6 +223,7 @@ export default function App() {
       setResults('');
       setAxes(null);
       setFaces(null);
+      setAiCloud(null);
       fit(img);
       setInfo(`${file.name} — image chargée. Recherche de la pièce de 2 € et de la clé…`);
       await autoScale(img, EMPTY_CALIBRATION, 0);
@@ -278,6 +281,7 @@ export default function App() {
   /** Charge une face (photo + calibration + repères + axes) dans la visionneuse. */
   const loadFace = async (snap: FaceSnap) => {
     setImage(snap.image);
+    setAiCloud(snap.aiCloud ?? null);
     setCalib(snap.calib);
     setAnnotations(snap.annotations);
     setAxes(snap.axes);
@@ -291,7 +295,7 @@ export default function App() {
   /** Bascule recto ↔ verso en conservant l'état de la face quittée. */
   const switchFace = (target: Face) => {
     if (!faces || !image || target === face) return;
-    const saved = { ...faces, [face]: { image, calib, annotations, axes } };
+    const saved = { ...faces, [face]: { image, calib, annotations, axes, aiCloud } };
     setFaces(saved);
     setFace(target);
     void withBusy(() => loadFace(saved[target]));
@@ -415,23 +419,42 @@ export default function App() {
     withBusy(async () => {
       setMode('pan');
       setAnnotationStart(null);
-      setInfo('Repères IA : analyse de la clé par Claude en cours…');
+      setInfo('Repères IA : analyse des cuvettes, alvéoles et perçages par Claude…');
       try {
-        const res = await api.aiMarkers(image.id);
+        const res = await api.aiMarkers(image.id, axes?.frame, axes?.mmPerPx);
         const next = [...annotations, ...res.annotations];
         setAnnotations(next);
         setSelected(new Set());
+        setAiCloud(res);
+        const pts = res.points ?? [];
+        const count = (t: string) => pts.filter((p) => p.type === t).length;
         const note = res.note ? ` ${res.note}` : '';
         setInfo(
-          res.annotations.length
-            ? `Repères IA : ${res.annotations.length} entaille(s) repérée(s) (n°${annotations.length + 1} à ${next.length}). Positions approximatives à vérifier.${note}`
-            : `Repères IA : aucune entaille repérée.${note}`,
+          pts.length
+            ? `Repères IA : ${count('cuvette')} cuvette(s), ${count('alveole')} alvéole(s), ${count('percage')} perçage(s) — nuage de points ` +
+                `${res.mmPerPx ? 'en mm dans le cadre de l’échelle' : 'en px (pas d’échelle)'} ; positions à vérifier.${note}`
+            : `Repères IA : aucune cuvette, alvéole ni perçage repéré.${note}`,
         );
         await runAnalyze(image, calib, next.length);
       } catch (e) {
         setInfo(errorText(e));
       }
     });
+
+  const exportAiCloud = () => {
+    if (!aiCloud?.points?.length) return setInfo('Lancez d’abord « Repères IA ».');
+    const data = {
+      fichier: image?.fileName,
+      face: faces ? face : undefined,
+      cadre: aiCloud.frame,
+      mm_par_px: aiCloud.mmPerPx,
+      unite: aiCloud.mmPerPx ? 'mm' : 'px',
+      note_cadre: 'X : le long de la lame depuis l’origine (épaulement) ; Y : depuis l’axe X (dos de la lame), vers les entailles.',
+      points: aiCloud.points,
+    };
+    download(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), 'nuage_points_ia.json');
+    setInfo('Nuage de points IA enregistré (JSON).');
+  };
 
   const undoAnnotation = () => {
     if (annotationStart) setAnnotationStart(null);
@@ -445,6 +468,7 @@ export default function App() {
     if (!annotations.length && !annotationStart) return;
     if (!confirm('Effacer tous les repères visuels ?')) return;
     setAnnotations([]);
+    setAiCloud(null);
     setSelected(new Set());
     setAnnotationStart(null);
     setMode('pan');
@@ -541,6 +565,7 @@ export default function App() {
       setCalib(next);
       setAnnotations(nextAnn);
       setAxes(null);
+      setAiCloud(null);
       setMode('pan');
       setAnnotationStart(null);
       fit(img);
@@ -656,6 +681,7 @@ export default function App() {
         setAnnotations(session.annotations);
         setAxes(session.axes);
         setFaces(null);
+        setAiCloud(null);
         setSelected(new Set());
         setShowOriginal(false);
         setBrightness(session.brightness);
@@ -756,6 +782,7 @@ export default function App() {
         { label: 'Exporter clé détourée (PNG)', icon: <ContentCutIcon />, onClick: exportCutout },
         { label: 'Récupérer l’ébauche (JSON : dimensions, contour)', icon: <KeyIcon />, onClick: exportBlank },
         { label: 'Ébauche détourée recadrée (PNG)', icon: <KeyIcon />, onClick: exportBlankPng },
+        { label: 'Exporter nuage de points IA (JSON)', icon: <AutoAwesomeIcon />, onClick: exportAiCloud },
       ],
     },
     {
@@ -882,6 +909,8 @@ export default function App() {
         annotations={annotations}
         annotationStart={annotationStart}
         axes={axes}
+        aiPoints={aiCloud?.points}
+        aiAxis={aiCloud?.frame?.u ?? axes?.frame.u ?? null}
         onImageClick={onImageClick}
         compact={mobile}
       />
@@ -999,6 +1028,7 @@ interface FaceSnap {
   calib: Calibration;
   annotations: Annotation[];
   axes: Axes | null;
+  aiCloud?: AiMarkersResult | null;
 }
 
 interface DrawerItem {
