@@ -53,6 +53,7 @@ import { buildReport, buildSession, download, readSession, renderAnnotated } fro
 import { Viewer } from './components/Viewer';
 import { ImageSettings } from './components/ImageSettings';
 import { MeasureTable } from './components/MeasureTable';
+import { BittingCard } from './components/BittingCard';
 import { AxesDialog } from './components/AxesDialog';
 import { IdentifyDialog } from './components/IdentifyDialog';
 import { Pose3DView } from './components/Pose3DView';
@@ -61,6 +62,7 @@ import {
   type Annotation,
   type AiMarkersResult,
   type Axes,
+  type Bitting,
   type Calibration,
   type IdentifyResult,
   type LoadedImage,
@@ -95,6 +97,11 @@ export default function App() {
   const [cutout, setCutout] = useState<ImageBitmap | null>(null);
   const [axes, setAxes] = useState<Axes | null>(null);
   const [axesDialog, setAxesDialog] = useState(false);
+  // Code de taille (profondeur de chaque coupe) et pas de profondeur du fabricant (catalogue ou saisi).
+  const [bitting, setBitting] = useState<Bitting | null>(null);
+  const [bittingBusy, setBittingBusy] = useState(false);
+  const [bittingError, setBittingError] = useState<string | null>(null);
+  const [depthStep, setDepthStep] = useState<{ mm: number | null; fromCatalog: boolean }>({ mm: null, fromCatalog: false });
   const [identifyOpen, setIdentifyOpen] = useState(false);
   const [aiCloud, setAiCloud] = useState<AiMarkersResult | null>(null);
   const [show3d, setShow3d] = useState(true);
@@ -287,6 +294,8 @@ export default function App() {
       setFaces(both);
       setFace('recto');
       await loadFace(both.recto);
+      const step = res.catalog?.dimensions.depthStepMm ?? null;
+      setDepthStep({ mm: step, fromCatalog: !!step });
       const id = res.identification;
       const name = id.name ? `Clé ${id.brand ? id.brand + ' ' : ''}${id.name}` : 'Clé non identifiée';
       setInfo(`${name} — ${res.message}`);
@@ -730,6 +739,33 @@ export default function App() {
       (mmAxes.pose ? ` — perspective : caméra à ${mmAxes.pose.distanceMm} mm, inclinée de ${mmAxes.pose.tiltDeg}°.` : ` — ${umPerPx!.toFixed(1)} µm/px, indicative.`)
     : 'Aucune échelle : bouton « Identifier » (cotes catalogue) ou « X,Y » (dimension saisie) pour obtenir les longueurs en µm.';
 
+  /** Lecture du code de taille sur la photo affichée, avec l'échelle des axes X,Y et le pas de profondeur. */
+  const readBitting = async () => {
+    if (!image) return;
+    setBittingBusy(true);
+    setBittingError(null);
+    try {
+      setBitting(
+        await api.bitting(image, {
+          mmPerPx: mmAxes?.mmPerPx ?? null,
+          depthStepMm: depthStep.mm,
+          stepSource: depthStep.fromCatalog ? 'catalogue' : 'client',
+        }),
+      );
+    } catch (e) {
+      setBitting(null);
+      setBittingError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBittingBusy(false);
+    }
+  };
+  // Relecture automatique : nouvelle photo (ou rotation), nouvelle échelle, nouveau pas.
+  useEffect(() => {
+    if (image) void readBitting();
+    else setBitting(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [image?.id, image?.version, mmAxes?.mmPerPx, depthStep.mm]);
+
 
   return (
     <Box sx={{ height: '100dvh', display: 'flex', flexDirection: 'column', bgcolor: 'background.default' }}>
@@ -842,7 +878,20 @@ export default function App() {
                 {results}
               </Box>
             ) : (
-              <MeasureTable annotations={annotations} selected={selected} onSelect={setSelected} umPerPx={umPerPx} scaleSource={scaleSource} toMm={toMm} />
+              <>
+                {image && (
+                  <BittingCard
+                    bitting={bitting}
+                    loading={bittingBusy}
+                    error={bittingError}
+                    stepMm={depthStep.mm}
+                    stepFromCatalog={depthStep.fromCatalog}
+                    onStep={(mm) => setDepthStep({ mm, fromCatalog: false })}
+                    onRead={() => void readBitting()}
+                  />
+                )}
+                <MeasureTable annotations={annotations} selected={selected} onSelect={setSelected} umPerPx={umPerPx} scaleSource={scaleSource} toMm={toMm} />
+              </>
             )}
           </Box>
         </Paper>

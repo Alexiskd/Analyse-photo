@@ -18,6 +18,7 @@ import { ImageStoreService } from './image-store.service';
 import { ClaudeMarkersService } from './claude-markers.service';
 import { analyze, detectCoin } from './analysis.logic';
 import { Blank, extractBlank } from './blank';
+import { Bitting, readBitting } from './bitting';
 import { AutoScale, MeasureOptions, autoScale, measure } from './measure';
 import { Mat3, Pose, estimatePose } from './pose';
 import { KeyFrame, keyFrame, snapMarker } from './segmentation';
@@ -69,7 +70,7 @@ export class MeasureController {
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 80 * 1024 * 1024 } }))
   async measure(
     @UploadedFile() file?: Express.Multer.File,
-    @Body() body: { mmPerPx?: string; keyLengthMm?: string } = {},
+    @Body() body: { mmPerPx?: string; keyLengthMm?: string; depthStepMm?: string } = {},
   ) {
     if (!file?.buffer?.length) throw new BadRequestException('Aucune photo reçue (champ « file »).');
     const image = await this.store.add(file.buffer);
@@ -83,7 +84,18 @@ export class MeasureController {
       frame: res.blank.frame,
       bbox: res.blank.bbox,
       outline: res.blank.outline,
-      links: { photo: base, cutout: `${base}/cutout`, blankPng: `${base}/blank/png`, blank: `${base}/blank`, scale: `${base}/scale` },
+      bitting: readBitting(this.store.segmentation(image.id), {
+        mmPerPx: res.scale.mmPerPx,
+        depthStepMm: options(body?.depthStepMm).mmPerPx,
+      }, this.store.gray(image.id)),
+      links: {
+        photo: base,
+        cutout: `${base}/cutout`,
+        blankPng: `${base}/blank/png`,
+        blank: `${base}/blank`,
+        scale: `${base}/scale`,
+        bitting: `${base}/bitting`,
+      },
     };
   }
 }
@@ -132,6 +144,29 @@ export class AnalysisController {
   @Get(':id/key-frame')
   frame(@Param('id', ParseUUIDPipe) id: string): KeyFrame {
     const res = keyFrame(this.store.segmentation(id));
+    if (!res) throw new UnprocessableEntityException('Aucune clé détectée sur la photo.');
+    return res;
+  }
+
+  /**
+   * Code de taille : profondeur de chaque coupe (de l'épaulement vers la pointe) et niveau.
+   * Échelle : `mmPerPx` ou `keyLengthMm` ; pas du fabricant : `depthStepMm` (sinon pas estimé, niveaux relatifs).
+   */
+  @Get(':id/bitting')
+  bitting(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query('mmPerPx') mmPerPx?: string,
+    @Query('keyLengthMm') keyLengthMm?: string,
+    @Query('depthStepMm') depthStepMm?: string,
+    @Query('stepSource') stepSource?: string,
+  ): Bitting {
+    const seg = this.store.segmentation(id);
+    const scale = autoScale(this.store.gray(id), seg, options(mmPerPx, keyLengthMm));
+    const res = readBitting(seg, {
+      mmPerPx: scale.mmPerPx,
+      depthStepMm: options(depthStepMm).mmPerPx,
+      depthStepSource: stepSource === 'catalogue' ? 'catalogue' : 'client',
+    }, this.store.gray(id));
     if (!res) throw new UnprocessableEntityException('Aucune clé détectée sur la photo.');
     return res;
   }
