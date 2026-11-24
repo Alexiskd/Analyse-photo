@@ -1,6 +1,6 @@
 /**
  * Cotes d'une ébauche de clé à partir de sa référence : lecture du DOM de pages publiques
- * (moteur de recherche HTML puis fiches produit), sinon API Claude avec recherche web.
+ * (moteur de recherche HTML puis fiches produit). Repli API Claude désactivé par défaut.
  * Pages publiques uniquement : robots.txt respecté, aucune connexion ni contournement d'accès.
  */
 import { claudeMessages, hasClaudeKey } from './claude-client';
@@ -251,7 +251,8 @@ export async function lookupBlank(reference: string, brand?: string): Promise<Ca
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < DAY) return hit.value;
   let value = await lookupDom(reference, brand);
-  if (!value?.dimensions.bladeLengthMm && !value?.dimensions.keyLengthMm) {
+  // Repli API Claude seulement s'il est explicitement activé (CATALOG_USE_CLAUDE=1).
+  if (process.env.CATALOG_USE_CLAUDE === '1' && !value?.dimensions.bladeLengthMm && !value?.dimensions.keyLengthMm) {
     const api = await lookupApi(reference, brand).catch(() => null);
     if (api) value = { ...api, dimensions: { ...value?.dimensions, ...api.dimensions }, sources: [...(value?.sources ?? []), ...api.sources] };
   }
