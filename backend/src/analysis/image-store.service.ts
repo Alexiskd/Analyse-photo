@@ -58,8 +58,16 @@ export class ImageStoreService {
         .toColourspace('srgb')
         .raw()
         .toBuffer({ resolveWithObject: true });
-    } catch {
-      throw new BadRequestException('Image illisible');
+    } catch (e) {
+      // HEIC (photo d'iPhone) : sharp précompilé ne lit que l'AVIF dans la famille HEIF.
+      const brand = buffer.length >= 12 && buffer.toString('ascii', 4, 8) === 'ftyp' ? buffer.toString('ascii', 8, 12) : '';
+      const heic = /^(heic|heix|hevc|hevx|heim|heis|mif1|msf1)$/.test(brand);
+      console.warn(`[images] décodage impossible (${buffer.length} octets${brand ? `, ftyp ${brand}` : ''}) : ${e instanceof Error ? e.message : e}`);
+      throw new BadRequestException(
+        heic
+          ? 'Image illisible : format HEIC (iPhone) non pris en charge. Choisissez « Le plus compatible » (JPEG) dans Réglages › Appareil photo › Formats, ou envoyez la photo depuis Safari.'
+          : 'Image illisible : format non reconnu (JPEG, PNG ou WebP attendus).',
+      );
     }
     if (decoded.info.channels !== 3) throw new BadRequestException('Image illisible');
     const image: StoredImage = {

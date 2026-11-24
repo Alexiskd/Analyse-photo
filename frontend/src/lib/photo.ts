@@ -14,29 +14,52 @@ const MAX_EDGE = 3000;
 const SMALL_BYTES = 1.5 * 1024 * 1024;
 /** Qualité JPEG de la photo recompressée. */
 const QUALITY = 0.92;
+/** Formats que le serveur (sharp) sait lire : les autres (HEIC d'iPhone…) sont toujours convertis en JPEG. */
+const SERVER_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/tiff', 'image/avif'];
+
+/** Décodage de secours par un élément <img> (Safari lit le HEIC ainsi quand createImageBitmap refuse). */
+function decodeWithImg(file: Blob): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('décodage impossible')); };
+    img.src = url;
+  });
+}
 
 export async function shrinkPhoto(file: File): Promise<Blob> {
+  const serverReadable = SERVER_TYPES.includes(file.type) && !/\.(heic|heif)$/i.test(file.name);
   try {
-    const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
-    const k = Math.min(1, MAX_EDGE / Math.max(bmp.width, bmp.height));
+    let src: ImageBitmap | HTMLImageElement;
+    try {
+      src = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    } catch {
+      src = await decodeWithImg(file);
+    }
+    const sw = src instanceof HTMLImageElement ? src.naturalWidth : src.width;
+    const sh = src instanceof HTMLImageElement ? src.naturalHeight : src.height;
+    const close = () => { if (!(src instanceof HTMLImageElement)) src.close(); };
+    const k = Math.min(1, MAX_EDGE / Math.max(sw, sh));
     // Déjà petite et légère : rien à gagner.
     if (k === 1 && file.size <= SMALL_BYTES && file.type === 'image/jpeg') {
-      bmp.close();
+      close();
       return file;
     }
-    const w = Math.max(1, Math.round(bmp.width * k));
-    const h = Math.max(1, Math.round(bmp.height * k));
+    const w = Math.max(1, Math.round(sw * k));
+    const h = Math.max(1, Math.round(sh * k));
     const canvas = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(w, h) : Object.assign(document.createElement('canvas'), { width: w, height: h });
     const ctx = canvas.getContext('2d') as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
-    if (!ctx) { bmp.close(); return file; }
+    if (!ctx) { close(); return file; }
     ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(bmp, 0, 0, w, h);
-    bmp.close();
+    ctx.drawImage(src, 0, 0, w, h);
+    close();
     const blob = canvas instanceof HTMLCanvasElement
       ? await new Promise<Blob | null>((res) => canvas.toBlob(res, 'image/jpeg', QUALITY))
       : await canvas.convertToBlob({ type: 'image/jpeg', quality: QUALITY });
-    // On garde la plus légère des deux.
-    return blob && blob.size < file.size ? blob : file;
+    if (!blob) return file;
+    // Format illisible par le serveur (HEIC…) : toujours le JPEG. Sinon, la plus légère des deux.
+    return !serverReadable || blob.size < file.size ? blob : file;
   } catch {
     return file;
   }
