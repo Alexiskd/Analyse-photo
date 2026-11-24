@@ -1,0 +1,245 @@
+* {
+  box-sizing: border-box;
+}
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+body {
+  font-family: 'Segoe UI', Arial, sans-serif;
+  font-size: 13px;
+  background: #f0f0f0;
+  color: #1f2328;
+}
+.app {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-width: 760px;
+  min-height: 650px;
+}
+
+/* Menus */
+.menubar {
+  display: flex;
+  background: #fff;
+  border-bottom: 1px solid #d0d0d0;
+  user-select: none;
+}
+.menu {
+  position: relative;
+}
+.menu-title {
+  background: none;
+  border: none;
+  padding: 4px 10px;
+  font: inherit;
+  cursor: pointer;
+}
+.menu-title:hover,
+.menu-title.open {
+  background: #cce4f7;
+}
+.menu-list {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 20;
+  min-width: 290px;
+  background: #fff;
+  border: 1px solid #ccc;
+  box-shadow: 2px 3px 8px rgba(0, 0, 0, 0.18);
+  padding: 3px 0;
+}
+.menu-list hr {
+  border: none;
+  border-top: 1px solid #ddd;
+  margin: 3px 0;
+}
+.menu-item {
+  display: grid;
+  grid-template-columns: 22px 1fr auto;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: none;
+  font: inherit;
+  padding: 5px 12px 5px 4px;
+  cursor: pointer;
+}
+.menu-item:hover {
+  background: #cce4f7;
+}
+.menu-item .check {
+  text-align: center;
+}
+.menu-item .shortcut {
+  color: #777;
+  padding-left: 18px;
+}
+
+/* Barre d'outils */
+.toolbar {
+  padding: 8px;
+}
+.toolbar h1 {
+  font: bold 20px Arial, sans-serif;
+  margin: 0 6px 6px;
+}
+.button-row {
+  display: flex;
+  gap: 4px;
+  margin: 2px 0;
+}
+.button-row button,
+.dialog button {
+  font: inherit;
+  padding: 4px 10px;
+  border: 1px solid #adadad;
+  background: #e1e1e1;
+  border-radius: 2px;
+  cursor: pointer;
+}
+.button-row button:hover:not(:disabled),
+.dialog button:hover {
+  background: #e5f1fb;
+  border-color: #0078d7;
+}
+.button-row button:disabled {
+  color: #999;
+  cursor: progress;
+}
+
+.summary {
+  padding: 2px 12px;
+}
+.summary.none {
+  color: #555555;
+}
+.summary.ok {
+  color: #15803d;
+}
+.summary.alert {
+  color: #b91c1c;
+}
+
+/* Zone photo */
+.viewer {
+  flex: 1;
+  min-height: 200px;
+  margin: 5px 10px;
+  background: #20252b;
+  overflow: hidden;
+  position: relative;
+}
+.viewer canvas {
+  display: block;
+  touch-action: none;
+}
+.viewer canvas:active {
+  cursor: grabbing;
+}
+
+.info {
+  padding: 7px 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.spinner {
+  width: 12px;
+  height: 12px;
+  border: 2px solid #999;
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.results {
+  margin: 6px 10px;
+  height: 9.5em;
+  overflow: auto;
+  background: #fff;
+  border: 1px solid #c8c8c8;
+  padding: 4px 6px;
+  font: 13px Consolas, 'Courier New', monospace;
+  white-space: pre-wrap;
+}
+
+/* Tableau des repères */
+.measure-panel {
+  margin: 4px 10px 10px;
+  border: 1px solid #c8c8c8;
+  padding: 5px;
+}
+.measure-panel legend {
+  padding: 0 4px;
+}
+.table-scroll {
+  max-height: 180px;
+  overflow-y: auto;
+  background: #fff;
+  border: 1px solid #d8d8d8;
+}
+.measure-panel table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.measure-panel th {
+  position: sticky;
+  top: 0;
+  background: #f5f5f5;
+  border-bottom: 1px solid #d8d8d8;
+  font-weight: normal;
+  padding: 3px;
+}
+.measure-panel td {
+  text-align: center;
+  padding: 2px;
+  cursor: default;
+}
+.measure-panel tr.selected td {
+  background: #0078d7;
+  color: #fff;
+}
+
+/* Fenêtre de réglages */
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.25);
+  display: grid;
+  place-items: center;
+  z-index: 30;
+}
+.dialog {
+  background: #f0f0f0;
+  border: 1px solid #999;
+  padding: 14px 18px;
+  width: 360px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.3);
+}
+.dialog h3 {
+  margin: 0 0 10px;
+  font-size: 14px;
+}
+.dialog label {
+  display: block;
+  margin: 10px 0;
+}
+.dialog input[type='range'] {
+  width: 100%;
+}
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 8px;
+}
