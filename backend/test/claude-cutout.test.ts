@@ -22,17 +22,21 @@ function photo() {
   return { rgb, w, h, inKey };
 }
 
-test('tableau numpy : forme [h, w, 3], uint8, listes imbriquées', () => {
+test('tableau numpy : 400 pixels au plus, forme [h, w, 3], uint8, listes imbriquées', () => {
   const { rgb, w, h } = photo();
-  const a = toNdArray(rgb, w, h, 64);
-  assert.deepEqual(a.shape, [36, 64, 3]);
+  const a = toNdArray(rgb, w, h);
+  assert.deepEqual(a.shape, [15, 26, 3]);
+  assert.ok(a.shape[0] * a.shape[1] <= 400);
   assert.equal(a.dtype, 'uint8');
   const data = a.data as number[][][];
-  assert.equal(data.length, 36);
-  assert.equal(data[0].length, 64);
+  assert.equal(data.length, 15);
+  assert.equal(data[0].length, 26);
   assert.deepEqual(data[0][0], [205, 205, 202]);
-  // Taille raisonnable pour une requête (quelques dizaines de ko).
-  assert.ok(JSON.stringify(a).length < 80_000);
+  // ≈ 5 ko de JSON (≈ 3 000 tokens).
+  assert.ok(JSON.stringify(a).length < 7_000);
+  // Autre format : le budget reste respecté.
+  const b = toNdArray(new Uint8Array(1255 * 2576 * 3), 1255, 2576);
+  assert.ok(b.shape[0] * b.shape[1] <= 400 && b.shape[0] * b.shape[1] >= 360, `${b.shape}`);
 });
 
 test('masque numpy : forme vérifiée, valeurs 0/1', () => {
@@ -43,9 +47,9 @@ test('masque numpy : forme vérifiée, valeurs 0/1', () => {
   assert.deepEqual(maskToNdArray(m, 2, 2), { shape: [2, 2], dtype: 'uint8', data: [[0, 1], [1, 0]] });
 });
 
-test('détourage Claude (API simulée) : masque grille affiné au pixel, ombre exclue', async () => {
+test('détourage Claude (API simulée, 400 px) : filtre puis découpe au pixel, ombre exclue', async () => {
   const { rgb, w, h, inKey } = photo();
-  const a = toNdArray(rgb, w, h, 64);
+  const a = toNdArray(rgb, w, h);
   const [gh, gw] = a.shape;
   // Réponse simulée de Claude : la clé à la résolution de la grille (centre de cellule).
   const grid = Array.from({ length: gh }, (_, y) => Array.from({ length: gw }, (_, x) => (inKey(((x + 0.5) / gw) * w, ((y + 0.5) / gh) * h) ? 1 : 0)));
@@ -58,7 +62,7 @@ test('détourage Claude (API simulée) : masque grille affiné au pixel, ombre e
   }) as typeof fetch;
   try {
     const { mask } = await claudeMask(a);
-    assert.ok(sent.includes('[36,64,3]') && sent.includes('uint8'), 'tableau numpy envoyé');
+    assert.ok(sent.includes('[15,26,3]') && sent.includes('uint8'), 'tableau numpy envoyé');
     const { scale, gray } = workGray(rgb, w, h);
     const fine = eraseBackground(workChannels(rgb, w, h, scale), gray);
     const refined = refineMask(mask, gh, gw, fine.mask, fine.gray.width, fine.gray.height);
@@ -81,11 +85,11 @@ test('service Django (simulé) : photo envoyée en JPEG, masque numpy relu', asy
   let gotFile = false;
   globalThis.fetch = (async (u: unknown, init?: { body?: FormData }) => {
     url = String(u);
-    gotFile = init?.body instanceof FormData && init.body.get('file') instanceof Blob && init.body.get('grid') === '64';
-    return new Response(JSON.stringify({ input: { shape: [36, 64, 3] }, mask: { shape: [2, 3], dtype: 'uint8', data: [[0, 1, 1], [0, 1, 0]] }, note: 'ok' }), { status: 200 });
+    gotFile = init?.body instanceof FormData && init.body.get('file') instanceof Blob && init.body.get('pixels') === '400';
+    return new Response(JSON.stringify({ input: { shape: [15, 26, 3] }, mask: { shape: [2, 3], dtype: 'uint8', data: [[0, 1, 1], [0, 1, 0]] }, note: 'ok' }), { status: 200 });
   }) as typeof fetch;
   try {
-    const r = await djangoMask(rgb, w, h, 64);
+    const r = await djangoMask(rgb, w, h);
     assert.equal(url, 'https://django.test/api/cutout');
     assert.ok(gotFile, 'photo et grille envoyées');
     assert.equal(r.gh, 2);

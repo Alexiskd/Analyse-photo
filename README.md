@@ -36,8 +36,8 @@ niveaux de gris, variance du Laplacien, médian 5×5, réduction INTER_AREA, Can
 | GET | `/api/images/:id/blank/png` | Ébauche détourée, recadrée sur la clé (PNG transparent) |
 | POST | `/api/images/:id/ai-markers` | Repères IA : un segment par entaille de la clé plate (API Claude) |
 | POST | `/api/images/:id/scale-ends` | Échelle posée comme un repère : tête et pointe de la clé → axe X collé au bord bas |
-| GET | `/api/images/:id/ndarray?grid=64` | Photo réduite en tableau équivalent numpy JSON `{shape: [h, w, 3], dtype, data}` |
-| POST | `/api/images/:id/claude-cutout` | `{ grid?, reset? }` : détourage par l'API Claude (tableau numpy → masque numpy), affiné au pixel |
+| GET | `/api/images/:id/ndarray?pixels=400` | Photo réduite en tableau équivalent numpy JSON `{shape: [h, w, 3], dtype, data}` |
+| POST | `/api/images/:id/claude-cutout` | `{ pixels?, reset? }` : détourage par l'API Claude (tableau numpy → masque numpy), affiné au pixel |
 | GET | `/api/images/:id/palette` | Palette couleur clé / ombre / fond, booléens `ombrePresente`, `ombreSupprimee` |
 | POST | `/api/images/:id/shadow` | `{ remove: boolean }` : retire (ou garde) l'ombre portée ; détourage recalculé |
 | GET | `/api/images/:id/bitting` | Code de taille : profondeur et niveau de chaque coupe (sans IA) |
@@ -57,10 +57,10 @@ Le modèle `isnet-general-use` demande environ 1 Go de RAM : sur l'offre gratuit
 ### Détourage par l'API Claude (tableau numpy JSON)
 
 **Affichage → Détourage Claude (tableau numpy)** :
-1. La photo est réduite (côté long ≤ 64 px, 96 au plus), puis écrite en tableau équivalent numpy `uint8` `[h, w, 3]` en JSON (`{shape, dtype, data}`, comme `ndarray.tolist()`).
-   La photo entière, avec ses millions de pixels, ne tiendrait pas dans une requête.
+1. La photo est réduite à **400 pixels** au total (≈ 3 000 tokens d'entrée et 500 de sortie ; 4 096 pixels au plus), puis écrite en tableau équivalent numpy `uint8` `[h, w, 3]` en JSON (`{shape, dtype, data}`, comme `ndarray.tolist()`).
 2. Claude (`CLAUDE_API_KEY`) renvoie le masque `[h, w]` (1 = clé, 0 = fond et ombre) en JSON.
-3. Le masque est agrandi : l'intérieur est gardé, la bordure est affinée au pixel par la gomme locale. Le détourage est ensuite affiché.
+3. **Filtre** : le masque est dilaté d'une cellule. Il donne la zone où la clé peut se trouver (renvoyé dans `filter`).
+4. **Découpe par rapport au filtre** : tout ce qui est hors du filtre est du fond. Les cellules entourées de clé sont gardées entières. Le reste du filtre est tranché au pixel par la gomme locale, puis le détourage est affiché.
 
 Deux moteurs, avec le même résultat :
 - le **service Django** (`django-cutout/`, vrai numpy), si `DJANGO_CUTOUT_URL` est défini ;

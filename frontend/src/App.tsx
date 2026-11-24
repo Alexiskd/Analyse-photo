@@ -630,7 +630,7 @@ export default function App() {
         setInfo(
           reset
             ? 'Détourage local rétabli.'
-            : `Détourage Claude (${res.engine === 'django' ? 'service Django numpy' : 'JavaScript'}) : tableau ${JSON.stringify(res.input)} → masque ${JSON.stringify(res.mask?.shape)}, affiné au pixel.${res.note ? ' ' + res.note : ''}`,
+            : `Détourage Claude (${res.engine === 'django' ? 'service Django numpy' : 'JavaScript'}) : ${(res.input?.[0] ?? 0) * (res.input?.[1] ?? 0)} pixels envoyés ${JSON.stringify(res.input)} → masque ${JSON.stringify(res.mask?.shape)} → filtre, puis découpe au pixel dans le filtre.${res.note ? ' ' + res.note : ''}`,
         );
       } catch (e) {
         setInfo(errorText(e));

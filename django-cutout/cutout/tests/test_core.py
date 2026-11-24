@@ -24,11 +24,14 @@ def photo() -> bytes:
 
 class CoreTests(unittest.TestCase):
     def test_numpy_json(self):
-        a = core.to_json(core.reduce(core.load_rgb(photo()), 64))
-        self.assertEqual(a["shape"], [36, 64, 3])
+        a = core.to_json(core.reduce(core.load_rgb(photo()), 400))
+        h, w = a["shape"][:2]
+        self.assertLessEqual(h * w, 400)
+        self.assertGreaterEqual(h * w, 360)
+        self.assertEqual(a["shape"], [15, 26, 3])
         self.assertEqual(a["dtype"], "uint8")
         self.assertEqual(a["data"][0][0], [205, 205, 202])
-        self.assertTrue(np.array_equal(np.array(a["data"], dtype=a["dtype"]).shape, (36, 64, 3)))
+        self.assertEqual(np.array(a["data"], dtype=a["dtype"]).shape, (15, 26, 3))
 
     def test_parse_mask(self):
         with self.assertRaises(core.CutoutError):
@@ -46,11 +49,13 @@ class CoreTests(unittest.TestCase):
             arr = np.array(a["data"], np.uint8)
             return {"mask": (arr.mean(axis=2) < 180).astype(int).tolist(), "note": "test"}
 
-        res = core.cutout(photo(), 64, claude=fake)
-        self.assertEqual(seen["shape"], [36, 64, 3])
-        self.assertEqual(res["mask"]["shape"], [36, 64])
+        res = core.cutout(photo(), 400, claude=fake)
+        self.assertEqual(seen["shape"], [15, 26, 3])
+        self.assertEqual(res["mask"]["shape"], [15, 26])
         mask = np.array(res["mask"]["data"])
-        self.assertEqual(mask[440 * 36 // 900, 450 * 64 // 1600], 1)
+        filt = np.array(res["filter"]["data"])
+        self.assertEqual(mask[440 * 15 // 900, 450 * 26 // 1600], 1)
+        self.assertTrue((filt >= mask).all() and filt.sum() > mask.sum())
         self.assertEqual(mask[2, 2], 0)
         self.assertEqual(res["engine"], "django-numpy")
 

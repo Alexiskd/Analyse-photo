@@ -60,10 +60,10 @@ export const setRemoveShadow = (id: string, remove: boolean) =>
   request<{ image: ImageInfo; palette: Palette }>(`/api/images/${id}/shadow`, json({ remove }));
 
 /** Photo réduite en tableau équivalent numpy JSON ({ shape: [h, w, 3], dtype, data }). */
-export const ndarray = (img: ImageInfo, grid = 64) => request<NdArray>(`/api/images/${img.id}/ndarray?grid=${grid}`);
+export const ndarray = (img: ImageInfo, pixels = 400) => request<NdArray>(`/api/images/${img.id}/ndarray?pixels=${pixels}`);
 
 /** Détourage par l'API Claude (service Django numpy, ou JavaScript) ; reset = revenir au détourage local. */
-export const claudeCutout = (id: string, p: { grid?: number; reset?: boolean } = {}) =>
+export const claudeCutout = (id: string, p: { pixels?: number; reset?: boolean } = {}) =>
   request<ClaudeCutout>(`/api/images/${id}/claude-cutout`, json(p));
 
 export const blankPngUrl = (img: ImageInfo) => `/api/images/${img.id}/blank/png?v=${img.version}`;

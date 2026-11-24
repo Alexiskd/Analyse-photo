@@ -5,8 +5,8 @@ Service Python séparé, appelé par l'app NestJS si `DJANGO_CUTOUT_URL` est dé
 | Méthode | Route | Rôle |
 |---|---|---|
 | GET | `/api/health` | Santé |
-| POST | `/api/ndarray` | `file` (+ `grid`) → `{shape: [h, w, 3], dtype: "uint8", data}` (équivalent `ndarray.tolist()`) |
-| POST | `/api/cutout` | `file` (+ `grid`, 64 par défaut, 96 au plus) → `{input, mask: {shape: [h, w], dtype, data}, note}` |
+| POST | `/api/ndarray` | `file` (+ `pixels`, 400 par défaut) → `{shape: [h, w, 3], dtype: "uint8", data}` (équivalent `ndarray.tolist()`) |
+| POST | `/api/cutout` | `file` (+ `pixels`, 400 par défaut, 4 096 au plus) → `{input, mask, filter, note}` (tableaux numpy `[h, w]`) |
 
 La photo est réduite, car ses millions de pixels ne tiendraient pas dans une requête à Claude. Le masque renvoyé est ensuite affiné au pixel par l'app NestJS (gomme locale), puis affiché.
 

@@ -1,11 +1,12 @@
 """
 Cœur du détourage par l'API Claude, avec numpy (sans Django : testable seul).
 
-1. Photo -> tableau numpy uint8 [h, w, 3] réduit (côté long <= grid, 64 par défaut, 96 au plus),
+1. Photo -> tableau numpy uint8 [h, w, 3] réduit (h * w <= pixels, 400 par défaut, 4096 au plus),
    écrit en JSON équivalent numpy : {"shape": [...], "dtype": "uint8", "data": arr.tolist()}.
 2. Appel de l'API Messages de Claude (clé CLAUDE_API_KEY) avec un outil qui impose le masque
    [h, w] (1 = clé, 0 = fond et ombre portée).
-3. Masque renvoyé en JSON équivalent numpy ; le serveur NestJS l'affine au pixel et l'affiche.
+3. Masque renvoyé en JSON équivalent numpy, avec le FILTRE (masque dilaté d'une cellule) ; le serveur
+   NestJS découpe la photo au pixel à l'intérieur du filtre (gomme de fond locale) et l'affiche.
 """
 from __future__ import annotations
 
@@ -18,8 +19,8 @@ import urllib.request
 import numpy as np
 from PIL import Image, ImageOps
 
-DEFAULT_GRID = 64
-MAX_GRID = 96
+DEFAULT_PIXELS = 400
+MAX_PIXELS = 4096
 
 MASK_TOOL = {
     "name": "report_mask",
@@ -57,12 +58,19 @@ def load_rgb(data: bytes) -> np.ndarray:
     return np.asarray(img, dtype=np.uint8)
 
 
-def reduce(rgb: np.ndarray, grid: int = DEFAULT_GRID) -> np.ndarray:
-    """Réduction par moyenne de zone (Pillow BOX) : côté long <= grid."""
-    grid = max(8, min(MAX_GRID, int(grid)))
+def budget_size(w: int, h: int, pixels: int = DEFAULT_PIXELS) -> tuple[int, int]:
+    """Taille réduite (largeur, hauteur) telle que largeur * hauteur <= pixels."""
+    p = max(64, min(MAX_PIXELS, int(pixels)))
+    s = min(1.0, (p / (w * h)) ** 0.5)
+    while s < 1 and max(1, round(w * s)) * max(1, round(h * s)) > p:
+        s *= 0.99
+    return max(1, round(w * s)), max(1, round(h * s))
+
+
+def reduce(rgb: np.ndarray, pixels: int = DEFAULT_PIXELS) -> np.ndarray:
+    """Réduction par moyenne de zone (Pillow BOX) : h * w <= pixels."""
     h, w = rgb.shape[:2]
-    s = min(1.0, grid / max(h, w))
-    size = (max(1, round(w * s)), max(1, round(h * s)))
+    size = budget_size(w, h, pixels)
     return np.asarray(Image.fromarray(rgb).resize(size, Image.BOX), dtype=np.uint8)
 
 
@@ -133,9 +141,16 @@ def call_claude(a: dict, timeout: float = 240.0) -> dict:
     return use.get("input", {})
 
 
-def cutout(image_bytes: bytes, grid: int = DEFAULT_GRID, claude=call_claude) -> dict:
-    """Photo -> tableau numpy -> Claude -> masque numpy (JSON)."""
-    small = reduce(load_rgb(image_bytes), grid)
+def grid_filter(mask: np.ndarray) -> np.ndarray:
+    """FILTRE : masque dilaté d'une cellule (8-voisinage), zone où la clé peut se trouver."""
+    p = np.pad(mask, 1)
+    h, w = mask.shape
+    return np.max([p[dy : dy + h, dx : dx + w] for dy in range(3) for dx in range(3)], axis=0).astype(np.uint8)
+
+
+def cutout(image_bytes: bytes, pixels: int = DEFAULT_PIXELS, claude=call_claude) -> dict:
+    """Photo -> tableau numpy (<= pixels) -> Claude -> masque et filtre numpy (JSON)."""
+    small = reduce(load_rgb(image_bytes), pixels)
     a = to_json(small)
     h, w = small.shape[:2]
     tool_input = claude(a)
@@ -143,6 +158,7 @@ def cutout(image_bytes: bytes, grid: int = DEFAULT_GRID, claude=call_claude) -> 
     return {
         "input": {"shape": a["shape"], "dtype": a["dtype"]},
         "mask": to_json(mask),
+        "filter": to_json(grid_filter(mask)),
         "note": str(tool_input.get("note", "")) if isinstance(tool_input, dict) else "",
         "engine": "django-numpy",
     }
