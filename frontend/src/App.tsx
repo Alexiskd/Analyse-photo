@@ -628,6 +628,15 @@ export default function App() {
     },
   ];
 
+  // Échelle des longueurs du tableau : axes X,Y (dimension de clé saisie) en priorité, sinon pièce de 2 €.
+  const coinOk = !!image && calib.diameter !== null && validDiameter(calib.diameter, image.width, image.height);
+  const umPerPx = axes ? axes.mmPerPx * 1000 : coinOk ? (COIN_MM / calib.diameter!) * 1000 : null;
+  const scaleSource = axes
+    ? `Échelle : axes X,Y (clé de ${axes.keyLengthMm} mm) — ${umPerPx!.toFixed(1)} µm/px, indicative.`
+    : coinOk
+      ? `Échelle : pièce de 2 € (${calib.method}) — ${umPerPx!.toFixed(1)} µm/px, indicative.`
+      : 'Aucune échelle : calibrez la pièce de 2 € ou ajoutez les axes X,Y pour obtenir les longueurs en µm.';
+
   const summaryColor = summary.level === 'alert' ? 'error' : summary.level === 'ok' ? 'success' : 'default';
 
   return (
@@ -727,7 +736,7 @@ export default function App() {
                 {results}
               </Box>
             ) : (
-              <MeasureTable annotations={annotations} selected={selected} onSelect={setSelected} />
+              <MeasureTable annotations={annotations} selected={selected} onSelect={setSelected} umPerPx={umPerPx} scaleSource={scaleSource} />
             )}
           </Box>
         </Paper>
