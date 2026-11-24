@@ -22,7 +22,7 @@ import { Bitting, readBitting } from './bitting';
 import { AutoScale, MeasureOptions, autoScale, measure } from './measure';
 import { Mat3, Pose, estimatePose } from './pose';
 import { KeyFrame, keyFrame, snapMarker } from './segmentation';
-import { ScaleEnds, scaleFromEnds } from './scale-ends';
+import { ScaleEnds } from './scale-ends';
 import { Palette } from './palette';
 import { NdArray } from './claude-cutout';
 import { AiMarkersResult, AnalyzeRequest, AnalyzeResult, DetectCoinResult, ImageInfo, Point } from './analysis.types';
@@ -264,7 +264,7 @@ export class AnalysisController {
   @Post(':id/scale-ends')
   scaleEnds(@Param('id', ParseUUIDPipe) id: string, @Body() body: { head?: unknown; tip?: unknown }): ScaleEnds {
     if (!isPoint(body?.head) || !isPoint(body?.tip)) throw new BadRequestException('head et tip attendus : [x, y] en pixels.');
-    const res = scaleFromEnds(this.store.segmentation(id), body.head, body.tip);
+    const res = this.store.scaleEnds(id, body.head, body.tip);
     if (!res) throw new UnprocessableEntityException('Échelle impossible : clé introuvable, ou tête et pointe trop proches.');
     return res;
   }

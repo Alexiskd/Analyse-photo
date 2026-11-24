@@ -4,7 +4,8 @@
  */
 import { Gray, canny, medianBlur5, resizeArea, rgbToGray, sobel } from './vision';
 import { Point } from './analysis.types';
-import { eraseBackground } from './bg-eraser';
+import { eraseBackground, morph as morphSq } from './bg-eraser';
+import { textureCut } from './texture';
 
 export interface Component {
   id: number;
@@ -31,6 +32,8 @@ export interface Segmentation {
   shadow?: ShadowInfo;
   /** Pixels d'ombre (taille de travail) détectés dans le détourage ; retirés si shadow.removed. */
   shadowMask?: Uint8Array;
+  /** Moteur de texture : utilisé ou non, séparation métal / fond, descripteurs discriminants. */
+  texture?: { used: boolean; separation: number; discriminants: Array<[string, number]> };
 }
 
 export interface ShadowInfo {
@@ -123,8 +126,29 @@ export function segment(rgb: Uint8Array, width: number, height: number, opts: Se
   // Gomme de fond locale (bg-eraser.ts) : modèle couleur du fond + teinte, reflets et texture du métal ;
   // l'ombre portée lisse est classée en fond. Le moteur d'ombre retire ensuite une ombre à bord net restante.
   const grayWork = resizeArea(grayOf(rgb, width, height), scale);
-  const { mask, gray, edges } = eraseBackground(workChannels(rgb, width, height, scale), grayWork);
-  return withShadow(mask, rgb, width, height, scale, gray, edges, opts);
+  const channels = workChannels(rgb, width, height, scale);
+  const er = eraseBackground(channels, grayWork);
+  // Moteur de texture : apprend la texture du métal et celle du fond sur la photo, puis découpe le métal.
+  const tex = textureCut(channels, grayWork, er.bgAt, er.mask);
+  // Combinaison : la texture décide QUELLES zones sont du métal (elle écarte un fond texturé gardé à tort
+  // par la gomme et rend le métal lisse oublié) ; la gomme garde le bord exact au pixel.
+  //   métal = (gomme ∩ texture élargie de d px) ∪ (texture rétrécie de d px)
+  let mask = er.mask;
+  if (tex) {
+    const { width: w, height: h } = grayWork;
+    // La texture se mesure sur des fenêtres (rayons 2 à 6, lissage 5 × 5) : sa frontière déborde
+    // de quelques pixels, d'où une marge de ≈ 1,2 % de l'image.
+    const d = Math.max(6, Math.round(Math.min(w, h) * 0.012));
+    const wide = morphSq(tex.mask, w, h, d, true);
+    const core = morphSq(tex.mask, w, h, d, false);
+    mask = new Uint8Array(w * h);
+    // Suppression de l'ombre désactivée : l'ombre (fond par sa texture) reste là où la gomme l'a gardée.
+    const keep = opts.removeShadow === false;
+    for (let i = 0; i < mask.length; i++) mask[i] = (er.mask[i] && (keep || wide[i])) || core[i] ? 1 : 0;
+  }
+  const seg = withShadow(mask, rgb, width, height, scale, er.gray, er.edges, opts);
+  seg.texture = tex ? { used: true, separation: tex.separation, discriminants: tex.discriminants } : { used: false, separation: 0, discriminants: [] };
+  return seg;
 }
 
 /**
