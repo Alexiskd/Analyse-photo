@@ -105,3 +105,34 @@ export interface Blank {
   bbox: [number, number, number, number];
   outline: { px: Point[]; mm: Point[] | null };
 }
+
+export interface KeyIdentification {
+  name: string | null;
+  brand: string | null;
+  stampedText: string[];
+  candidates: Array<{ brand: string; reference: string; note?: string }>;
+  cutSides: 'un' | 'deux' | null;
+  confidence: number;
+  note: string;
+}
+
+export interface IdentifyResult {
+  image: ImageInfo;
+  identification: KeyIdentification;
+  catalog: {
+    reference: string;
+    dimensions: { keyLengthMm?: number; bladeLengthMm?: number; bladeWidthMm?: number };
+    method: 'dom' | 'api' | null;
+    sources: Array<{ url: string; title?: string }>;
+    message: string;
+  } | null;
+  scale: {
+    mmPerPx: number | null;
+    source: 'catalogue' | 'piece' | null;
+    basis: 'lame' | 'longueur' | 'largeur' | null;
+    coinMmPerPx: number | null;
+    ecartPct: number | null;
+    message: string;
+  };
+  blank: Blank | null;
+}

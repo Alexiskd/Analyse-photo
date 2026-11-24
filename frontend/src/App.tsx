@@ -54,6 +54,7 @@ import { Viewer } from './components/Viewer';
 import { ImageSettings } from './components/ImageSettings';
 import { MeasureTable } from './components/MeasureTable';
 import { AxesDialog } from './components/AxesDialog';
+import { IdentifyDialog } from './components/IdentifyDialog';
 import {
   EMPTY_CALIBRATION,
   type AnalyzeResult,
@@ -61,6 +62,7 @@ import {
   type Axes,
   type Calibration,
   type DetectCoinResult,
+  type IdentifyResult,
   type LoadedImage,
   type Mode,
   type Point,
@@ -95,6 +97,7 @@ export default function App() {
   const [cutout, setCutout] = useState<ImageBitmap | null>(null);
   const [axes, setAxes] = useState<Axes | null>(null);
   const [axesDialog, setAxesDialog] = useState(false);
+  const [identifyOpen, setIdentifyOpen] = useState(false);
   const [lastAxesInput, setLastAxesInput] = useState<{ keyLengthMm: number | null; stepMm: number }>({ keyLengthMm: null, stepMm: 1 });
   const [busy, setBusy] = useState(false);
   const canvasSize = useRef({ w: 0, h: 0 });
@@ -265,6 +268,32 @@ export default function App() {
     }
     await runAnalyze(img, cal, nAnnotations);
   };
+
+  /** Résultat de l'identification recto / verso : recto ouvert, axes X,Y calibrés automatiquement. */
+  const applyIdentification = (res: IdentifyResult, recto: File) =>
+    withBusy(async () => {
+      setIdentifyOpen(false);
+      const img = { ...res.image, fileName: recto.name };
+      setShowOriginal(false);
+      setBrightness(0);
+      setContrast(1);
+      setImage(img);
+      setCalib(EMPTY_CALIBRATION);
+      setAnnotations([]);
+      setSelected(new Set());
+      setMode('pan');
+      setAnnotationStart(null);
+      setSummary(EMPTY_SUMMARY);
+      fit(img);
+      const mm = res.scale.mmPerPx;
+      const b = res.blank;
+      if (mm && b?.dimensions.lengthMm) {
+        setAxes({ frame: b.frame, keyLengthMm: Math.round(b.dimensions.lengthMm * 10) / 10, stepMm: 1, mmPerPx: mm });
+      } else setAxes(null);
+      const name = res.identification.name ? `Clé ${res.identification.brand ? res.identification.brand + ' ' : ''}${res.identification.name}` : 'Clé non identifiée';
+      setInfo(`${name} — ${res.scale.message}`);
+      await runAnalyze(img, EMPTY_CALIBRATION, 0);
+    });
 
   const exportBlank = () =>
     image &&
@@ -615,7 +644,8 @@ export default function App() {
     // Pendant une saisie (fenêtre X,Y), seules Échap et Ctrl+S restent des raccourcis.
     const typing = (e.target as HTMLElement | null)?.tagName === 'INPUT';
     if (typing && e.key !== 'Escape' && !(ctrl && e.key.toLowerCase() === 's')) return;
-    if (e.key === 'Escape' && (axesDialog || settingsOpen)) {
+    if (e.key === 'Escape' && (axesDialog || settingsOpen || identifyOpen)) {
+      setIdentifyOpen(false);
       setAxesDialog(false);
       setSettingsOpen(false);
       e.preventDefault();
@@ -651,6 +681,7 @@ export default function App() {
 
   const actions: Array<{ label: string; short: string; icon: ReactNode; onClick: () => unknown; primary?: boolean; always?: boolean }> = [
     { label: 'Ouvrir une photo', short: 'Ouvrir', icon: <AddPhotoAlternateIcon />, onClick: () => photoInput.current?.click(), primary: true, always: true },
+    { label: 'Identifier (recto / verso)', short: 'Identifier', icon: <KeyIcon />, onClick: () => setIdentifyOpen(true), primary: true, always: true },
     { label: 'Détection auto', short: 'Pièce auto', icon: <CenterFocusStrongIcon />, onClick: autoCoin },
     { label: 'Calibration manuelle', short: 'Calibrer', icon: <StraightenIcon />, onClick: manual },
     { label: 'Réinitialiser calibration', short: 'Réinit.', icon: <RestartAltIcon />, onClick: resetCalibration },
@@ -669,6 +700,7 @@ export default function App() {
       title: 'Session',
       items: [
         { label: 'Prendre une photo', icon: <CameraAltIcon />, onClick: () => cameraInput.current?.click() },
+        { label: 'Identifier la clé (recto / verso)', icon: <KeyIcon />, onClick: () => setIdentifyOpen(true) },
         { label: 'Sauver session', icon: <SaveAltIcon />, onClick: saveSession, hint: 'Ctrl+S' },
         { label: 'Ouvrir session', icon: <FolderOpenIcon />, onClick: () => sessionInput.current?.click() },
         { label: 'Exporter clé détourée (PNG)', icon: <ContentCutIcon />, onClick: exportCutout },
@@ -840,6 +872,7 @@ export default function App() {
         </Box>
       </Drawer>
 
+      {identifyOpen && <IdentifyDialog onClose={() => setIdentifyOpen(false)} onApply={(res, recto) => void applyIdentification(res, recto)} />}
       {axesDialog && (
         <AxesDialog
           keyLengthMm={axes?.keyLengthMm ?? lastAxesInput.keyLengthMm}

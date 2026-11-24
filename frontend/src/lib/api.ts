@@ -1,4 +1,4 @@
-import type { AiMarkersResult, AnalyzeResult, Blank, Calibration, KeyFrame, Point, DetectCoinResult, ImageInfo } from '../types';
+import type { AiMarkersResult, AnalyzeResult, Blank, Calibration, IdentifyResult, KeyFrame, Point, DetectCoinResult, ImageInfo } from '../types';
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
@@ -44,6 +44,15 @@ export const blank = (img: ImageInfo, mmPerPx?: number | null) =>
   request<Blank>(`/api/images/${img.id}/blank?v=${img.version}${mmPerPx ? `&mmPerPx=${mmPerPx}` : ''}`);
 
 export const blankPngUrl = (img: ImageInfo) => `/api/images/${img.id}/blank/png?v=${img.version}`;
+
+/** Identification recto / verso + calibrage automatique par les cotes catalogue de l'ébauche. */
+export function identifyKey(recto: File, verso: File, reference?: string): Promise<IdentifyResult> {
+  const form = new FormData();
+  form.append('recto', recto, recto.name);
+  form.append('verso', verso, verso.name);
+  if (reference?.trim()) form.append('reference', reference.trim());
+  return request<IdentifyResult>('/api/identify', { method: 'POST', body: form });
+}
 
 export const snapMarker = (id: string, point: Point) =>
   request<{ segment: [Point, Point] }>(`/api/images/${id}/snap`, json({ point }));

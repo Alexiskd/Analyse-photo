@@ -1,0 +1,58 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { htmlToLines, parseDimensions, parseSearchResults } from '../src/analysis/catalog-lookup';
+import { parseIdentification } from '../src/analysis/identify';
+import { catalogScale } from '../src/analysis/measure';
+
+test('DOM : tableau « Uses / Blade Length / Blade Width » d’une fiche produit', () => {
+  const html = `<html><head><script>var x = "Blade Length 99 mm";</script></head><body>
+    <h1>Silca LW35 Key Blank</h1><p>Silca key blank LW35</p>
+    <table><tr><th>Uses</th><th>Blade Length</th><th>Blade Width</th></tr>
+    <tr><td>Window locks</td><td>21.5 mm</td><td>8.8&nbsp;mm</td></tr></table></body></html>`;
+  assert.deepEqual(parseDimensions(htmlToLines(html)), { bladeLengthMm: 21.5, bladeWidthMm: 8.8 });
+});
+
+test('DOM : caractéristiques « libellé valeur » (anglais et français)', () => {
+  const en = htmlToLines('<ul><li>Brand SILCA</li><li>Blade height in mm 6.35</li><li>Blade Length in mm 17.4</li></ul>');
+  assert.deepEqual(parseDimensions(en), { bladeLengthMm: 17.4, bladeWidthMm: 6.35 });
+  const fr = htmlToLines('<dl><dt>Longueur totale</dt><dd>56,5 mm</dd><dt>Longueur de lame</dt><dd>27 mm</dd><dt>Largeur de lame</dt><dd>8,4 mm</dd></dl>');
+  assert.deepEqual(parseDimensions(fr), { keyLengthMm: 56.5, bladeLengthMm: 27, bladeWidthMm: 8.4 });
+});
+
+test('DOM : texte aplati « Uses Blade Length Blade Width / Cylinders 27.000mm 8.400mm »', () => {
+  const lines = ['Uses Blade Length Blade Width', 'Cylinders 27.000mm 8.400mm'];
+  assert.deepEqual(parseDimensions(lines), { bladeLengthMm: 27, bladeWidthMm: 8.4 });
+});
+
+test('DOM : valeurs aberrantes ignorées', () => {
+  assert.deepEqual(parseDimensions(['Blade Length 500 mm', 'Blade Width 0.2 mm']), {});
+});
+
+test('résultats du moteur HTML : liens décodés', () => {
+  const html = `<div><a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Flsc.com.au%2Fsilca-blank-te5&amp;rut=x">Silca <b>TE5</b> blank</a>
+    <a class="result__a" href="https://example.com/te5">TE5 key</a><a class="other" href="https://x.y">x</a></div>`;
+  assert.deepEqual(parseSearchResults(html), [
+    { url: 'https://lsc.com.au/silca-blank-te5', title: 'Silca TE5 blank' },
+    { url: 'https://example.com/te5', title: 'TE5 key' },
+  ]);
+});
+
+test('identification : réponse normalisée', () => {
+  const id = parseIdentification({ name: ' TE5 ', brand: 'Tesa', stamped_text: ['TE5', 'MADE IN SPAIN', ''], candidates: [{ brand: 'Silca', reference: 'TE5' }, { brand: 'x' }], confidence: 1.4, cut_sides: 'un' });
+  assert.equal(id.name, 'TE5');
+  assert.equal(id.confidence, 1);
+  assert.deepEqual(id.stampedText, ['TE5', 'MADE IN SPAIN']);
+  assert.equal(id.candidates.length, 1);
+  assert.equal(id.cutSides, 'un');
+  const empty = parseIdentification(undefined);
+  assert.equal(empty.name, null);
+  assert.equal(empty.confidence, 0);
+});
+
+test('échelle catalogue : longueur de lame en priorité', () => {
+  const m = { bladeLengthPx: 430, lengthPx: 867, bladeWidthPx: 146 };
+  assert.deepEqual(catalogScale(m, { bladeLengthMm: 29, keyLengthMm: 59 }), { mmPerPx: 29 / 430, basis: 'lame', catalogMm: 29, measuredPx: 430 });
+  assert.equal(catalogScale(m, { keyLengthMm: 59 })!.basis, 'longueur');
+  assert.equal(catalogScale(m, { bladeWidthMm: 9.9 })!.basis, 'largeur');
+  assert.equal(catalogScale(m, {}), null);
+});

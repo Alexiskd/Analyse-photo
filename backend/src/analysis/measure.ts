@@ -76,3 +76,30 @@ export function measure(gray: Gray, seg: Segmentation, opts: MeasureOptions = {}
   });
   return { scale, blank };
 }
+
+export interface CatalogScale {
+  mmPerPx: number;
+  /** Cote du catalogue utilisée : longueur de lame, longueur totale ou largeur de lame. */
+  basis: 'lame' | 'longueur' | 'largeur';
+  catalogMm: number;
+  measuredPx: number;
+}
+
+/**
+ * Échelle à partir des cotes catalogue de l'ébauche, rapportées à la même cote mesurée sur la photo.
+ * Priorité : longueur de lame (épaulement → pointe), longueur totale, largeur de lame.
+ */
+export function catalogScale(
+  measured: { bladeLengthPx: number; lengthPx: number; bladeWidthPx: number },
+  catalog: { bladeLengthMm?: number; keyLengthMm?: number; bladeWidthMm?: number },
+): CatalogScale | null {
+  const pick: Array<[CatalogScale['basis'], number | undefined, number]> = [
+    ['lame', catalog.bladeLengthMm, measured.bladeLengthPx],
+    ['longueur', catalog.keyLengthMm, measured.lengthPx],
+    ['largeur', catalog.bladeWidthMm, measured.bladeWidthPx],
+  ];
+  for (const [basis, mm, px] of pick) {
+    if (mm && mm > 0 && px > 10) return { mmPerPx: mm / px, basis, catalogMm: mm, measuredPx: px };
+  }
+  return null;
+}
