@@ -47,7 +47,29 @@ export interface AnalyzeResult {
   summaryLevel: 'none' | 'ok' | 'alert';
 }
 
-export type Mode = 'pan' | 'manual' | 'annotate';
+export type Mode = 'pan' | 'manual' | 'annotate' | 'origin';
+
+/** Repère X,Y de la clé (croix latine), en pixels de la photo originale. */
+export interface KeyFrame {
+  origin: Point;
+  u: Point;
+  n: Point;
+  xMin: number;
+  xMax: number;
+  yMin: number;
+  yMax: number;
+  lengthPx: number;
+}
+
+/** Axes gradués affichés : repère + échelle saisie par l'utilisateur. */
+export interface Axes {
+  frame: KeyFrame;
+  /** Longueur réelle de la clé (tête → pointe), saisie. */
+  keyLengthMm: number;
+  /** Pas des graduations, saisi. */
+  stepMm: number;
+  mmPerPx: number;
+}
 
 export interface View {
   base: number;

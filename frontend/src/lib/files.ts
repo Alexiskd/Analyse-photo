@@ -1,5 +1,5 @@
 import JSZip from 'jszip';
-import type { Annotation, Calibration, Point } from '../types';
+import type { Annotation, Axes, Calibration, KeyFrame, Point } from '../types';
 import { dist } from './geometry';
 
 export function download(blob: Blob, fileName: string) {
@@ -19,6 +19,7 @@ export interface SessionData {
   annotations: Annotation[];
   brightness: number;
   contrast: number;
+  axes: Axes | null;
 }
 
 export async function buildSession(photoPng: Blob, s: SessionData): Promise<Blob> {
@@ -34,6 +35,8 @@ export async function buildSession(photoPng: Blob, s: SessionData): Promise<Blob
     annotations: s.annotations,
     brightness: s.brightness,
     contrast: s.contrast,
+    // Clé supplémentaire, ignorée par la v2.5 Python.
+    axes_xy: s.axes ? { frame: s.axes.frame, key_length_mm: s.axes.keyLengthMm, step_mm: s.axes.stepMm } : null,
   };
   const zip = new JSZip();
   zip.file('photo.png', photoPng);
@@ -73,8 +76,20 @@ export async function readSession(file: Blob): Promise<{ photo: Blob; session: S
       annotations: data.annotations,
       brightness: numOrNull(data.brightness) ?? 0,
       contrast: numOrNull(data.contrast) ?? 1,
+      axes: parseAxes(data.axes_xy),
     },
   };
+}
+
+function parseAxes(v: unknown): Axes | null {
+  const a = v as { frame?: KeyFrame; key_length_mm?: unknown; step_mm?: unknown } | null;
+  const f = a?.frame;
+  const nums = f && [f.xMin, f.xMax, f.yMin, f.yMax, f.lengthPx].every((x) => typeof x === 'number' && Number.isFinite(x));
+  if (!f || !nums || !isPoint(f.origin) || !isPoint(f.u) || !isPoint(f.n) || f.lengthPx <= 0) return null;
+  const l = numOrNull(a?.key_length_mm);
+  const st = numOrNull(a?.step_mm);
+  if (!l || !st || l <= 0 || st <= 0) return null;
+  return { frame: f, keyLengthMm: l, stepMm: st, mmPerPx: l / f.lengthPx };
 }
 
 /** Photo originale (sans réglages) + repères jaunes numérotés, en PNG pleine résolution. */
@@ -106,7 +121,7 @@ const localIso = (d: Date) =>
   `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 const round2 = (v: number) => Math.round(v * 100) / 100;
 
-export function buildReport(metrics: Record<string, unknown>, annotations: Annotation[]): Blob {
+export function buildReport(metrics: Record<string, unknown>, annotations: Annotation[], axes: Axes | null = null): Blob {
   const report = {
     date: localIso(new Date()),
     ...metrics,
@@ -116,6 +131,16 @@ export function buildReport(metrics: Record<string, unknown>, annotations: Annot
       fin_px: b,
       longueur_image_px: round2(dist(a, b)),
     })),
+    axes_xy: axes
+      ? {
+          longueur_cle_mm: axes.keyLengthMm,
+          pas_graduation_mm: axes.stepMm,
+          mm_par_px: +axes.mmPerPx.toFixed(6),
+          origine_px: axes.frame.origin.map((v) => +v.toFixed(2)),
+          axe_x: axes.frame.u.map((v) => +v.toFixed(6)),
+          axe_y: axes.frame.n.map((v) => +v.toFixed(6)),
+        }
+      : null,
     note: 'Repères: longueurs en pixels uniquement. Aucune conversion en profondeurs ou dimensions de taillage. Calibration de référence indicative.',
   };
   return new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });

@@ -40,6 +40,17 @@ contour, affiné au pixel près sur la photo en pleine résolution. On enchaîne
 **Affichage → Afficher la clé détourée** montre la clé sans fond ; **Session → Exporter clé détourée**
 l'enregistre en PNG transparent.
 
+### Axes X,Y (croix latine)
+
+Le bouton **X,Y** demande la **dimension de la clé** (longueur totale, tête → pointe, en mm) et l'**échelle**
+(pas des graduations, en mm), puis trace une croix latine graduée sur la clé détourée, pour toute clé plate et toute orientation :
+X le long du dos rectiligne de la lame (ou de son axe central pour une clé réversible), orienté vers la
+pointe (la tête est l'extrémité la plus large) ; Y perpendiculaire, orienté vers les entailles, croisant X
+à l'épaulement détecté (là où la largeur passe de celle de la lame à celle de la tête ; au tiers de la
+longueur si l'épaulement n'est pas net). L'échelle (mm/px) = longueur saisie ÷ longueur de la clé détourée en
+pixels (`GET /api/images/:id/key-frame`). **Repères → Déplacer l'origine des axes** fait glisser le
+croisement le long de X. Les axes sont enregistrés dans la session et dans le rapport JSON (`axes_xy`).
+
 ### Repères IA (API Claude)
 
 Le bouton **Repères IA** envoie la photo (réduite à 2576 px de côté maximum) à l'API Claude, qui renvoie

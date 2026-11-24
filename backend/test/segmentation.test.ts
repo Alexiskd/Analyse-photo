@@ -62,3 +62,85 @@ test('repère accroché : droit, d’un bord du contour à l’autre', () => {
   // Clic loin de la clé : pas de repère.
   assert.equal(snapMarker(seg, gray, [1500, 820]), null);
 });
+
+/**
+ * Clé plate synthétique quelconque : rotation, tête à gauche ou à droite, entailles en haut,
+ * en bas ou des deux côtés (réversible). Repère local : tête x ∈ [-550,-250], lame x ∈ [-250,550]
+ * de hauteur 70 centrée sur y = 0, épaulement en x = -250.
+ */
+function flatKey(opts: { angle: number; headRight: boolean; cuts: 'top' | 'bottom' | 'both' }) {
+  const [w, h, cx, cy] = [1600, 1200, 800, 600];
+  const a = (opts.angle * Math.PI) / 180;
+  const flip = opts.headRight ? -1 : 1;
+  const toLocal = (x: number, y: number): [number, number] => {
+    const dx = x - cx;
+    const dy = y - cy;
+    return [flip * (dx * Math.cos(a) + dy * Math.sin(a)), -dx * Math.sin(a) + dy * Math.cos(a)];
+  };
+  const toGlobal = (lx: number, ly: number): [number, number] => {
+    const x = flip * lx;
+    return [cx + x * Math.cos(a) - ly * Math.sin(a), cy + x * Math.sin(a) + ly * Math.cos(a)];
+  };
+  const notch = (x: number) => {
+    if (x < -150 || x > 450) return 0;
+    const p = (x + 150) % 75;
+    return Math.max(0, 22 - Math.abs(p - 37.5) * 1.1);
+  };
+  const top = (x: number) => -35 + (opts.cuts !== 'bottom' ? notch(x) : 0);
+  const bottom = (x: number) => 35 - (opts.cuts !== 'top' ? notch(x) : 0);
+  const inKey = (lx: number, ly: number) =>
+    (lx >= -550 && lx < -250 && Math.abs(ly) < 120) || (lx >= -250 && lx < 550 && ly >= top(lx) && ly < bottom(lx));
+  const rgb = new Uint8Array(w * h * 3);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const [lx, ly] = toLocal(x, y);
+      const v = inKey(lx, ly) ? 90 + 25 * Math.sin(lx / 11) : 205 - (x + y) * 0.02;
+      const i = (y * w + x) * 3;
+      rgb[i] = rgb[i + 1] = rgb[i + 2] = Math.round(v);
+    }
+  }
+  return { rgb, w, h, toGlobal, flip, a };
+}
+
+const cases = [
+  { angle: 0, headRight: false, cuts: 'top' as const },
+  { angle: 30, headRight: true, cuts: 'bottom' as const },
+  { angle: -60, headRight: false, cuts: 'both' as const },
+  { angle: 90, headRight: true, cuts: 'top' as const },
+];
+
+for (const c of cases) {
+  test(`toute clé plate : angle ${c.angle}°, tête ${c.headRight ? 'à droite' : 'à gauche'}, entailles ${c.cuts}`, async () => {
+    const { keyFrame } = await import('../src/analysis/segmentation');
+    const k = flatKey(c);
+    const seg = segment(k.rgb, k.w, k.h);
+    const f = keyFrame(seg)!;
+    assert.ok(f, 'pas de repère');
+    // X orienté vers la pointe.
+    const tip = k.toGlobal(550, 0);
+    const shoulder = k.toGlobal(-250, 0);
+    const dir = [(tip[0] - shoulder[0]) / 800, (tip[1] - shoulder[1]) / 800];
+    assert.ok(f.u[0] * dir[0] + f.u[1] * dir[1] > 0.998, `X mal orienté : ${f.u} / ${dir}`);
+    // Longueur et origine à l'épaulement (le long de X).
+    assert.ok(Math.abs(f.lengthPx - 1100) <= 8, `longueur ${f.lengthPx}`);
+    const along = (f.origin[0] - shoulder[0]) * f.u[0] + (f.origin[1] - shoulder[1]) * f.u[1];
+    assert.ok(Math.abs(along) <= 8, `origine à ${along.toFixed(1)} px de l'épaulement`);
+    // Y vers les entailles : pour une clé taillée d'un seul côté, l'origine est sur le dos de la lame.
+    if (c.cuts !== 'both') {
+      const cutSide = k.toGlobal(0, c.cuts === 'top' ? -35 : 35);
+      const back = k.toGlobal(0, c.cuts === 'top' ? 35 : -35);
+      const toCuts = [cutSide[0] - back[0], cutSide[1] - back[1]];
+      assert.ok(f.n[0] * toCuts[0] + f.n[1] * toCuts[1] > 0, 'Y non orienté vers les entailles');
+      const off = (f.origin[0] - back[0]) * f.n[0] + (f.origin[1] - back[1]) * f.n[1];
+      assert.ok(Math.abs(off) <= 3, `origine à ${off.toFixed(1)} px du dos de la lame`);
+    }
+    // Repère accroché : perpendiculaire à la lame, d'un bord à l'autre.
+    const click = k.toGlobal(200, 0);
+    const r = snapMarker(seg, rgbToGray(k.rgb, k.w, k.h), click)!;
+    assert.ok(r, 'pas de repère accroché');
+    const [p, q] = r.segment;
+    const len = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    assert.ok(Math.abs(((q[0] - p[0]) * f.u[0] + (q[1] - p[1]) * f.u[1]) / len) < 0.02, 'repère non perpendiculaire');
+    assert.ok(len > 25 && len <= 72, `longueur du repère ${len.toFixed(1)}`);
+  });
+}
