@@ -5,10 +5,12 @@ import { Gray, glareAndDark, laplacianVariance, rgbToGray } from './vision';
 import { Segmentation, alphaMask, segment, segmentFromAlpha, segmentFromWorkMask, workChannels, workGray } from './segmentation';
 import { NdArray, claudeMask, djangoMask, djangoUrl, gridFilter, maskToNdArray, refineMask, toNdArray } from './claude-cutout';
 import { eraseBackground } from './bg-eraser';
+import { textureCutFromSeeds } from './texture';
+import { ScaleEnds, metalAlongLine, scaleFromEnds } from './scale-ends';
 import { Palette, colorPalette } from './palette';
 import { removeBackground, rotateMask } from './background-removal';
 import { GlobalStats } from './analysis.logic';
-import { ImageInfo } from './analysis.types';
+import { ImageInfo, Point } from './analysis.types';
 
 // Mémoire limitée (offre Render gratuite : 512 Mo) : pas de cache libvips, un seul thread.
 sharp.cache(false);
@@ -138,6 +140,22 @@ export class ImageStoreService {
     const image = this.get(id);
     image.palette ??= colorPalette(image.rgb, image.width, image.height, this.segmentation(id));
     return image.palette;
+  }
+
+  /**
+   * Échelle tête → pointe : extrémités accrochées à la séparation entre la texture du métal (apprise sur
+   * la ligne cliquée) et celle du fond ; repli sur le détourage si la texture ne sépare pas.
+   */
+  scaleEnds(id: string, head: Point, tip: Point): ScaleEnds | null {
+    const image = this.get(id);
+    const seg = this.segmentation(id);
+    const { scale, gray } = workGray(image.rgb, image.width, image.height);
+    const channels = workChannels(image.rgb, image.width, image.height, scale);
+    const er = eraseBackground(channels, gray);
+    const metal = metalAlongLine((seeds) => textureCutFromSeeds(channels, gray, er.bgAt, seeds), gray.width, gray.height, scale, head, tip);
+    const res = scaleFromEnds(seg, head, tip, metal);
+    if (res) res.engine = metal ? 'texture' : 'detourage';
+    return res;
   }
 
   /** Tableau équivalent numpy [h, w, 3] de la photo réduite (h × w ≤ pixels, 400 par défaut). */

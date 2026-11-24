@@ -22,6 +22,8 @@ export interface EraserResult {
   edges: Uint8Array;
   /** Couleur de fond attendue au centre de la photo. */
   background: [number, number, number];
+  /** Couleur de fond attendue en (x, y) (modèle local), pour le moteur de texture. */
+  bgAt: (x: number, y: number) => [number, number, number];
 }
 
 export interface EraserOptions {
@@ -201,7 +203,7 @@ export function localBackgroundModel(R: Uint8Array, G: Uint8Array, B: Uint8Array
 }
 
 /** Morphologie carrée (rayon r), séparable : dilatation (max) ou érosion (min). */
-function morph(src: Uint8Array, w: number, h: number, r: number, dilate: boolean): Uint8Array {
+export function morph(src: Uint8Array, w: number, h: number, r: number, dilate: boolean): Uint8Array {
   const tmp = new Uint8Array(w * h);
   const out = new Uint8Array(w * h);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
@@ -388,7 +390,7 @@ export function eraseBackground(
   // Ouverture : retire les liserés fins (bord flou de l'ombre) et les poussières.
   mask = morph(morph(mask, w, h, 2, false), w, h, 2, true);
   const c = bg(w / 2, h / 2);
-  return { mask, gray, edges, background: [Math.round(c[0]), Math.round(c[1]), Math.round(c[2])] };
+  return { mask, gray, edges, bgAt: bg, background: [Math.round(c[0]), Math.round(c[1]), Math.round(c[2])] };
 }
 
 export { resizeArea };

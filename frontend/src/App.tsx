@@ -461,7 +461,7 @@ export default function App() {
           setAxesDialog(true);
           const loose = res.snapped.filter((v) => !v).length;
           setInfo(
-            `Échelle tête → pointe : ${res.lengthPx.toFixed(1)} px, collée au bord bas de la clé.` +
+            `Échelle tête → pointe : ${res.lengthPx.toFixed(1)} px, accrochée ${res.engine === 'texture' ? 'à la séparation texture métal / fond' : 'au détourage'}, collée au bord bas de la clé.` +
               (loose ? ` ${loose === 2 ? 'Aucune extrémité accrochée' : 'Une extrémité non accrochée'} : appui trop loin de la clé.` : '') +
               ' Saisissez la longueur réelle de la clé.',
           );

@@ -54,6 +54,23 @@ rembg tourne dans un service séparé (`rembg/Dockerfile`) : sur Render, créer 
 **Root Directory = `rembg`**, puis renseigner `REMBG_URL` sur le service principal.
 Le modèle `isnet-general-use` demande environ 1 Go de RAM : sur l'offre gratuite (512 Mo), utiliser `REMBG_MODEL=u2netp`.
 
+### Moteur de reconnaissance de texture
+
+`backend/src/analysis/texture.ts`. Chaque pixel reçoit 6 descripteurs :
+- la luminosité rapportée au fond ;
+- la teinte ;
+- le grain fin (rayon 2) et le grain large (rayon 6) ;
+- la **cohérence** du tenseur de structure : les stries d'usinage et les arêtes du métal sont orientées, alors que le grain du papier, du tissu ou du similicuir est isotrope ;
+- l'énergie du gradient.
+
+Les deux textures sont apprises sur la photo elle-même, chacune modélisée par une gaussienne robuste (médiane, MAD) :
+- le métal sur le cœur du détourage de la gomme ;
+- le fond sur la bande au bord de la photo et loin de la clé.
+
+Chaque pixel reçoit un score métal − fond, lissé sur 5 × 5 px.
+- **Découpe** : la texture décide quelles zones sont du métal (elle écarte un fond texturé gardé à tort et rend le métal lisse oublié). La gomme garde le bord exact : métal = (gomme ∩ texture élargie) ∪ texture rétrécie.
+- **Échelle tête → pointe** : le métal est appris sur la ligne cliquée (60 % central, ± 2 px). Les appuis s'accrochent sur la **séparation entre la texture du métal et celle du fond**, même si la clé et le fond ont la même luminosité. Si la texture ne sépare pas, c'est le détourage qui sert (`engine`).
+
 ### Détourage par l'API Claude (tableau numpy JSON)
 
 **Affichage → Détourage Claude (tableau numpy)** :

@@ -1,7 +1,8 @@
 /**
  * Échelle posée comme un repère : l'utilisateur place la tête puis la pointe de la clé.
- * Chaque appui est accroché à l'extrémité réelle de la clé (point le plus avancé du détourage dans
- * la direction tête → pointe, au voisinage de l'appui). L'axe X va de la tête (0) à la pointe,
+ * Chaque appui est accroché à l'extrémité réelle de la clé (point le plus avancé du métal dans
+ * la direction tête → pointe, au voisinage de l'appui), c'est-à-dire sur la ligne de séparation entre
+ * la texture du métal et celle du fond (moteur de texture appris sur la ligne cliquée). L'axe X va de la tête (0) à la pointe,
  * dans la direction choisie, collé au bord bas de la clé (côté opposé aux entailles).
  */
 import { Point } from './analysis.types';
@@ -11,13 +12,19 @@ export interface ScaleEnds extends KeyFrame {
   /** Extrémités accrochées (tête, pointe), en pixels de la photo originale, sur l'axe X. */
   head: Point;
   tip: Point;
-  /** true si l'appui a été accroché au détourage (sinon point saisi conservé). */
+  /** true si l'appui a été accroché au métal (sinon point saisi conservé). */
   snapped: [boolean, boolean];
+  /** Moteur d'accroche : séparation de textures, ou détourage de la photo (repli). */
+  engine?: 'texture' | 'detourage';
 }
 
-export function scaleFromEnds(seg: Segmentation, headTap: Point, tipTap: Point): ScaleEnds | null {
+/**
+ * @param metal masque métal (taille de travail) donné par le moteur de texture à partir de la ligne
+ *   tête → pointe cliquée ; sans lui, le détourage de la photo est utilisé.
+ */
+export function scaleFromEnds(seg: Segmentation, headTap: Point, tipTap: Point, metal?: Uint8Array | null): ScaleEnds | null {
   const base = keyFrame(seg);
-  if (!base) return null;
+  if (!base && !metal) return null;
   const dx = tipTap[0] - headTap[0];
   const dy = tipTap[1] - headTap[1];
   const len = Math.hypot(dx, dy);
@@ -27,7 +34,7 @@ export function scaleFromEnds(seg: Segmentation, headTap: Point, tipTap: Point):
   // Normale orientée comme celle de la clé : du bord bas (dos) vers les entailles.
   let nx = -uy;
   let ny = ux;
-  if (nx * base.n[0] + ny * base.n[1] < 0) { nx = -nx; ny = -ny; }
+  if (base && nx * base.n[0] + ny * base.n[1] < 0) { nx = -nx; ny = -ny; }
 
   const { width: w, height: h, labels, scale } = seg;
   const radius = Math.max(15, len * 0.08);
@@ -38,7 +45,7 @@ export function scaleFromEnds(seg: Segmentation, headTap: Point, tipTap: Point):
   const pts: Array<[number, number]> = [];
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
-      if (labels[y * w + x] !== base.componentId) continue;
+      if (metal ? !metal[y * w + x] : labels[y * w + x] !== base!.componentId) continue;
       const px = x / scale - headTap[0];
       const py = y / scale - headTap[1];
       const s = px * ux + py * uy;
@@ -73,9 +80,58 @@ export function scaleFromEnds(seg: Segmentation, headTap: Point, tipTap: Point):
     yMin: 0,
     yMax: tMax - tMin,
     lengthPx: L,
-    componentId: base.componentId,
+    componentId: base?.componentId ?? 0,
     head: origin,
     tip: at(sTip, tMin),
     snapped: [headHit, tipHit],
   };
+}
+
+/**
+ * Masque métal par la texture, appris sur la ligne tête → pointe cliquée (60 % central de la ligne,
+ * ± 2 px) : composante connexe qui contient cette ligne. null si la texture ne sépare pas.
+ */
+export function metalAlongLine(
+  cut: (seeds: number[]) => { mask: Uint8Array } | null,
+  w: number,
+  h: number,
+  scale: number,
+  headTap: Point,
+  tipTap: Point,
+): Uint8Array | null {
+  const seeds: number[] = [];
+  const seen = new Uint8Array(w * h);
+  for (let t = 0.2; t <= 0.8; t += 0.002) {
+    const cx = (headTap[0] + (tipTap[0] - headTap[0]) * t) * scale;
+    const cy = (headTap[1] + (tipTap[1] - headTap[1]) * t) * scale;
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+      const x = Math.round(cx + dx), y = Math.round(cy + dy);
+      if (x < 0 || y < 0 || x >= w || y >= h || seen[y * w + x]) continue;
+      seen[y * w + x] = 1;
+      seeds.push(y * w + x);
+    }
+  }
+  const res = cut(seeds);
+  if (!res) return null;
+  // Composante (4-connexité) qui contient le plus de graines.
+  const comp = new Int32Array(w * h);
+  let best = 0, bestCount = 0, id = 0;
+  for (const s0 of seeds) {
+    if (!res.mask[s0] || comp[s0]) continue;
+    id++;
+    const q = [s0];
+    comp[s0] = id;
+    for (let k = 0; k < q.length; k++) {
+      const i = q[k], x = i % w;
+      for (const j of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i >= w ? i - w : -1, i < w * (h - 1) ? i + w : -1]) {
+        if (j >= 0 && res.mask[j] && !comp[j]) { comp[j] = id; q.push(j); }
+      }
+    }
+    const c = seeds.filter((i) => comp[i] === id).length;
+    if (c > bestCount) { bestCount = c; best = id; }
+  }
+  if (!best || bestCount < seeds.length * 0.5) return null;
+  const out = new Uint8Array(w * h);
+  for (let i = 0; i < out.length; i++) out[i] = comp[i] === best ? 1 : 0;
+  return out;
 }
