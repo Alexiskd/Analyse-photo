@@ -103,7 +103,9 @@ Tests de la partie vision : `npm test`.
 - Actions avec icônes : rangées sur ordinateur, bande défilante au doigt sur smartphone.
 - Photo : zoom à deux doigts, déplacement au doigt ; un appui (sans glisser) place un repère.
   La pastille « Tracé des repères » (ou Échap) termine le tracé.
-- Résultats en onglets **Rapport** / **Repères** (appui sur une ligne pour la sélectionner).
+- Résultats en onglets **Rapport** / **Repères** (appui sur une ligne pour la sélectionner). Le tableau des
+  repères donne les longueurs en **micromètres** : échelle des axes X,Y en priorité, sinon calibration
+  sur la pièce de 2 € ; « — » tant qu’aucune échelle n’est définie.
 
 ## Raccourcis
 
