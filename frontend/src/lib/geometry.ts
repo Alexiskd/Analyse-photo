@@ -1,4 +1,4 @@
-import type { Point, View } from '../types';
+import type { KeyFrame, Point, View } from '../types';
 
 export const COIN_MM = 25.75;
 
@@ -32,4 +32,18 @@ export function zoomAt(v: View, x: number, y: number, factor: number): View {
   const zoom = Math.max(0.25, Math.min(16, v.zoom * factor));
   const ratio = zoom / v.zoom;
   return { ...v, zoom, offset: [x - (x - v.offset[0]) * ratio, y - (y - v.offset[1]) * ratio] };
+}
+
+/**
+ * Axe X collé au bord bas de la clé détourée, selon son orientation : droite parallèle à la lame qui
+ * touche le point le plus bas de toute la clé (côté opposé aux entailles). Toute la clé est au-dessus.
+ */
+export function toBottomEdge(f: KeyFrame): KeyFrame {
+  if (f.yMin >= 0) return f;
+  return {
+    ...f,
+    origin: [f.origin[0] + f.yMin * f.n[0], f.origin[1] + f.yMin * f.n[1]],
+    yMax: f.yMax - f.yMin,
+    yMin: 0,
+  };
 }

@@ -31,17 +31,21 @@ const projectors = new WeakMap<object, (x: number, y: number) => Point>();
 
 function drawAxes(ctx: CanvasRenderingContext2D, view: View, axes: Axes) {
   const { frame: f, mmPerPx, stepMm, pose } = axes;
+  const unit = axes.unit ?? 'mm';
   const s = scaleOf(view);
   let P = (x: number, y: number): Point =>
     toScreen(view, [f.origin[0] + x * f.u[0] + y * f.n[0], f.origin[1] + x * f.u[1] + y * f.n[1]]);
-  if (pose) {
+  if (pose && unit === 'mm') {
     // Perspective : graduations en mm projetées par la caméra three.js (alignées sur l'angle de la clé).
     let project = projectors.get(pose);
     if (!project) projectors.set(pose, (project = makeProjector(pose)));
+    // Décalage de l'origine affichée (déplacée le long de X, axe X collé au bord bas de la clé)
+    // par rapport à l'origine du modèle (épaulement sur le dos de la lame).
     const o = pose.corners.image[0];
-    const shift = (f.origin[0] - o[0]) * f.u[0] + (f.origin[1] - o[1]) * f.u[1]; // origine déplacée le long de X
+    const shiftX = (f.origin[0] - o[0]) * f.u[0] + (f.origin[1] - o[1]) * f.u[1];
+    const shiftY = (f.origin[0] - o[0]) * f.n[0] + (f.origin[1] - o[1]) * f.n[1];
     const proj = project;
-    P = (x: number, y: number): Point => toScreen(view, proj((x + shift) * mmPerPx, y * mmPerPx));
+    P = (x: number, y: number): Point => toScreen(view, proj((x + shiftX) * mmPerPx, (y + shiftY) * mmPerPx));
   }
   const stepPx = stepMm / mmPerPx;
   const tickScreen = stepPx * s;
@@ -72,8 +76,8 @@ function drawAxes(ctx: CanvasRenderingContext2D, view: View, axes: Axes) {
     ctx.font = 'bold 14px Arial';
     ctx.fillText(label, to[0] + 8 * Math.cos(ang) + 4, to[1] + 8 * Math.sin(ang) + 5);
   };
-  arrow(P(x0, 0), P(x1, 0), 'X (mm)');
-  arrow(P(0, y0), P(0, y1), 'Y (mm)');
+  arrow(P(x0, 0), P(x1, 0), `X (${unit})`);
+  arrow(P(0, y0), P(0, y1), `Y (${unit})`);
   // Graduations : mineures si assez espacées à l'écran, majeures (et valeurs) toutes les 5.
   const showMinor = tickScreen >= 4;
   const showLabels = tickScreen * 5 >= 28;
@@ -103,7 +107,11 @@ function drawAxes(ctx: CanvasRenderingContext2D, view: View, axes: Axes) {
   ctx.fill();
   ctx.font = 'bold 12px Arial';
   ctx.fillText(
-    pose ? `0 — perspective : caméra ${pose.distanceMm} mm, ${pose.tiltDeg}°` : `0 — échelle ${(mmPerPx * 1000).toFixed(1)} µm/px`,
+    unit === 'px'
+      ? '0 — repère image (px), sans échelle'
+      : pose
+        ? `0 — perspective : caméra ${pose.distanceMm} mm, ${pose.tiltDeg}°`
+        : `0 — échelle ${(mmPerPx * 1000).toFixed(1)} µm/px`,
     o[0] + 8,
     o[1] + 16,
   );

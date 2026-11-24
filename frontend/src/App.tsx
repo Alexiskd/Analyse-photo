@@ -47,7 +47,7 @@ import SaveAltIcon from '@mui/icons-material/SaveAlt';
 import TuneIcon from '@mui/icons-material/Tune';
 import UndoIcon from '@mui/icons-material/Undo';
 import * as api from './lib/api';
-import { dist, fitView, rotatePoint } from './lib/geometry';
+import { dist, fitView, rotatePoint, toBottomEdge } from './lib/geometry';
 import { makeImageToModel } from './lib/perspective';
 import { buildReport, buildSession, download, readSession, renderAnnotated } from './lib/files';
 import { Viewer } from './components/Viewer';
@@ -219,9 +219,20 @@ export default function App() {
       setFaces(null);
       setAiCloud(null);
       fit(img);
-      setInfo(`${file.name} — image chargée. Échelle : bouton « Identifier » (cotes catalogue) ou « X,Y » (dimension saisie).`);
+      setInfo(`${file.name} — image chargée. Repère X,Y en pixels posé sur la clé ; échelle en mm : « Identifier » (cotes catalogue) ou « X,Y » (dimension saisie).`);
+      setAxes(await pixelAxes(img));
       await runAnalyze(img, EMPTY_CALIBRATION, 0);
     });
+
+  /** Repère X,Y dans le plan de l'image, gradué en pixels (pas d'échelle) : posé dès l'ouverture d'une photo. */
+  const pixelAxes = async (img: LoadedImage): Promise<Axes | null> => {
+    try {
+      const frame = toBottomEdge(await api.keyFrame(img));
+      return { frame, keyLengthMm: Math.round(frame.lengthPx), stepMm: 10, mmPerPx: 1, unit: 'px', pose: null };
+    } catch {
+      return null;
+    }
+  };
 
   /** Charge une face (photo + calibration + repères + axes) dans la visionneuse. */
   const loadFace = async (snap: FaceSnap) => {
@@ -263,11 +274,13 @@ export default function App() {
           annotations: [],
           axes:
             res.found && mm && b?.dimensions.lengthMm
-              ? { frame: b.frame, keyLengthMm: Math.round(b.dimensions.lengthMm * 10) / 10, stepMm: 1, mmPerPx: mm, pose: r.pose }
+              ? { frame: toBottomEdge(b.frame), keyLengthMm: Math.round(b.dimensions.lengthMm * 10) / 10, stepMm: 1, mmPerPx: mm, pose: r.pose, unit: 'mm' as const }
               : null,
         };
       };
       const both = { recto: snap('recto', recto), verso: snap('verso', verso) };
+      // Pas d'échelle : repère X,Y dans le plan de l'image, en pixels.
+      for (const f of ['recto', 'verso'] as const) if (!both[f].axes) both[f].axes = await pixelAxes(both[f].image);
       setShowOriginal(false);
       setBrightness(0);
       setContrast(1);
@@ -288,7 +301,7 @@ export default function App() {
     image &&
     withBusy(async () => {
       try {
-        const scale = axes?.mmPerPx ?? null;
+        const scale = mmAxes?.mmPerPx ?? null;
         const b = await api.blank(image, scale);
         download(new Blob([JSON.stringify({ fichier: image.fileName, ...b }, null, 2)], { type: 'application/json' }), 'ebauche_cle.json');
         const d = b.dimensions;
@@ -333,7 +346,7 @@ export default function App() {
       setAnnotationStart(null);
       setInfo('Repères IA : analyse des cuvettes, alvéoles et perçages par Claude…');
       try {
-        const res = await api.aiMarkers(image.id, axes?.frame, axes?.mmPerPx, axes?.pose?.homography);
+        const res = await api.aiMarkers(image.id, axes?.frame, mmAxes?.mmPerPx, mmAxes?.pose?.homography);
         const next = [...annotations, ...res.annotations];
         setAnnotations(next);
         setSelected(new Set());
@@ -492,20 +505,20 @@ export default function App() {
       setAxesDialog(false);
       setLastAxesInput({ keyLengthMm, stepMm });
       try {
-        const frame = axes?.frame ?? (await api.keyFrame(image));
+        const frame = axes?.frame ?? toBottomEdge(await api.keyFrame(image));
         const mmPerPx = keyLengthMm / frame.lengthPx;
         // Perspective : position de la caméra estimée sur la lame (échelle saisie, sans pièce de référence).
         const pose = await api.pose(image, { mmPerPx }).catch(() => null);
-        setAxes({ frame, keyLengthMm, stepMm, mmPerPx, pose });
+        setAxes({ frame, keyLengthMm, stepMm, mmPerPx, pose, unit: 'mm' });
         // Recto / verso : la même dimension de clé calibre aussi l'autre face (sa propre longueur en pixels).
         if (faces) {
           const other: Face = face === 'recto' ? 'verso' : 'recto';
           const snap = faces[other];
           try {
-            const f2 = snap.axes?.frame ?? (await api.keyFrame(snap.image));
+            const f2 = snap.axes?.frame ?? toBottomEdge(await api.keyFrame(snap.image));
             const mm2 = keyLengthMm / f2.lengthPx;
             const pose2 = await api.pose(snap.image, { mmPerPx: mm2 }).catch(() => null);
-            setFaces({ ...faces, [other]: { ...snap, axes: { frame: f2, keyLengthMm, stepMm, mmPerPx: mm2, pose: pose2 } } });
+            setFaces({ ...faces, [other]: { ...snap, axes: { frame: f2, keyLengthMm, stepMm, mmPerPx: mm2, pose: pose2, unit: 'mm' } } });
           } catch {
             /* pas de clé détectée sur l'autre face : elle reste sans axes */
           }
@@ -709,11 +722,12 @@ export default function App() {
   ];
 
   // Échelle des longueurs du tableau : axes X,Y (catalogue de l'ébauche ou dimension saisie), en perspective si connue.
-  const umPerPx = axes ? axes.mmPerPx * 1000 : null;
-  const toMm = useMemo(() => (axes?.pose ? makeImageToModel(axes.pose) : null), [axes?.pose]);
-  const scaleSource = axes
-    ? `Échelle : axes X,Y (clé de ${axes.keyLengthMm} mm)` +
-      (axes.pose ? ` — perspective : caméra à ${axes.pose.distanceMm} mm, inclinée de ${axes.pose.tiltDeg}°.` : ` — ${umPerPx!.toFixed(1)} µm/px, indicative.`)
+  const mmAxes = axes && axes.unit !== 'px' ? axes : null;
+  const umPerPx = mmAxes ? mmAxes.mmPerPx * 1000 : null;
+  const toMm = useMemo(() => (mmAxes?.pose ? makeImageToModel(mmAxes.pose) : null), [mmAxes?.pose]);
+  const scaleSource = mmAxes
+    ? `Échelle : axes X,Y (clé de ${mmAxes.keyLengthMm} mm)` +
+      (mmAxes.pose ? ` — perspective : caméra à ${mmAxes.pose.distanceMm} mm, inclinée de ${mmAxes.pose.tiltDeg}°.` : ` — ${umPerPx!.toFixed(1)} µm/px, indicative.`)
     : 'Aucune échelle : bouton « Identifier » (cotes catalogue) ou « X,Y » (dimension saisie) pour obtenir les longueurs en µm.';
 
 
@@ -725,7 +739,7 @@ export default function App() {
             <MenuIcon />
           </IconButton>
           <Typography variant="h6" noWrap sx={{ flex: 1, fontSize: { xs: 16, sm: 20 }, fontWeight: 700, letterSpacing: 0.5 }}>
-            {mobile ? 'Maison Bouvet' : 'MAISON BOUVET — ANALYSE PHOTO'}
+            Analyse Photo clé plate
           </Typography>
           <Tooltip title="Prendre une photo">
             <IconButton color="inherit" onClick={() => cameraInput.current?.click()}>
@@ -809,7 +823,7 @@ export default function App() {
         onImageClick={onImageClick}
         compact={mobile}
       />
-        {show3d && axes?.pose && <Pose3DView pose={axes.pose} onClose={() => setShow3d(false)} />}
+        {show3d && mmAxes?.pose && <Pose3DView pose={mmAxes.pose} onClose={() => setShow3d(false)} />}
       </Box>
 
       <Typography variant="body2" color="text.secondary" sx={{ px: 1.5, py: 0.5, minHeight: 28 }}>
@@ -861,8 +875,8 @@ export default function App() {
       {identifyOpen && <IdentifyDialog onClose={() => setIdentifyOpen(false)} onApply={(res, recto, verso) => void applyIdentification(res, recto, verso)} />}
       {axesDialog && (
         <AxesDialog
-          keyLengthMm={axes?.keyLengthMm ?? lastAxesInput.keyLengthMm}
-          stepMm={axes?.stepMm ?? lastAxesInput.stepMm}
+          keyLengthMm={mmAxes?.keyLengthMm ?? lastAxesInput.keyLengthMm}
+          stepMm={mmAxes?.stepMm ?? lastAxesInput.stepMm}
           hasAxes={!!axes}
           onApply={(l, st) => void applyAxes(l, st)}
           onRemove={removeAxes}

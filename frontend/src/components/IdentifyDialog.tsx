@@ -114,7 +114,7 @@ export function IdentifyDialog({ onClose, onApply }: Props) {
         <TextField
           fullWidth
           size="small"
-          label="Référence gravée (facultatif, sinon lue automatiquement)"
+          label="Référence gravée (facultatif, sinon lue par OCR sur l’image)"
           value={reference}
           onChange={(e) => setReference(e.target.value)}
         />
@@ -122,7 +122,7 @@ export function IdentifyDialog({ onClose, onApply }: Props) {
           <Box sx={{ mt: 2 }}>
             <LinearProgress />
             <Typography variant="caption" color="text.secondary">
-              Lecture du marquage, recherche des cotes de l’ébauche (pages publiques puis API), mesure…
+              Lecture OCR des caractères (recto puis verso, 4 orientations), recherche des cotes de l’ébauche dans les pages publiques, mesure…
             </Typography>
           </Box>
         )}

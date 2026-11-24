@@ -102,6 +102,11 @@ export interface Axes {
   mmPerPx: number;
   /** Perspective (position de la caméra) : graduations projetées par three.js. */
   pose?: Pose | null;
+  /**
+   * Unité des graduations : 'px' = repère dans le plan de l'image (toujours en pixels, sans échelle),
+   * 'mm' = échelle connue (catalogue ou dimension saisie). Défaut 'mm'.
+   */
+  unit?: 'px' | 'mm';
 }
 
 export interface View {

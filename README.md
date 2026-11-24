@@ -1,4 +1,4 @@
-# Maison Bouvet — Analyse Photo v3.0 (React + NestJS)
+# Analyse Photo clé plate (React + NestJS)
 
 Contrôle photographique de clés plates : détourage, repères, identification de l'ébauche (recto / verso),
 échelle tirée des cotes catalogue (ou saisie) et perspective (position de la caméra, three.js).
@@ -70,17 +70,28 @@ message), `dimensions` (longueur, lame, tête en px et mm), `frame` (axes X,Y), 
 `outline` (contour en px et en mm), `links` (photo, clé détourée, ébauche PNG recadrée…).
 Échelle : `mmPerPx` fourni, sinon `keyLengthMm` fourni.
 
+### Repère X,Y dans le plan de l'image (pixels)
+
+Dès l'ouverture d'une photo, le repère X,Y est posé sur la clé détourée et gradué en **pixels** de l'image
+(le plan de l'image est toujours en pixels). L'axe X est **collé au bord bas de la clé**, selon son
+orientation : droite parallèle à la lame qui touche le point le plus bas de toute la clé (côté opposé aux
+entailles). Les graduations passent en **mm** dès qu'une échelle est connue (catalogue ou saisie), en
+perspective si la position de la caméra est calculée.
+
 ### Identification recto / verso et calibrage X,Y automatique
 
 Bouton **Identifier** : l'utilisateur fournit le **recto** et le **verso** de la clé.
-1. **Textes de l'ébauche** : chaque texte gravé du recto et du verso est lu par l'API Claude (vision) et
-   trié dans un JSON — `texts: [{ text, face: recto|verso, kind: fabricant|reference|autre }]`, avec les
-   listes `fabricants` et `references` ; ébauches candidates proposées. Sans `CLAUDE_API_KEY`, saisir la
-   référence.
+1. **Textes de l'ébauche — OCR local** (`ocr.ts`, tesseract.js, sans API externe) : la clé détourée est
+   recadrée, redressée selon son axe, contrastée, puis lue sous 4 orientations ; chaque mot est replacé
+   dans le repère de la clé et les textes sont remis dans l'ordre (face, puis de la tête vers la pointe).
+   Classement par règles (`ocr-text.ts`) : fabricant connu, référence (lettres + chiffres), autre — JSON
+   `texts: [{ text, face: recto|verso, kind: fabricant|reference|autre }]`, `fabricants`, `references`.
+   La référence peut aussi être saisie. (Les données de langue de tesseract sont téléchargées au premier
+   usage.)
 2. **Cotes de l'ébauche** (`catalog-lookup.ts`) : recherche dans le **DOM de pages publiques** (moteur
    HTML, fiches produit : tableaux « Blade Length / Blade Width », listes « libellé valeur », FR/EN/ES/IT),
-   robots.txt respecté, aucune page protégée par connexion ; à défaut, **API Claude avec recherche web**.
-   Résultats gardés 24 h.
+   robots.txt respecté, aucune page protégée par connexion. Résultats gardés 24 h. (Repli API Claude
+   désactivé, activable par `CATALOG_USE_CLAUDE=1`.)
    Les références lues sont essayées dans l'ordre (3 au plus).
 3. **Repères X,Y sur les deux photos** : pour chaque face, mm/px = cote catalogue ÷ même cote mesurée sur
    cette face (longueur de lame en priorité, sinon longueur totale, sinon largeur de lame) ; perspective calculée pour chaque face (position de la caméra). Bascule **Recto / Verso** dans l'interface, chaque

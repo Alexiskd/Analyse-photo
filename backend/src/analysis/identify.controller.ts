@@ -4,15 +4,16 @@ import { ImageStoreService } from './image-store.service';
 import { extractBlank } from './blank';
 import { catalogScale } from './measure';
 import { estimatePose } from './pose';
-import { identifyKey, KeyIdentification } from './identify';
+import { KeyIdentification } from './identify';
+import { readFace } from './ocr';
+import { OcrWord, assembleIdentification } from './ocr-text';
 import { CatalogResult, lookupBlank } from './catalog-lookup';
-import { hasClaudeKey } from './claude-client';
 
 const clean = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 60) : undefined);
 
 /**
  * Identification de la clé (recto + verso) et calibrage X,Y automatique par les cotes catalogue
- * de l'ébauche (DOM de pages publiques, sinon API Claude), en perspective (position de la caméra).
+ * de l'ébauche (DOM de pages publiques), en perspective (position de la caméra). Textes lus par OCR local.
  */
 @Controller('api')
 export class IdentifyController {
@@ -45,7 +46,16 @@ export class IdentifyController {
     if (!recto?.buffer?.length || !verso?.buffer?.length) throw new BadRequestException('Envoyez le recto et le verso de la clé (champs « recto » et « verso »).');
     const givenRef = clean(body?.reference);
 
-    // 1) Textes de l'ébauche (recto + verso) triés en fabricants / références : saisis, sinon lus par l'API Claude.
+    // 1) Recto et verso enregistrés, détourés et mesurés (en pixels).
+    const faces = await Promise.all([recto, verso].map(async (file) => {
+      const image = await this.store.add(file.buffer);
+      const seg = this.store.segmentation(image.id);
+      return { image, seg, measured: extractBlank(seg, { mmPerPx: null, source: null, coinDiameterPx: null }) };
+    }));
+    if (!faces[0].measured) throw new UnprocessableEntityException('Aucune clé détectée sur le recto.');
+
+    // 2) Textes gravés : référence saisie, sinon lecture OCR locale des pixels (recto puis verso),
+    //    remis dans l'ordre de la clé et triés en fabricants / références / autres.
     let identification: KeyIdentification;
     if (givenRef) {
       const brand = clean(body?.brand) ?? null;
@@ -61,19 +71,18 @@ export class IdentifyController {
         confidence: 1,
         note: 'Référence saisie.',
       };
-    } else if (hasClaudeKey()) {
-      identification = await identifyKey(recto.buffer, verso.buffer);
     } else {
-      throw new UnprocessableEntityException('Lecture automatique du texte indisponible (CLAUDE_API_KEY absente) : saisissez la référence gravée sur la clé.');
+      const words: OcrWord[] = [];
+      for (const [idx, f] of faces.entries()) {
+        const img = this.store.get(f.image.id);
+        try {
+          words.push(...(await readFace({ face: idx === 0 ? 'recto' : 'verso', rgb: img.rgb, width: img.width, height: img.height, seg: f.seg })));
+        } catch (e) {
+          throw new UnprocessableEntityException(`Lecture OCR impossible : ${(e as Error).message}. Saisissez la référence gravée.`);
+        }
+      }
+      identification = assembleIdentification(words);
     }
-
-    // 2) Recto et verso enregistrés et mesurés (en pixels).
-    const faces = await Promise.all([recto, verso].map(async (file) => {
-      const image = await this.store.add(file.buffer);
-      const seg = this.store.segmentation(image.id);
-      return { image, seg, measured: extractBlank(seg, { mmPerPx: null, source: null, coinDiameterPx: null }) };
-    }));
-    if (!faces[0].measured) throw new UnprocessableEntityException('Aucune clé détectée sur le recto.');
 
     // 3) Cotes de l'ébauche par le module catalogue (DOM puis API), référence par référence.
     let catalog: CatalogResult | null = null;
@@ -119,7 +128,9 @@ export class IdentifyController {
       faces: { recto: out[0], verso: out[1] },
       message: found
         ? `Ébauche ${catalog!.reference} trouvée (${catalog!.method === 'dom' ? 'pages publiques' : 'API'}) : repères X,Y posés sur le recto et le verso.`
-        : `Ébauche introuvable (API et recherche DOM) : saisissez l'échelle manuellement.`,
+        : identification.references.length
+          ? `Ébauche introuvable (recherche DOM) : saisissez l'échelle manuellement.`
+          : `Aucune référence lue sur l'ébauche : saisissez la référence gravée ou l'échelle manuellement.`,
     };
   }
 }
