@@ -849,7 +849,7 @@ export default function App() {
   const scaleSource = mmAxes
     ? `Échelle : axes X,Y (clé de ${mmAxes.keyLengthMm} mm)` +
       (mmAxes.pose ? ` — perspective : caméra à ${mmAxes.pose.distanceMm} mm, inclinée de ${mmAxes.pose.tiltDeg}°.` : ` — ${umPerPx!.toFixed(1)} µm/px, indicative.`)
-    : 'Aucune échelle : bouton « Identifier » (cotes catalogue) ou « X,Y » (dimension saisie) pour obtenir les longueurs en µm.';
+    : 'Aucune échelle : bouton « Identifier » (cotes catalogue) ou « X,Y » (dimension saisie) pour obtenir les longueurs en mm.';
 
   /** Lecture du code de taille sur la photo affichée, avec l'échelle des axes X,Y et le pas de profondeur. */
   const readBitting = async () => {

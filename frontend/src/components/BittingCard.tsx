@@ -14,7 +14,8 @@ interface Props {
   onRead: () => void;
 }
 
-const fmt = (v: number | null) => (v === null ? '—' : Math.round(v).toLocaleString('fr-FR'));
+/** Valeur en µm (API) affichée en mm, 3 décimales. */
+const fmt = (v: number | null) => (v === null ? '—' : (v / 1000).toLocaleString('fr-FR', { minimumFractionDigits: 3, maximumFractionDigits: 3 }));
 
 /** Carte « Code de taille » : code, puis profondeur de chaque coupe ; une coupe douteuse est en orange. */
 export function BittingCard({ bitting, loading, error, stepMm, stepFromCatalog, onStep, onRead }: Props) {
@@ -54,10 +55,10 @@ export function BittingCard({ bitting, loading, error, stepMm, stepFromCatalog, 
                 <TableHead>
                   <TableRow>
                     <TableCell align="center">Coupe</TableCell>
-                    <TableCell align="center">X ({um ? 'µm' : 'px'})</TableCell>
-                    <TableCell align="center">Profondeur ({um ? 'µm' : 'px'})</TableCell>
+                    <TableCell align="center">X ({um ? 'mm' : 'px'})</TableCell>
+                    <TableCell align="center">Profondeur ({um ? 'mm' : 'px'})</TableCell>
                     <TableCell align="center">Niveau</TableCell>
-                    <TableCell align="center">Écart</TableCell>
+                    <TableCell align="center">Écart ({um ? 'mm' : 'px'})</TableCell>
                   </TableRow>
                 </TableHead>
                 <TableBody>
@@ -71,7 +72,7 @@ export function BittingCard({ bitting, loading, error, stepMm, stepFromCatalog, 
                       </TableCell>
                       <TableCell align="center" sx={{ color: c.doubtful ? 'warning.main' : 'text.secondary' }}>
                         {c.deviation > 0 ? '+' : ''}
-                        {c.deviation.toLocaleString('fr-FR')}
+                        {um ? fmt(c.deviation) : c.deviation.toLocaleString('fr-FR')}
                       </TableCell>
                     </TableRow>
                   ))}
@@ -80,7 +81,7 @@ export function BittingCard({ bitting, loading, error, stepMm, stepFromCatalog, 
             )}
             <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
               {bitting.message}
-              {bitting.bladeHeightUm !== null && ` Hauteur de lame : ${fmt(bitting.bladeHeightUm)} µm.`}
+              {bitting.bladeHeightUm !== null && ` Hauteur de lame : ${fmt(bitting.bladeHeightUm)} mm.`}
             </Typography>
           </>
         )}
