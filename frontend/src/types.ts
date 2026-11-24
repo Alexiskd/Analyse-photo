@@ -92,7 +92,7 @@ export interface Pose {
 /** Axes gradués affichés : repère + échelle saisie par l'utilisateur. */
 export interface Axes {
   frame: KeyFrame;
-  /** Longueur réelle de la clé (tête → pointe), saisie. */
+  /** Longueur réelle cran de butée → pointe, saisie. */
   keyLengthMm: number;
   /** Pas des graduations, saisi. */
   stepMm: number;

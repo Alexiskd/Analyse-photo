@@ -36,7 +36,7 @@ niveaux de gris, variance du Laplacien, médian 5×5, réduction INTER_AREA, Can
 | GET | `/api/images/:id/blank/png` | Ébauche détourée, recadrée sur la clé (PNG transparent) |
 | POST | `/api/images/:id/resize` | `{ factor }` : mise à l'échelle (recto et verso à la même échelle) |
 | POST | `/api/images/:id/align` | Tête à l'ouest, pointe à l'est, lame horizontale ; image recadrée autour de la clé |
-| POST | `/api/images/:id/scale-ends` | Échelle posée comme un repère : tête et pointe de la clé → axe X collé au bord bas |
+| POST | `/api/images/:id/scale-ends` | Axes X,Y : cran de butée (`start: "butee"`) et pointe de la clé → axe X collé au bord bas |
 | GET | `/api/images/:id/palette` | Palette couleur clé / ombre / fond, booléens `ombrePresente`, `ombreSupprimee` |
 | POST | `/api/images/:id/shadow` | `{ remove: boolean }` : retire (ou garde) l'ombre portée ; détourage recalculé |
 | GET | `/api/images/:id/bitting` | Code de taille : profondeur et niveau de chaque coupe (sans IA) |
@@ -141,7 +141,7 @@ l'enregistre en PNG transparent.
 ### Ébauche et échelle
 
 L'échelle vient des cotes catalogue de l'ébauche (bouton **Identifier**, recto / verso) ou de la dimension
-de clé saisie (bouton **X,Y**) ; plus de pièce de référence.
+cran de butée → pointe saisie (bouton **X,Y**) ; plus de pièce de référence.
 
 `GET /api/images/:id/blank` renvoie l'ébauche mesurée sur la photo : longueur totale, longueur et largeur
 de la lame, largeur de la tête (px, et mm si l'échelle est connue), rectangle englobant, contour simplifié
@@ -204,35 +204,19 @@ de points IA passent par l'homographie inverse, et une **vue 3D** (orbitale) mon
 caméra. Limite : l'inclinaison se déduit de la convergence des bords de la lame — peu précise sur une
 photo prise presque à la verticale.
 
-### Échelle : cran de butée → pointe (mm)
+### Axes X,Y : cran de butée → pointe (mm)
 
-L'utilisateur calibre l'échelle sur la **longueur de lame**. Il appuie d'abord sur le **cran de butée** (l'épaulement qui limite l'entrée dans le cylindre), puis sur la **pointe**, et saisit la longueur en mm (préremplie par la longueur de lame du catalogue si la clé a été identifiée).
-- Le 1er appui est accroché à l'épaulement : là où la clé s'élargit nettement (au moins ×1,25 la largeur de lame) en venant de la pointe, près de l'appui. Route : `POST /api/images/:id/scale-ends { head, tip, start: "butee" }`.
-- L'origine se trouve au cran de butée, sur le bord bas de la lame. Les graduations des axes et les **repères sont exprimés en mm** (3 décimales).
-
-### Échelle posée comme un repère (tête → pointe)
-
-Le bouton **Échelle** fonctionne comme **Repère**. On appuie d'abord sur la **tête** de la clé, puis sur sa **pointe**, puis on saisit la longueur réelle
-(préremplie par la dernière longueur ou par le catalogue). `POST /api/images/:id/scale-ends { head, tip }` :
-
-1. **Accroche** : chaque appui est accroché à l'extrémité réelle de la clé. C'est le pixel du détourage le plus avancé
-   dans la direction tête → pointe, à moins de 8 % de la longueur de l'appui. Un appui trop loin de la clé est conservé tel quel (`snapped: false`).
-2. **Direction** : l'axe X suit la droite tête → pointe choisie par l'utilisateur, quelle que soit l'orientation de la clé sur la photo.
-3. **Bord bas** : l'axe X est décalé le long de la normale jusqu'au point le plus bas de la clé, c'est-à-dire du côté opposé aux entailles, entre la tête et la pointe.
-   L'échelle est donc collée au découpage. L'axe Y part vers les entailles.
-4. **Échelle** : échelle (mm/px) = longueur saisie ÷ distance tête → pointe en pixels. La perspective est recalculée avec cette échelle.
-   L'origine se trouve à la tête (0 mm). Le bouton « Déplacer l'origine » reste disponible.
-
-### Axes X,Y (croix latine)
-
-Le bouton **X,Y** demande la **dimension de la clé** (longueur totale, tête → pointe, en mm) et l'**échelle**
-(pas des graduations, en µm), puis trace une croix latine graduée sur la clé détourée, pour toute clé plate et toute orientation :
-X le long du dos rectiligne de la lame (ou de son axe central pour une clé réversible), orienté vers la
-pointe (la tête est l'extrémité la plus large) ; Y perpendiculaire, orienté vers les entailles, croisant X
-à l'épaulement détecté (là où la largeur passe de celle de la lame à celle de la tête ; au tiers de la
-longueur si l'épaulement n'est pas net). L'échelle (mm/px) = longueur saisie ÷ longueur de la clé détourée en
-pixels (`GET /api/images/:id/key-frame`). **Repères → Déplacer l'origine des axes** fait glisser le
-croisement le long de X. Les axes sont enregistrés dans la session et dans le rapport JSON (`axes_xy`).
+Un seul bouton, **X,Y** (l'ancien bouton **Échelle** est fusionné avec lui). On appuie d'abord sur le **cran de butée**
+(l'épaulement qui limite l'entrée dans le cylindre), puis sur la **pointe**, et on saisit la longueur cran de butée → pointe
+en mm (préremplie par la longueur de lame du catalogue si la clé a été identifiée) ainsi que le pas des graduations.
+- Le 1er appui est accroché à l'épaulement : là où la clé s'élargit nettement (au moins ×1,25 la largeur de lame) en venant
+  de la pointe, près de l'appui. Le 2e est accroché à l'extrémité réelle de la pointe. Route :
+  `POST /api/images/:id/scale-ends { head, tip, start: "butee" }`.
+- L'axe X suit la lame du cran de butée à la pointe, collé au bord bas (côté opposé aux entailles) ; l'axe Y part vers
+  les entailles. L'origine se trouve au cran de butée. Échelle (mm/px) = longueur saisie ÷ distance cran → pointe en pixels ;
+  la perspective est recalculée avec cette échelle. Les graduations et les **repères sont exprimés en mm** (3 décimales).
+- Recto / verso : l'autre face est calibrée avec le même rapport de longueur de clé. **Repères → Déplacer l'origine des axes**
+  fait glisser le croisement le long de X. Les axes sont enregistrés dans la session et dans le rapport JSON (`axes_xy`).
 
 ### Code de taille (sans IA)
 

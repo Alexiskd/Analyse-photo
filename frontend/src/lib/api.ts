@@ -76,7 +76,7 @@ export function identifyKey(recto: File, verso: File, reference?: string): Promi
   return request<IdentifyResult>('/api/identify', { method: 'POST', body: form });
 }
 
-/** Échelle tête → pointe : extrémités accrochées à la clé, axe X collé au bord bas. */
+/** Axes X,Y : extrémités (cran de butée, pointe) accrochées à la clé, axe X collé au bord bas. */
 /** Échelle : 1er appui = tête ('tete') ou cran de butée ('butee'), 2e appui = pointe. */
 export const scaleEnds = (id: string, head: Point, tip: Point, start: 'tete' | 'butee' = 'butee') =>
   request<KeyFrame & { head: Point; tip: Point; snapped: [boolean, boolean]; engine?: 'texture' | 'detourage' }>(`/api/images/${id}/scale-ends`, json({ head, tip, start }));
