@@ -187,6 +187,29 @@ export default function App() {
     setInfo('Repère visuel : cliquez sur le premier point puis sur le second. Deux clics, sans glisser.');
   };
 
+  const aiMarkers = () =>
+    image &&
+    withBusy(async () => {
+      setMode('pan');
+      setAnnotationStart(null);
+      setInfo('Repères IA : analyse de la clé par Claude en cours…');
+      try {
+        const res = await api.aiMarkers(image.id);
+        const next = [...annotations, ...res.annotations];
+        setAnnotations(next);
+        setSelected(new Set());
+        const note = res.note ? ` ${res.note}` : '';
+        setInfo(
+          res.annotations.length
+            ? `Repères IA : ${res.annotations.length} entaille(s) repérée(s) (n°${annotations.length + 1} à ${next.length}). Positions approximatives à vérifier.${note}`
+            : `Repères IA : aucune entaille repérée.${note}`,
+        );
+        await runAnalyze(image, calib, next.length);
+      } catch (e) {
+        setInfo(errorText(e));
+      }
+    });
+
   const undoAnnotation = () => {
     if (annotationStart) setAnnotationStart(null);
     else if (annotations.length) setAnnotations(annotations.slice(0, -1));
@@ -374,6 +397,7 @@ export default function App() {
     ['Calibration manuelle', manual],
     ['Réinitialiser calibration', resetCalibration],
     ['Tracer repère', startAnnotation],
+    ['Repères IA', aiMarkers],
     ['Annuler repère', undoAnnotation],
     ['Effacer repères', clearAnnotations],
     ['Enregistrer image', saveAnnotated],
@@ -414,7 +438,7 @@ export default function App() {
       />
       <header className="toolbar">
         <h1>MAISON BOUVET — ANALYSE PHOTO</h1>
-        {[buttons.slice(0, 5), buttons.slice(5)].map((row, r) => (
+        {[buttons.slice(0, 6), buttons.slice(6)].map((row, r) => (
           <div className="button-row" key={r}>
             {row.map(([label, fn]) => (
               <button key={label} onClick={() => void fn()} disabled={busy && label !== 'Ouvrir une photo'}>
