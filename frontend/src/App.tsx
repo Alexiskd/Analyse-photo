@@ -149,7 +149,9 @@ export default function App() {
       .then((bmp) => {
         if (cancelled) return;
         setCutout(bmp);
-        setInfo('Clé détourée : fond supprimé automatiquement.');
+        setInfo(image.background === 'removed-ai'
+          ? 'Clé détourée : arrière-plan retiré automatiquement par IA (rembg).'
+          : 'Clé détourée : fond supprimé automatiquement (détourage local, rembg non configuré).');
       })
       .catch((e) => !cancelled && setInfo(errorText(e)));
     return () => {
@@ -217,6 +219,8 @@ export default function App() {
       }
       const img = { ...uploaded, fileName: file.name };
       setShowOriginal(false);
+      // Fond retiré automatiquement à l'ouverture : la clé détourée est affichée d'office.
+      setShowCutout(true);
       setBrightness(0);
       setContrast(1);
       setImage(img);

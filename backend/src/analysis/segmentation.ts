@@ -126,7 +126,28 @@ export function segment(rgb: Uint8Array, width: number, height: number): Segment
   // rattachée à la clé. On la retire en partant de l'extérieur.
   mask = peelCastShadow(mask, rgb, width, height, scale, gray, edges);
   mask = morph(morph(mask, w, h, 1, false), w, h, 1, true);
+  return fromMask(mask, w, h, scale);
+}
 
+/**
+ * Détourage à partir d'un masque alpha calculé par IA (rembg, voir background-removal.ts),
+ * aux dimensions de la photo. Même résultat que segment() : composantes, axe de la lame, dos rectiligne.
+ */
+export function segmentFromAlpha(alpha: Uint8Array, width: number, height: number): Segmentation {
+  const scale = Math.min(1, WORK_EDGE / Math.max(width, height));
+  const small = resizeArea({ data: alpha, width, height }, scale);
+  const w = small.width;
+  const h = small.height;
+  let mask: Uint8Array = new Uint8Array(w * h);
+  for (let i = 0; i < mask.length; i++) mask[i] = small.data[i] >= 128 ? 1 : 0;
+  // Ouverture : retire les pixels isolés laissés par le modèle.
+  mask = morph(morph(mask, w, h, 1, false), w, h, 1, true);
+  return fromMask(mask, w, h, scale);
+}
+
+/** Objets du masque (taille de travail) : composantes assez grandes, axe principal, dos de la lame. */
+function fromMask(mask: Uint8Array, w: number, h: number, scale: number): Segmentation {
+  const n = w * h;
   // 5) Objets : composantes assez grandes, avec leur axe principal (ACP).
   const objs = label(mask, w, h, 1, true);
   const minArea = Math.max(150, n * 0.001);
