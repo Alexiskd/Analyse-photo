@@ -134,15 +134,15 @@ export class AnalysisController {
 
   /** Photo réduite en tableau équivalent numpy JSON : { shape: [h, w, 3], dtype: 'uint8', data }. */
   @Get(':id/ndarray')
-  ndarray(@Param('id', ParseUUIDPipe) id: string, @Query('grid') grid?: string): NdArray {
-    return this.store.ndarray(id, grid ? Number(grid) : undefined);
+  ndarray(@Param('id', ParseUUIDPipe) id: string, @Query('pixels') pixels?: string): NdArray {
+    return this.store.ndarray(id, pixels ? Number(pixels) : undefined);
   }
 
   /** Détourage par l'API Claude (tableau numpy → masque numpy), affiné au pixel ; { reset: true } pour l'annuler. */
   @Post(':id/claude-cutout')
-  claudeCutout(@Param('id', ParseUUIDPipe) id: string, @Body() body: { grid?: unknown; reset?: unknown } = {}) {
-    const grid = typeof body?.grid === 'number' ? body.grid : undefined;
-    return this.store.claudeCutout(id, grid, body?.reset === true);
+  claudeCutout(@Param('id', ParseUUIDPipe) id: string, @Body() body: { pixels?: unknown; reset?: unknown } = {}) {
+    const pixels = typeof body?.pixels === 'number' ? body.pixels : undefined;
+    return this.store.claudeCutout(id, pixels, body?.reset === true);
   }
 
   /** Palette couleur clé / ombre / fond et booléen « ombre présente ». */

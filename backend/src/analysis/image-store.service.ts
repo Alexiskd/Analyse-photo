@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import sharp from 'sharp';
 import { Gray, glareAndDark, laplacianVariance, rgbToGray } from './vision';
 import { Segmentation, alphaMask, segment, segmentFromAlpha, segmentFromWorkMask, workChannels, workGray } from './segmentation';
-import { NdArray, claudeMask, djangoMask, djangoUrl, maskToNdArray, refineMask, toNdArray } from './claude-cutout';
+import { NdArray, claudeMask, djangoMask, djangoUrl, gridFilter, maskToNdArray, refineMask, toNdArray } from './claude-cutout';
 import { eraseBackground } from './bg-eraser';
 import { Palette, colorPalette } from './palette';
 import { removeBackground, rotateMask } from './background-removal';
@@ -140,17 +140,17 @@ export class ImageStoreService {
     return image.palette;
   }
 
-  /** Tableau équivalent numpy [h, w, 3] de la photo réduite (côté long ≤ grid). */
-  ndarray(id: string, grid?: number): NdArray {
+  /** Tableau équivalent numpy [h, w, 3] de la photo réduite (h × w ≤ pixels, 400 par défaut). */
+  ndarray(id: string, pixels?: number): NdArray {
     const image = this.get(id);
-    return toNdArray(image.rgb, image.width, image.height, grid);
+    return toNdArray(image.rgb, image.width, image.height, pixels);
   }
 
   /**
    * Détourage par l'API Claude : tableau numpy → masque numpy, affiné au pixel par la gomme locale.
    * reset = true revient au détourage précédent (rembg ou gomme locale).
    */
-  async claudeCutout(id: string, grid?: number, reset = false): Promise<{ image: ImageInfo; engine?: 'django' | 'javascript'; input?: number[]; mask?: NdArray; note?: string }> {
+  async claudeCutout(id: string, pixels?: number, reset = false): Promise<{ image: ImageInfo; engine?: 'django' | 'javascript'; input?: number[]; mask?: NdArray; filter?: NdArray; note?: string }> {
     const image = this.get(id);
     if (reset) {
       if (image.claudeSeg) {
@@ -163,9 +163,9 @@ export class ImageStoreService {
     let gh: number, gw: number, mask: Uint8Array, note: string, input: number[];
     const engine = djangoUrl() ? 'django' : 'javascript';
     if (engine === 'django') {
-      ({ mask, gh, gw, note, input } = await djangoMask(image.rgb, image.width, image.height, grid));
+      ({ mask, gh, gw, note, input } = await djangoMask(image.rgb, image.width, image.height, pixels));
     } else {
-      const array = toNdArray(image.rgb, image.width, image.height, grid);
+      const array = toNdArray(image.rgb, image.width, image.height, pixels);
       [gh, gw] = array.shape;
       input = array.shape;
       ({ mask, note } = await claudeMask(array));
@@ -178,7 +178,7 @@ export class ImageStoreService {
     image.claudeSeg = seg;
     image.palette = undefined;
     image.version++;
-    return { image: this.info(image), engine, input, mask: maskToNdArray(mask, gh, gw), note };
+    return { image: this.info(image), engine, input, mask: maskToNdArray(mask, gh, gw), filter: maskToNdArray(gridFilter(mask, gh, gw).filter, gh, gw), note };
   }
 
   /** Active ou désactive le retrait de l'ombre : le détourage est recalculé. */

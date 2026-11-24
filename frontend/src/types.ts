@@ -258,5 +258,7 @@ export interface ClaudeCutout {
   engine?: 'django' | 'javascript';
   input?: number[];
   mask?: NdArray;
+  /** Filtre : masque dilaté d'une cellule, zone de découpe au pixel. */
+  filter?: NdArray;
   note?: string;
 }

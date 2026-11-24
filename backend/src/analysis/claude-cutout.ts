@@ -1,13 +1,14 @@
 /**
  * Détourage par l'API Claude à partir d'un tableau « équivalent numpy » en JSON (JavaScript pur).
  *
- * 1. La photo est réduite (côté long ≤ 64 px par défaut, 96 au plus) et écrite comme un tableau numpy
+ * 1. La photo est réduite (400 pixels au total par défaut, 4 096 au plus) et écrite comme un tableau numpy
  *    `uint8` de forme [hauteur, largeur, 3] : `{ shape, dtype, data }`, `data` = listes imbriquées
  *    (comme `ndarray.tolist()`). Les 3 millions de pixels de la photo d'origine ne tiendraient pas
  *    dans une requête : quelques milliers suffisent à situer la clé.
  * 2. Claude renvoie le masque (forme [hauteur, largeur], 1 = clé, 0 = fond et ombre) par un outil JSON.
- * 3. Le masque est agrandi à la taille de travail ; l'intérieur est gardé tel quel et la bordure
- *    (une cellule de grille de part et d'autre) est affinée au pixel par la gomme de fond locale.
+ * 3. FILTRE : le masque grossier est dilaté d'une cellule (zone où la clé peut se trouver).
+ *    DÉCOUPE : à l'intérieur du filtre, la gomme de fond locale tranche au pixel ; hors du filtre, tout est
+ *    fond ; les cellules entourées de clé sont gardées entières.
  */
 import { BadGatewayException } from '@nestjs/common';
 import sharp from 'sharp';
@@ -21,13 +22,21 @@ export interface NdArray {
   data: unknown;
 }
 
-export const DEFAULT_GRID = 64;
-export const MAX_GRID = 96;
+/** Budget de pixels envoyés à Claude (h × w) : 400 par défaut (≈ 3 000 tokens d'entrée), 4 096 au plus. */
+export const DEFAULT_PIXELS = 400;
+export const MAX_PIXELS = 4096;
 
-/** Photo RGB → tableau numpy [h, w, 3] réduit (moyenne par zone). */
-export function toNdArray(rgb: Uint8Array, width: number, height: number, maxEdge = DEFAULT_GRID): NdArray {
-  const edge = Math.max(8, Math.min(MAX_GRID, Math.round(maxEdge)));
-  const s = Math.min(1, edge / Math.max(width, height));
+/** Échelle telle que la photo réduite tienne dans le budget de pixels (h × w ≤ pixels). */
+export function budgetScale(width: number, height: number, pixels = DEFAULT_PIXELS): number {
+  const p = Math.max(64, Math.min(MAX_PIXELS, Math.round(pixels)));
+  let s = Math.min(1, Math.sqrt(p / (width * height)));
+  while (s < 1 && Math.max(1, Math.round(width * s)) * Math.max(1, Math.round(height * s)) > p) s *= 0.99;
+  return s;
+}
+
+/** Photo RGB → tableau numpy [h, w, 3] réduit (moyenne par zone), h × w ≤ pixels. */
+export function toNdArray(rgb: Uint8Array, width: number, height: number, pixels = DEFAULT_PIXELS): NdArray {
+  const s = budgetScale(width, height, pixels);
   const chans = [0, 1, 2].map((c) => {
     const d = new Uint8Array(width * height);
     for (let i = 0; i < d.length; i++) d[i] = rgb[i * 3 + c];
@@ -84,13 +93,9 @@ export const maskToNdArray = (m: Uint8Array, h: number, w: number): NdArray => (
   data: Array.from({ length: h }, (_, y) => Array.from(m.subarray(y * w, (y + 1) * w))),
 });
 
-/**
- * Masque grossier (grille) + masque fin de la gomme locale (taille de travail) → masque final :
- * intérieur sûr (grille érodée d'une cellule) gardé, bordure (± une cellule) décidée par la gomme.
- */
-export function refineMask(coarse: Uint8Array, gh: number, gw: number, fine: Uint8Array, w: number, h: number): Uint8Array {
-  // Érodé / dilaté d'une cellule sur la grille.
-  const er = new Uint8Array(gh * gw), di = new Uint8Array(gh * gw);
+/** Grille érodée (cellules entourées de clé) et dilatée (FILTRE : zone où la clé peut se trouver) d'une cellule. */
+export function gridFilter(coarse: Uint8Array, gh: number, gw: number): { inner: Uint8Array; filter: Uint8Array } {
+  const inner = new Uint8Array(gh * gw), filter = new Uint8Array(gh * gw);
   for (let y = 0; y < gh; y++) {
     for (let x = 0; x < gw; x++) {
       let all = 1, any = 0;
@@ -100,18 +105,26 @@ export function refineMask(coarse: Uint8Array, gh: number, gw: number, fine: Uin
         all &= v;
         any |= v;
       }
-      er[y * gw + x] = all;
-      di[y * gw + x] = any;
+      inner[y * gw + x] = all;
+      filter[y * gw + x] = any;
     }
   }
+  return { inner, filter };
+}
+
+/**
+ * Découpe par rapport au filtre : hors du filtre → fond ; cellules intérieures → clé ;
+ * dans le reste du filtre → décision au pixel de la gomme de fond locale (masque fin, taille de travail).
+ */
+export function refineMask(coarse: Uint8Array, gh: number, gw: number, fine: Uint8Array, w: number, h: number): Uint8Array {
+  const { inner, filter } = gridFilter(coarse, gh, gw);
   const out = new Uint8Array(w * h);
   for (let y = 0; y < h; y++) {
+    const gy = Math.min(gh - 1, Math.floor((y / h) * gh));
     for (let x = 0; x < w; x++) {
-      const gx = Math.min(gw - 1, Math.floor((x / w) * gw));
-      const gy = Math.min(gh - 1, Math.floor((y / h) * gh));
-      const g = gy * gw + gx;
+      const g = gy * gw + Math.min(gw - 1, Math.floor((x / w) * gw));
       const i = y * w + x;
-      out[i] = er[g] ? 1 : di[g] ? fine[i] : 0;
+      out[i] = inner[g] ? 1 : filter[g] ? fine[i] : 0;
     }
   }
   return out;
@@ -146,13 +159,13 @@ export const djangoUrl = () => process.env.DJANGO_CUTOUT_URL?.replace(/\/+$/, ''
  * Même détourage par le service Django (numpy) : la photo est envoyée en JPEG, le service la réduit en
  * tableau numpy, appelle Claude et renvoie le masque numpy { shape: [h, w], dtype, data }.
  */
-export async function djangoMask(rgb: Uint8Array, width: number, height: number, grid = DEFAULT_GRID): Promise<{ mask: Uint8Array; gh: number; gw: number; note: string; input: number[] }> {
+export async function djangoMask(rgb: Uint8Array, width: number, height: number, pixels = DEFAULT_PIXELS): Promise<{ mask: Uint8Array; gh: number; gw: number; note: string; input: number[] }> {
   const base = djangoUrl();
   if (!base) throw new BadGatewayException('DJANGO_CUTOUT_URL non défini.');
   const jpeg = await sharp(Buffer.from(rgb.buffer, rgb.byteOffset, rgb.length), { raw: { width, height, channels: 3 } }).jpeg({ quality: 92 }).toBuffer();
   const form = new FormData();
   form.append('file', new Blob([new Uint8Array(jpeg)], { type: 'image/jpeg' }), 'photo.jpg');
-  form.append('grid', String(grid));
+  form.append('pixels', String(pixels));
   let res: Response;
   try {
     res = await fetch(`${base}/api/cutout`, { method: 'POST', body: form, signal: AbortSignal.timeout(300_000) });
