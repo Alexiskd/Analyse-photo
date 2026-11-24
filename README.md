@@ -208,7 +208,8 @@ photo prise presque à la verticale.
 
 Un seul bouton, **X,Y** (l'ancien bouton **Échelle** est fusionné avec lui). On appuie d'abord sur le **cran de butée**
 (l'épaulement qui limite l'entrée dans le cylindre), puis sur la **pointe**, et on saisit la longueur cran de butée → pointe
-en mm (préremplie par la longueur de lame du catalogue si la clé a été identifiée) ainsi que le pas des graduations.
+en mm (préremplie par la longueur de lame du catalogue si la clé a été identifiée) **ou directement l'échelle en µm/px** :
+les deux champs sont liés par la distance cran → pointe mesurée en pixels (longueur = échelle × px ÷ 1000). On saisit aussi le pas des graduations.
 - Le 1er appui est accroché à l'épaulement : là où la clé s'élargit nettement (au moins ×1,25 la largeur de lame) en venant
   de la pointe, près de l'appui. Le 2e est accroché à l'extrémité réelle de la pointe. Route :
   `POST /api/images/:id/scale-ends { head, tip, start: "butee" }`.

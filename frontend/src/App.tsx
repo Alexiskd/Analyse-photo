@@ -1090,6 +1090,7 @@ export default function App() {
           keyLengthMm={bladeLengthMm ?? mmAxes?.keyLengthMm ?? lastAxesInput.keyLengthMm}
           stepMm={mmAxes?.stepMm ?? lastAxesInput.stepMm}
           hasAxes={!!axes}
+          lengthPx={(scaleFrame ?? axes?.frame)?.lengthPx ?? null}
           onApply={(l, st) => void applyAxes(l, st)}
           onRemove={removeAxes}
           onClose={() => {
