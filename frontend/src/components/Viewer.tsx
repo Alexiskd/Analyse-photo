@@ -15,6 +15,8 @@ interface Props {
   annotations: Annotation[];
   annotationStart: Point | null;
   axes: Axes | null;
+  /** Affichage resserré (smartphone). */
+  compact?: boolean;
   onImageClick: (p: Point, inside: boolean) => void;
 }
 
@@ -159,9 +161,15 @@ export function Viewer(p: Props) {
       ctx.arc(x, y, 5, 0, Math.PI * 2);
       ctx.stroke();
     }
-    ctx.font = '12px Arial';
+    ctx.font = '12px Roboto, Arial';
     ctx.fillStyle = 'white';
-    ctx.fillText(`Zoom : ${Math.round(view.zoom * 100)}% | Molette : zoom | Glisser : déplacer | Double-clic : ajuster`, 12, 22);
+    ctx.fillText(
+      latest.current.compact
+        ? `Zoom ${Math.round(view.zoom * 100)}% · 2 doigts : zoom · glisser : déplacer`
+        : `Zoom : ${Math.round(view.zoom * 100)}% | Molette : zoom | Glisser : déplacer | Double-clic : ajuster`,
+      12,
+      22,
+    );
   };
 
   const schedule = () => {
@@ -206,32 +214,69 @@ export function Viewer(p: Props) {
     return [e.clientX - r.left, e.clientY - r.top] as const;
   };
 
+  // Doigts / pointeurs actifs : un seul = déplacer ou cliquer, deux = zoom par pincement.
+  const pointers = useRef(new Map<number, { x: number; y: number }>());
+  const pinch = useRef<{ dist: number; mx: number; my: number } | null>(null);
+  const pinchState = () => {
+    const [a, b] = [...pointers.current.values()];
+    return { dist: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
+  };
+
   const onPointerDown = (e: React.PointerEvent) => {
-    if (!p.source || e.button !== 0) return;
+    if (!p.source || (e.pointerType === 'mouse' && e.button !== 0)) return;
     const [x, y] = local(e);
-    drag.current = { x, y, dragged: false };
+    pointers.current.set(e.pointerId, { x, y });
     canvasRef.current!.setPointerCapture(e.pointerId);
+    if (pointers.current.size === 2) {
+      pinch.current = pinchState();
+      drag.current = null; // un pincement n'est jamais un clic
+    } else if (pointers.current.size === 1) {
+      drag.current = { x, y, dragged: false };
+    }
   };
 
   const onPointerMove = (e: React.PointerEvent) => {
-    const d = drag.current;
-    if (!d || p.mode !== 'pan') return;
+    if (!pointers.current.has(e.pointerId)) return;
     const [x, y] = local(e);
+    pointers.current.set(e.pointerId, { x, y });
+    if (pointers.current.size === 2 && pinch.current) {
+      const now = pinchState();
+      const prev = pinch.current;
+      let v = zoomAt(p.view, now.mx, now.my, prev.dist > 0 ? now.dist / prev.dist : 1);
+      v = { ...v, offset: [v.offset[0] + now.mx - prev.mx, v.offset[1] + now.my - prev.my] };
+      pinch.current = now;
+      p.onViewChange(v);
+      return;
+    }
+    const d = drag.current;
+    if (!d) return;
     const dx = x - d.x;
     const dy = y - d.y;
-    if (Math.abs(dx) + Math.abs(dy) > 2) d.dragged = true;
+    // Seuil plus large au doigt qu'à la souris pour distinguer appui et glissement.
+    const threshold = e.pointerType === 'touch' ? 8 : p.mode === 'pan' ? 2 : 6;
+    if (!d.dragged && Math.abs(dx) + Math.abs(dy) <= threshold) return;
+    d.dragged = true;
     d.x = x;
     d.y = y;
-    p.onViewChange({ ...p.view, offset: [p.view.offset[0] + dx, p.view.offset[1] + dy] });
+    // Pendant un tracé, un glissement au doigt déplace quand même la photo (pas de clic).
+    if (p.mode === 'pan' || e.pointerType === 'touch') p.onViewChange({ ...p.view, offset: [p.view.offset[0] + dx, p.view.offset[1] + dy] });
   };
 
   const onPointerUp = (e: React.PointerEvent) => {
+    pointers.current.delete(e.pointerId);
+    if (pointers.current.size < 2) pinch.current = null;
     const d = drag.current;
     drag.current = null;
     if (!d || !p.source || p.mode === 'pan' || d.dragged) return;
     const [x, y] = local(e);
     const pt = toImage(p.view, x, y);
     p.onImageClick(pt, pt[0] >= 0 && pt[0] < p.width && pt[1] >= 0 && pt[1] < p.height);
+  };
+
+  const onPointerCancel = (e: React.PointerEvent) => {
+    pointers.current.delete(e.pointerId);
+    pinch.current = null;
+    drag.current = null;
   };
 
   return (
@@ -242,7 +287,7 @@ export function Viewer(p: Props) {
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
-        onPointerCancel={() => (drag.current = null)}
+        onPointerCancel={onPointerCancel}
         onDoubleClick={p.onFit}
       />
     </div>
