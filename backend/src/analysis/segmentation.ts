@@ -4,6 +4,7 @@
  */
 import { Gray, canny, medianBlur5, resizeArea, rgbToGray, sobel } from './vision';
 import { Point } from './analysis.types';
+import { eraseBackground } from './bg-eraser';
 
 export interface Component {
   id: number;
@@ -119,29 +120,10 @@ function label(mask: Uint8Array, w: number, h: number, value: number, eight: boo
 
 export function segment(rgb: Uint8Array, width: number, height: number, opts: SegmentOptions = {}): Segmentation {
   const scale = Math.min(1, WORK_EDGE / Math.max(width, height));
-
-  // Contours nets (Canny) : le bord du métal est franc, celui de l'ombre portée est flou.
-  // On les referme, on remplit l'intérieur, puis on érode pour revenir au bord exact.
-  const gray = medianBlur5(resizeArea(grayOf(rgb, width, height), scale));
-  const w = gray.width;
-  const h = gray.height;
-  const n = w * h;
-  const grad = sobel(gray);
-  const edges = canny(gray, EDGE_LOW, EDGE_HIGH, grad);
-  const r = Math.max(2, Math.round(Math.min(w, h) * 0.004));
-  let mask: Uint8Array = new Uint8Array(n);
-  for (let i = 0; i < n; i++) mask[i] = edges[i] ? 1 : 0;
-  mask = morph(mask, w, h, r, true);
-  const holes = label(mask, w, h, 0, false);
-  for (let i = 0; i < n; i++) {
-    const l = holes.labels[i];
-    if (l && !holes.touchesBorder[l]) mask[i] = 1;
-  }
-  mask = morph(mask, w, h, r, false);
-  // Ouverture : retire les traits fins isolés (fibres du papier, poussières).
-  mask = morph(morph(mask, w, h, 1, false), w, h, 1, true);
-  // Ombre portée à bord net (lumière ponctuelle) : Canny voit son bord, le remplissage l'a donc
-  // rattachée à la clé. On la retire en partant de l'extérieur.
+  // Gomme de fond locale (bg-eraser.ts) : modèle couleur du fond + teinte, reflets et texture du métal ;
+  // l'ombre portée lisse est classée en fond. Le moteur d'ombre retire ensuite une ombre à bord net restante.
+  const grayWork = resizeArea(grayOf(rgb, width, height), scale);
+  const { mask, gray, edges } = eraseBackground(workChannels(rgb, width, height, scale), grayWork);
   return withShadow(mask, rgb, width, height, scale, gray, edges, opts);
 }
 

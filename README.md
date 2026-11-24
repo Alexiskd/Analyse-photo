@@ -54,9 +54,17 @@ Le modèle `isnet-general-use` demande environ 1 Go de RAM : sur l'offre gratuit
 
 ### Contour de la clé et repères accrochés (sans IA)
 
-Le fond est supprimé automatiquement (`backend/src/analysis/segmentation.ts`) : contours nets (Canny)
-refermés puis remplis — le bord du métal est franc, celui de l'ombre portée est flou — et les zones qui
-touchent le bord de la photo sont écartées. Le dos rectiligne de la lame est trouvé par RANSAC.
+Le fond est supprimé automatiquement par la **gomme de fond locale** (`backend/src/analysis/bg-eraser.ts`, sans IA) :
+
+1. **Modèle du fond** : on prend la couleur médiane de chaque tuile (1/24 de l'image), puis on ajuste une surface quadratique par canal pour suivre l'éclairage et le vignettage.
+   Les tuiles qui ne sont pas du fond (clé, bande sombre) sont rejetées par itérations.
+2. **Classement de chaque pixel** par rapport au fond attendu à cet endroit :
+   - une teinte nettement différente (écart > 0,065), un reflet (plus de ×1,1 du fond) ou un pixel très sombre (moins de ×0,25) sont de la clé ;
+   - un pixel plus sombre ou de teinte légèrement différente n'est de la clé que s'il est texturé (écart-type > 6).
+   L'ombre et le papier, lisses, restent du fond.
+3. **Nettoyage** : fermeture, remplissage des trous, puis ouverture.
+   Les zones lisses du métal sont remplies, mais pas l'ombre coincée entre la clé et le bord flou de cette ombre (une bande « ombre » qui longe le fond).
+   Les zones qui touchent le bord de la photo sont écartées. Le dos rectiligne de la lame est trouvé par RANSAC.
 
 **Moteur d'ombre et palette** : le moteur s'applique aux deux détourages, le local (sans IA) et celui de rembg, qui garde souvent l'ombre avec l'objet.
 Il donne un booléen `ombrePresente`. Si l'ombre est présente et que l'option `removeShadow` est active (par défaut), il la retire du détourage et du PNG détouré.
