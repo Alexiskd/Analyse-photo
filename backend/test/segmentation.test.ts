@@ -207,3 +207,48 @@ test('perspective : rectangle de la lame et pose sur une photo prise à la verti
   assert.ok(pose.tiltDeg < 12, `inclinaison ${pose.tiltDeg}° pour une vue de dessus`);
   assert.ok(pose.reprojErrorPx < 0.01);
 });
+
+/**
+ * Ombre portée nette (lumière ponctuelle) : ombre = fond × 0,55, décalée de (12, 18) px, bord franc.
+ * Fond papier légèrement chaud, clé grise texturée (nickel).
+ */
+function hardShadowPhoto(w: number, h: number) {
+  const bladeTop = 400;
+  const bladeBottom = 470;
+  const inKey = (x: number, y: number) => (x >= 300 && x < 600 && y >= 320 && y < 560) || (x >= 600 && x < 1400 && y >= bladeTop && y < bladeBottom);
+  const rgb = new Uint8Array(w * h * 3);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 3;
+      if (inKey(x, y)) {
+        const v = 110 + 30 * Math.sin(x / 13) + 12 * Math.sin(y / 5);
+        rgb[i] = rgb[i + 1] = rgb[i + 2] = Math.round(v);
+        continue;
+      }
+      const k = inKey(x - 12, y - 18) ? 0.55 : 1;
+      const base = 210 - (x + y) * 0.015;
+      rgb[i] = Math.round(base * k);
+      rgb[i + 1] = Math.round((base - 6) * k);
+      rgb[i + 2] = Math.round((base - 16) * k);
+    }
+  }
+  return { rgb, bladeTop, bladeBottom };
+}
+
+test('ombre portée nette : exclue du détourage et des repères', () => {
+  const [w, h] = [1600, 900];
+  const { rgb, bladeTop, bladeBottom } = hardShadowPhoto(w, h);
+  const seg = segment(rgb, w, h);
+  const gray = rgbToGray(rgb, w, h);
+  const at = (x: number, y: number) => seg.labels[Math.round(y * seg.scale) * seg.width + Math.round(x * seg.scale)] > 0;
+  assert.ok(at(450, 440) && at(1000, 450), 'clé absente du masque');
+  assert.ok(!at(1000, 480) && !at(1000, 484), 'ombre (sous la lame) incluse dans le masque');
+  assert.ok(!at(1405, 450), 'ombre (après la pointe) incluse dans le masque');
+  for (const x of [700, 900, 1200]) {
+    const res = snapMarker(seg, gray, [x, 435]);
+    assert.ok(res, `pas de repère en x=${x}`);
+    const [top, bottom] = res!.segment;
+    assert.ok(Math.abs(top[1] - bladeTop) <= 2, `haut ${top[1]} ≠ ${bladeTop} (x=${x})`);
+    assert.ok(Math.abs(bottom[1] - bladeBottom) <= 2, `bas ${bottom[1]} ≠ ${bladeBottom} (x=${x}) : ombre prise en compte`);
+  }
+});
