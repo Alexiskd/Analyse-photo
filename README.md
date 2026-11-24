@@ -72,11 +72,14 @@ Deux moteurs, avec le même résultat :
 
 Le fond est supprimé automatiquement par la **gomme de fond locale** (`backend/src/analysis/bg-eraser.ts`, sans IA) :
 
-1. **Modèle du fond** : on prend la couleur médiane de chaque tuile (1/24 de l'image), puis on ajuste une surface quadratique par canal pour suivre l'éclairage et le vignettage.
-   Les tuiles qui ne sont pas du fond (clé, bande sombre) sont rejetées par itérations.
+1. **Modèle de fond local** : on prend la couleur médiane de chaque tuile (1/24 de l'image).
+   - Les tuiles de fond partent des tuiles de la teinte et de la luminosité médianes, puis s'étendent de voisine en voisine (±12 %). Un reflet ou un dégradé est ainsi suivi, alors que la rupture nette de la clé arrête l'extension.
+   - Les autres tuiles reprennent la valeur de leurs voisines de fond. Les tuiles en partie couvertes par la clé sont recalculées sans les pixels de métal.
+   - La valeur est ensuite interpolée entre les tuiles.
+   - Les seuils de reflet et de texture sont **locaux** : 2 × le grain mesuré sur les tuiles de fond voisines. Le similicuir noir granuleux et brillant est donc traité comme du fond.
 2. **Classement de chaque pixel** par rapport au fond attendu à cet endroit :
-   - une teinte nettement différente (écart > 0,065), un reflet (plus de ×1,1 du fond) ou un pixel très sombre (moins de ×0,25) sont de la clé ;
-   - un pixel plus sombre ou de teinte légèrement différente n'est de la clé que s'il est texturé (écart-type > 6).
+   - une teinte nettement différente (écart > 0,065), un pixel plus clair que le fond au-delà de son grain (au moins ×1,1) ou très sombre sont de la clé ;
+   - un pixel plus sombre ou de teinte légèrement différente n'est de la clé que s'il est plus texturé que le grain du fond local (écart-type > 6 au minimum).
    L'ombre et le papier, lisses, restent du fond.
 3. **Nettoyage** : fermeture, remplissage des trous, puis ouverture.
    Les zones lisses du métal sont remplies, mais pas l'ombre coincée entre la clé et le bord flou de cette ombre (une bande « ombre » qui longe le fond).
