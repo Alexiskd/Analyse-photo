@@ -7,7 +7,7 @@ export interface ImageInfo {
   height: number;
   version: number;
   /** Arrière-plan : retiré par IA (rembg) dès le chargement, ou détourage local sans IA. */
-  background?: 'removed-ai' | 'local';
+  background?: 'removed-ai' | 'local' | 'claude';
   /** Retrait de l'ombre portée demandé (booléen). */
   removeShadow?: boolean;
   shadow?: { present: boolean; removed: boolean };
@@ -243,4 +243,20 @@ export interface Palette {
   ombreSupprimee: boolean;
   ombrePart: number;
   message: string;
+}
+
+/** Tableau équivalent numpy en JSON : np.array(data, dtype) redonne le tableau. */
+export interface NdArray {
+  shape: number[];
+  dtype: 'uint8';
+  data: unknown;
+}
+
+/** Résultat du détourage par l'API Claude (tableau numpy → masque numpy). */
+export interface ClaudeCutout {
+  image: ImageInfo;
+  engine?: 'django' | 'javascript';
+  input?: number[];
+  mask?: NdArray;
+  note?: string;
 }
