@@ -33,6 +33,11 @@ export interface DetectCoinResult {
   perspectiveNote?: string;
 }
 
+export interface AiMarkersResult {
+  annotations: Annotation[];
+  note: string;
+}
+
 export interface AnalyzeResult {
   metrics: Record<string, unknown>;
   lines: string[];

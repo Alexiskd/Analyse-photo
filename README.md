@@ -24,6 +24,22 @@ niveaux de gris, variance du Laplacien, médian 5×5, réduction INTER_AREA, Can
 | POST | `/api/images/:id/rotate` `{clockwise}` | Rotation de 90° |
 | POST | `/api/images/:id/detect-coin` | Détection automatique de la pièce |
 | POST | `/api/images/:id/analyze` | Rapport qualité + calibration |
+| POST | `/api/images/:id/ai-markers` | Repères IA : un segment par entaille de la clé plate (API Claude) |
+
+### Repères IA (API Claude)
+
+Le bouton **Repères IA** envoie la photo (réduite à 2576 px de côté maximum) à l'API Claude, qui renvoie
+la droite du bord non taillé de la lame et le fond de chaque entaille. Le serveur en tire, pour chaque
+entaille, un segment perpendiculaire à la lame (fond d'entaille → droite de référence) et fusionne les
+doublons. Les segments
+sont ajoutés aux repères (longueurs en pixels uniquement) ; leurs positions sont approximatives et à vérifier.
+
+Variables d'environnement du serveur :
+
+| Variable | Rôle |
+|---|---|
+| `CLAUDE_API_KEY` | Clé API Claude (obligatoire pour les repères IA ; `ANTHROPIC_API_KEY` est aussi accepté) |
+| `CLAUDE_MODEL` | Modèle utilisé, `claude-opus-5-5` par défaut |
 
 ## Lancer
 

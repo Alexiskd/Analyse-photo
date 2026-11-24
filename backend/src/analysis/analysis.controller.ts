@@ -13,8 +13,9 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ImageStoreService } from './image-store.service';
+import { ClaudeMarkersService } from './claude-markers.service';
 import { analyze, detectCoin } from './analysis.logic';
-import { AnalyzeRequest, AnalyzeResult, DetectCoinResult, ImageInfo, Point } from './analysis.types';
+import { AiMarkersResult, AnalyzeRequest, AnalyzeResult, DetectCoinResult, ImageInfo, Point } from './analysis.types';
 
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const numOrNull = (v: unknown, field: string): number | null => {
@@ -46,7 +47,15 @@ function parseAnalyze(body: Record<string, unknown>): AnalyzeRequest {
 
 @Controller('api/images')
 export class AnalysisController {
-  constructor(private readonly store: ImageStoreService) {}
+  constructor(
+    private readonly store: ImageStoreService,
+    private readonly claude: ClaudeMarkersService,
+  ) {}
+
+  @Post(':id/ai-markers')
+  aiMarkers(@Param('id', ParseUUIDPipe) id: string): Promise<AiMarkersResult> {
+    return this.claude.detect(id);
+  }
 
   @Post()
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 80 * 1024 * 1024 } }))

@@ -18,6 +18,12 @@ export interface DetectCoinResult {
   perspectiveNote?: string;
 }
 
+export interface AiMarkersResult {
+  /** Segments [bord de lame, fond d'entaille] en pixels de la photo originale. */
+  annotations: Array<[Point, Point]>;
+  note: string;
+}
+
 export interface AnalyzeRequest {
   pts: Point[];
   diameter: number | null;

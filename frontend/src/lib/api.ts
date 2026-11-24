@@ -1,4 +1,4 @@
-import type { AnalyzeResult, Calibration, DetectCoinResult, ImageInfo } from '../types';
+import type { AiMarkersResult, AnalyzeResult, Calibration, DetectCoinResult, ImageInfo } from '../types';
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
@@ -33,6 +33,8 @@ export const rotateImage = (id: string, clockwise: boolean) =>
   request<ImageInfo>(`/api/images/${id}/rotate`, json({ clockwise }));
 
 export const detectCoin = (id: string) => request<DetectCoinResult>(`/api/images/${id}/detect-coin`, json({}));
+
+export const aiMarkers = (id: string) => request<AiMarkersResult>(`/api/images/${id}/ai-markers`, json({}));
 
 export const analyzeImage = (id: string, calib: Calibration, annotationsCount: number, fileName: string) =>
   request<AnalyzeResult>(
