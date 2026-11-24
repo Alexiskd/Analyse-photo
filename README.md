@@ -29,7 +29,9 @@ niveaux de gris, variance du Laplacien, médian 5×5, réduction INTER_AREA, Can
 ### Repères IA (API Claude)
 
 Le bouton **Repères IA** envoie la photo (réduite à 2576 px de côté maximum) à l'API Claude, qui renvoie
-pour chaque entaille un segment allant du bord d'origine de la lame au fond de l'entaille. Les segments
+la droite du bord non taillé de la lame et le fond de chaque entaille. Le serveur en tire, pour chaque
+entaille, un segment perpendiculaire à la lame (fond d'entaille → droite de référence) et fusionne les
+doublons. Les segments
 sont ajoutés aux repères (longueurs en pixels uniquement) ; leurs positions sont approximatives et à vérifier.
 
 Variables d'environnement du serveur :
