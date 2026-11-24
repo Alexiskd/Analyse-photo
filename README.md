@@ -57,15 +57,17 @@ rembg tourne dans un service séparé (`rembg/Dockerfile`) : sur Render, créer 
 **Root Directory = `rembg`**, puis renseigner `REMBG_URL` sur le service principal.
 Le modèle `isnet-general-use` demande environ 1 Go de RAM : sur l'offre gratuite (512 Mo), utiliser `REMBG_MODEL=u2netp`.
 
-### Recto + verso toujours analysés ensemble, clé alignée
+### Recto + verso toujours analysés ensemble, photo toujours complète
 
 **Ouvrir recto + verso** : on choisit les deux photos d'un coup (1re = recto, 2e = verso). Si on n'en choisit qu'une, le bouton **Ajouter le verso** apparaît.
-Chaque photo est :
-1. détourée par les trois filtres ;
-2. **alignée** avec `POST /api/images/:id/align` (`align.ts`) : rotation à angle libre sans miroir (le recto reste un recto) pour mettre la **tête à l'ouest** et la **pointe à l'est**, lame horizontale, puis recadrage autour de la clé (marge de 20 % de sa longueur) ;
-3. analysée de nouveau sur l'image alignée : détourage, repère X,Y, rapport.
 
-4. **mise à la même échelle** : le verso est agrandi ou réduit (`POST /api/images/:id/resize { factor }`) pour que la clé y ait la même longueur en pixels que sur le recto.
+**La photo de base n'est jamais modifiée** : une fois envoyée, elle garde sa taille et reste complète (ni recadrage, ni rotation,
+ni redimensionnement des pixels). Les filtres (détourage, palette, luminosité, contraste) s'adaptent à elle. Seul l'**affichage** change :
+1. **rotation d'affichage** : la photo est tournée à l'écran (angle libre, sans miroir) pour mettre les **dents au nord**, d'après le
+   repère de la clé (`GET /api/images/:id/key-frame`) ; les boutons « Rotation 90° » tournent aussi l'affichage seulement ;
+2. **échelle d'affichage** : le verso est affiché avec un zoom lié au recto (rapport des longueurs de clé) pour que la clé y ait la même
+   taille à l'écran ; l'échelle X,Y (mm) est posée par-dessus chaque photo, et le zoom suit cette échelle.
+Les repères, les axes et les mesures restent en pixels de la photo d'origine.
 
 **Affichage simultané** : le recto est en haut, le verso en bas, avec le **même zoom et le même déplacement**. Zoomer ou glisser l'un déplace l'autre, et le zoom reste fixe quand on change de face.
 Les outils agissent sur la face active (cadre bleu). On change de face avec la pastille Recto / Verso, un double-clic ou les boutons.
