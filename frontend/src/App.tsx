@@ -240,7 +240,7 @@ export default function App() {
 
   // ---------- Actions (portage 1:1 de la v2.5) ----------
 
-  /** Envoi puis alignement (tête à l'ouest, pointe à l'est, horizontale) ; image d'origine si pas de clé. */
+  /** Envoi puis alignement (dents au nord, horizontale) ; image d'origine si pas de clé. */
   const uploadAligned = async (file: File): Promise<{ img: LoadedImage; angle: number | null }> => {
     const uploaded = await api.uploadImage(file, file.name);
     try {
@@ -253,7 +253,7 @@ export default function App() {
 
   /**
    * Recto + verso ouverts ensemble : les deux photos sont analysées (détourage par trois filtres,
-   * repère X,Y, rapport) et alignées tête à l'ouest, pointe à l'est.
+   * repère X,Y, rapport) et alignées dents au nord.
    */
   const openPair = (recto: File, verso: File) =>
     withBusy(async () => {
@@ -290,7 +290,7 @@ export default function App() {
       setFace('recto');
       await loadFace(both.recto);
       const deg = (a: number | null) => (a === null ? 'non alignée (clé introuvable)' : `tournée de ${a}°`);
-      setInfo(`Recto (${recto.name}, ${deg(r.angle)}) et verso (${verso.name}, ${deg(v.angle)}) analysés : tête à l'ouest, pointe à l'est, même échelle, zoom commun aux deux photos.${scaleNote}`);
+      setInfo(`Recto (${recto.name}, ${deg(r.angle)}) et verso (${verso.name}, ${deg(v.angle)}) analysés : dents au nord, même échelle, zoom commun aux deux photos.${scaleNote}`);
     });
 
   const openPhoto = (file: File) =>

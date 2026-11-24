@@ -242,7 +242,7 @@ export class ImageStoreService {
   }
 
   /**
-   * Alignement : tête à l'ouest, pointe à l'est, lame horizontale (rotation libre, sans miroir),
+   * Alignement : dents au nord, lame horizontale (rotation libre, sans miroir),
    * recadrage autour de la clé. Le détourage, la palette, etc. sont recalculés sur l'image alignée.
    */
   align(id: string): { image: ImageInfo; angleDeg: number } {

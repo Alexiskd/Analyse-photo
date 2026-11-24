@@ -1,8 +1,9 @@
 /**
- * Alignement de la clé : rotation (angle libre) pour mettre la TÊTE à l'OUEST (gauche) et la POINTE
- * à l'EST (droite), lame horizontale, puis recadrage autour de la clé (marge 20 % de sa longueur).
- * Rotation pure (pas de miroir) : le recto reste un recto. Rééchantillonnage bilinéaire ; hors photo,
- * couleur médiane du bord de la photo (le fond).
+ * Alignement de la clé : rotation (angle libre) pour que les DENTS (entailles) pointent toujours vers le
+ * NORD de l'écran (haut), lame horizontale, puis recadrage autour de la clé (marge 20 % de sa longueur).
+ * Rotation pure (pas de miroir) : le recto reste un recto et le texte gravé reste lisible ; la tête se
+ * retrouve donc à l'ouest ou à l'est selon la face photographiée. Rééchantillonnage bilinéaire ; hors
+ * photo, couleur médiane du bord de la photo (le fond).
  */
 import { KeyFrame } from './segmentation';
 import { Point } from './analysis.types';
@@ -28,20 +29,24 @@ function borderColor(rgb: Uint8Array, w: number, h: number): [number, number, nu
 }
 
 export function alignKey(rgb: Uint8Array, width: number, height: number, frame: KeyFrame, alpha?: Uint8Array, marginRatio = 0.2): AlignResult {
-  const [ux, uy] = frame.u;
-  // Perpendiculaire « image » de u (rotation de +90°) : après rotation, u → (1, 0) et p → (0, 1).
-  const px = -uy, py = ux;
-  const np = frame.n[0] * px + frame.n[1] * py; // ±1 : n vu le long de p
+  // Axe Y de l'image alignée (vers le bas, le sud) : l'opposé de n, pour que les dents (sens de n) pointent au nord.
+  const ey: Point = [-frame.n[0], -frame.n[1]];
+  // Axe X de l'image alignée : ey tourné de -90° (rotation pure, sans miroir) ; vaut +u ou -u.
+  const ex: Point = [ey[1], -ey[0]];
   const [o0, o1] = frame.origin;
+  // Coordonnées (s, t) dans l'image alignée d'un point du repère de la clé (a le long de u, b le long de n).
+  const us = frame.u[0] * ex[0] + frame.u[1] * ex[1], ns = frame.n[0] * ex[0] + frame.n[1] * ex[1];
+  const ut = frame.u[0] * ey[0] + frame.u[1] * ey[1], nt = frame.n[0] * ey[0] + frame.n[1] * ey[1];
+  const corners = [[frame.xMin, frame.yMin], [frame.xMax, frame.yMin], [frame.xMin, frame.yMax], [frame.xMax, frame.yMax]];
+  const ss = corners.map(([a, b]) => a * us + b * ns), ts = corners.map(([a, b]) => a * ut + b * nt);
   const m = Math.max(20, frame.lengthPx * marginRatio);
-  const s0 = frame.xMin - m, s1 = frame.xMax + m;
-  const tA = frame.yMin * np, tB = frame.yMax * np;
-  const t0 = Math.min(tA, tB) - m, t1 = Math.max(tA, tB) + m;
+  const s0 = Math.min(...ss) - m, s1 = Math.max(...ss) + m;
+  const t0 = Math.min(...ts) - m, t1 = Math.max(...ts) + m;
   const W = Math.max(1, Math.round(s1 - s0));
   const H = Math.max(1, Math.round(t1 - t0));
   const toSource = (X: number, Y: number): Point => {
     const s = X + s0, t = Y + t0;
-    return [o0 + s * ux + t * px, o1 + s * uy + t * py];
+    return [o0 + s * ex[0] + t * ey[0], o1 + s * ex[1] + t * ey[1]];
   };
   const bg = borderColor(rgb, width, height);
   const out = new Uint8Array(W * H * 3);
@@ -64,5 +69,5 @@ export function alignKey(rgb: Uint8Array, width: number, height: number, frame: 
       if (alpha && outA) outA[Y * W + X] = alpha[Math.round(y0 + fy) * width + Math.round(x0 + fx)];
     }
   }
-  return { rgb: out, width: W, height: H, angleDeg: Math.round((-Math.atan2(uy, ux) * 180) / Math.PI * 10) / 10, toSource, alpha: outA };
+  return { rgb: out, width: W, height: H, angleDeg: Math.round((-Math.atan2(ex[1], ex[0]) * 180) / Math.PI * 10) / 10, toSource, alpha: outA };
 }
