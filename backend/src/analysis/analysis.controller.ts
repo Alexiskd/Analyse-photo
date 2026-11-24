@@ -16,8 +16,9 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ImageStoreService } from './image-store.service';
 import { ClaudeMarkersService } from './claude-markers.service';
-import { COIN_MM, analyze, detectCoin } from './analysis.logic';
-import { Blank, BlankScale, extractBlank } from './blank';
+import { analyze, detectCoin } from './analysis.logic';
+import { Blank, extractBlank } from './blank';
+import { AutoScale, MeasureOptions, autoScale, measure } from './measure';
 import { KeyFrame, keyFrame, snapMarker } from './segmentation';
 import { AiMarkersResult, AnalyzeRequest, AnalyzeResult, DetectCoinResult, ImageInfo, Point } from './analysis.types';
 
@@ -27,6 +28,12 @@ const numOrNull = (v: unknown, field: string): number | null => {
   if (!isNum(v)) throw new BadRequestException(`${field} invalide`);
   return v;
 };
+/** Lit mmPerPx / keyLengthMm (chaînes de requête ou champs multipart). */
+function options(mmPerPx?: unknown, keyLengthMm?: unknown): MeasureOptions {
+  const num = (v: unknown) => (v === undefined || v === null || v === '' ? undefined : Number(String(v).replace(',', '.')));
+  return { mmPerPx: num(mmPerPx), keyLengthMm: num(keyLengthMm) };
+}
+
 const isPoint = (p: unknown): p is Point => Array.isArray(p) && p.length === 2 && isNum(p[0]) && isNum(p[1]);
 
 function parseAnalyze(body: Record<string, unknown>): AnalyzeRequest {
@@ -47,6 +54,37 @@ function parseAnalyze(body: Record<string, unknown>): AnalyzeRequest {
     annotationsCount: count as number,
     fileName: str(body.fileName, ''),
   };
+}
+
+/**
+ * API de mesure en un appel : photo → échelle, dimensions et ébauche de la clé plate.
+ * POST /api/measure (multipart : file, et en option mmPerPx ou keyLengthMm).
+ */
+@Controller('api/measure')
+export class MeasureController {
+  constructor(private readonly store: ImageStoreService) {}
+
+  @Post()
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 80 * 1024 * 1024 } }))
+  async measure(
+    @UploadedFile() file?: Express.Multer.File,
+    @Body() body: { mmPerPx?: string; keyLengthMm?: string } = {},
+  ) {
+    if (!file?.buffer?.length) throw new BadRequestException('Aucune photo reçue (champ « file »).');
+    const image = await this.store.add(file.buffer);
+    const res = measure(this.store.gray(image.id), this.store.segmentation(image.id), options(body?.mmPerPx, body?.keyLengthMm));
+    if (!res.blank) throw new UnprocessableEntityException('Aucune clé détectée sur la photo.');
+    const base = `/api/images/${image.id}`;
+    return {
+      image,
+      scale: res.scale,
+      dimensions: res.blank.dimensions,
+      frame: res.blank.frame,
+      bbox: res.blank.bbox,
+      outline: res.blank.outline,
+      links: { photo: base, cutout: `${base}/cutout`, blankPng: `${base}/blank/png`, blank: `${base}/blank`, scale: `${base}/scale` },
+    };
+  }
 }
 
 @Controller('api/images')
@@ -94,10 +132,20 @@ export class AnalysisController {
    * sinon pièce de 2 € détectée automatiquement sur la photo, sinon aucune (valeurs en px seulement).
    */
   @Get(':id/blank')
-  blank(@Param('id', ParseUUIDPipe) id: string, @Query('mmPerPx') mmPerPx?: string): Blank {
-    const res = extractBlank(this.store.segmentation(id), this.scaleFor(id, mmPerPx));
+  blank(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query('mmPerPx') mmPerPx?: string,
+    @Query('keyLengthMm') keyLengthMm?: string,
+  ): Blank {
+    const res = measure(this.store.gray(id), this.store.segmentation(id), options(mmPerPx, keyLengthMm)).blank;
     if (!res) throw new UnprocessableEntityException('Aucune clé détectée sur la photo.');
     return res;
+  }
+
+  /** Échelle automatique seule : mm/px fourni, sinon pièce de 2 € détectée, sinon longueur de clé fournie. */
+  @Get(':id/scale')
+  scale(@Param('id', ParseUUIDPipe) id: string, @Query('mmPerPx') mmPerPx?: string, @Query('keyLengthMm') keyLengthMm?: string): AutoScale {
+    return autoScale(this.store.gray(id), this.store.segmentation(id), options(mmPerPx, keyLengthMm));
   }
 
   /** Ébauche détourée, recadrée sur la clé (PNG à fond transparent). */
@@ -109,13 +157,6 @@ export class AnalysisController {
     return new StreamableFile(await this.store.cutout(id, res.bbox), { type: 'image/png' });
   }
 
-  private scaleFor(id: string, mmPerPx?: string): BlankScale {
-    const given = mmPerPx !== undefined ? Number(mmPerPx) : NaN;
-    if (Number.isFinite(given) && given > 0 && given < 10) return { mmPerPx: given, source: 'client', coinDiameterPx: null };
-    const coin = detectCoin(this.store.gray(id));
-    if (coin.status === 'ok' && coin.diameter) return { mmPerPx: COIN_MM / coin.diameter, source: 'piece', coinDiameterPx: coin.diameter };
-    return { mmPerPx: null, source: null, coinDiameterPx: null };
-  }
 
   /** Repère accroché au contour : perpendiculaire à la lame, d'un bord du métal à l'autre. */
   @Post(':id/snap')
