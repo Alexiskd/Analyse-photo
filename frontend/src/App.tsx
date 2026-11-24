@@ -124,6 +124,9 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const canvasSize = useRef({ w: 0, h: 0 });
   const photoInput = useRef<HTMLInputElement>(null);
+  const versoInput = useRef<HTMLInputElement>(null);
+  // Recto ouvert seul : en attente du verso (les deux faces sont toujours analysées ensemble).
+  const [pendingRecto, setPendingRecto] = useState<File | null>(null);
   const cameraInput = useRef<HTMLInputElement>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [tab, setTab] = useState(0);
@@ -216,15 +219,60 @@ export default function App() {
 
   // ---------- Actions (portage 1:1 de la v2.5) ----------
 
-  const openPhoto = (file: File) =>
+  /** Envoi puis alignement (tête à l'ouest, pointe à l'est, horizontale) ; image d'origine si pas de clé. */
+  const uploadAligned = async (file: File): Promise<{ img: LoadedImage; angle: number | null }> => {
+    const uploaded = await api.uploadImage(file, file.name);
+    try {
+      const a = await api.alignImage(uploaded.id);
+      return { img: { ...a.image, fileName: file.name }, angle: a.angleDeg };
+    } catch {
+      return { img: { ...uploaded, fileName: file.name }, angle: null };
+    }
+  };
+
+  /**
+   * Recto + verso ouverts ensemble : les deux photos sont analysées (détourage par trois filtres,
+   * repère X,Y, rapport) et alignées tête à l'ouest, pointe à l'est.
+   */
+  const openPair = (recto: File, verso: File) =>
     withBusy(async () => {
-      let uploaded;
+      setPendingRecto(null);
+      let r, v;
       try {
-        uploaded = await api.uploadImage(file, file.name);
+        r = await uploadAligned(recto);
+        v = await uploadAligned(verso);
       } catch (e) {
         alert(errorText(e) || 'Image illisible');
         return;
       }
+      const snap = async (img: LoadedImage): Promise<FaceSnap> => ({ image: img, calib: EMPTY_CALIBRATION, annotations: [], axes: await pixelAxes(img) });
+      const both = { recto: await snap(r.img), verso: await snap(v.img) };
+      setShowOriginal(false);
+      setShowCutout(true);
+      setBrightness(0);
+      setContrast(1);
+      setResults('');
+      setAiCloud(null);
+      setFaces(both);
+      setFace('recto');
+      await loadFace(both.recto);
+      const deg = (a: number | null) => (a === null ? 'non alignée (clé introuvable)' : `tournée de ${a}°`);
+      setInfo(`Recto (${recto.name}, ${deg(r.angle)}) et verso (${verso.name}, ${deg(v.angle)}) analysés : tête à l'ouest, pointe à l'est. Boutons Recto / Verso pour basculer.`);
+    });
+
+  const openPhoto = (file: File) =>
+    withBusy(async () => {
+      let uploaded;
+      let angle: number | null = null;
+      try {
+        const a = await uploadAligned(file);
+        uploaded = a.img;
+        angle = a.angle;
+      } catch (e) {
+        alert(errorText(e) || 'Image illisible');
+        return;
+      }
+      setPendingRecto(file);
       const img = { ...uploaded, fileName: file.name };
       setShowOriginal(false);
       // Fond retiré automatiquement à l'ouverture : la clé détourée est affichée d'office.
@@ -242,7 +290,7 @@ export default function App() {
       setFaces(null);
       setAiCloud(null);
       fit(img);
-      setInfo(`${file.name} — image chargée. Repère X,Y en pixels posé sur la clé ; échelle en mm : « Identifier » (cotes catalogue) ou « X,Y » (dimension saisie).`);
+      setInfo(`${file.name} — recto chargé${angle === null ? '' : `, aligné (tournée de ${angle}°)`}. Ajoutez le VERSO (bouton « Verso ») : les deux faces sont toujours analysées ensemble.`);
       setAxes(await pixelAxes(img));
       await runAnalyze(img, EMPTY_CALIBRATION, 0);
     });
@@ -287,6 +335,7 @@ export default function App() {
   const applyIdentification = (res: IdentifyResult, recto: File, verso: File) =>
     withBusy(async () => {
       setIdentifyOpen(false);
+      setPendingRecto(null);
       const snap = (f: Face, file: File): FaceSnap => {
         const r = res.faces[f];
         const b = r.blank;
@@ -717,6 +766,7 @@ export default function App() {
         setAnnotations(session.annotations);
         setAxes(session.axes);
         setFaces(null);
+        setPendingRecto(null);
         setAiCloud(null);
         setSelected(new Set());
         setShowOriginal(false);
@@ -792,7 +842,7 @@ export default function App() {
   };
 
   const actions: Array<{ label: string; short: string; icon: ReactNode; onClick: () => unknown; primary?: boolean; always?: boolean }> = [
-    { label: 'Ouvrir une photo', short: 'Ouvrir', icon: <AddPhotoAlternateIcon />, onClick: () => photoInput.current?.click(), primary: true, always: true },
+    { label: 'Ouvrir recto + verso', short: 'Ouvrir', icon: <AddPhotoAlternateIcon />, onClick: () => photoInput.current?.click(), primary: true, always: true },
     { label: 'Identifier (recto / verso)', short: 'Identifier', icon: <KeyIcon />, onClick: () => setIdentifyOpen(true), primary: true, always: true },
     { label: 'Tracer repère', short: 'Repère', icon: <LinearScaleIcon />, onClick: startAnnotation, primary: true },
     { label: 'Repères IA', short: 'IA', icon: <AutoAwesomeIcon />, onClick: aiMarkers },
@@ -945,6 +995,11 @@ export default function App() {
       </Box>
 
       <Box sx={{ px: 1, pt: 1, display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
+        {pendingRecto && !faces && (
+          <Button size="small" variant="contained" color="warning" startIcon={<AddPhotoAlternateIcon />} onClick={() => versoInput.current?.click()} disabled={busy}>
+            Ajouter le verso
+          </Button>
+        )}
         {faces && (
           <ToggleButtonGroup size="small" exclusive value={face} onChange={(_, v) => v && switchFace(v)} disabled={busy}>
             <ToggleButton value="recto" sx={{ py: 0.25, px: 1.5 }}>
@@ -1080,11 +1135,25 @@ export default function App() {
         ref={photoInput}
         type="file"
         hidden
+        multiple
+        accept=".jpg,.jpeg,.png,.bmp,.webp,image/*"
+        onChange={(e) => {
+          // Deux photos : recto (1re) et verso (2e) analysés ensemble ; une seule : recto, puis « Ajouter le verso ».
+          const files: File[] = Array.from(e.target.files ?? []);
+          e.target.value = '';
+          if (files.length >= 2) void openPair(files[0], files[1]);
+          else if (files[0]) void openPhoto(files[0]);
+        }}
+      />
+      <input
+        ref={versoInput}
+        type="file"
+        hidden
         accept=".jpg,.jpeg,.png,.bmp,.webp,image/*"
         onChange={(e) => {
           const f = e.target.files?.[0];
           e.target.value = '';
-          if (f) void openPhoto(f);
+          if (f && pendingRecto) void openPair(pendingRecto, f);
         }}
       />
       <input

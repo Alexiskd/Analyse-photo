@@ -277,6 +277,12 @@ export class AnalysisController {
     return { segment: res.segment };
   }
 
+  /** Alignement : tête à l'ouest, pointe à l'est, lame horizontale, recadrage autour de la clé. */
+  @Post(':id/align')
+  align(@Param('id', ParseUUIDPipe) id: string): { image: ImageInfo; angleDeg: number } {
+    return this.store.align(id);
+  }
+
   @Post(':id/rotate')
   rotate(@Param('id', ParseUUIDPipe) id: string, @Body() body: { clockwise?: unknown }): ImageInfo {
     if (typeof body?.clockwise !== 'boolean') throw new BadRequestException('clockwise invalide');

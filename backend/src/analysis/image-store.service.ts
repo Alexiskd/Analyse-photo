@@ -1,8 +1,9 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import sharp from 'sharp';
 import { Gray, glareAndDark, laplacianVariance, rgbToGray } from './vision';
-import { Segmentation, alphaMask, alphaToWork, segment, workChannels, workGray } from './segmentation';
+import { Segmentation, alphaMask, alphaToWork, keyFrame, segment, workChannels, workGray } from './segmentation';
+import { alignKey } from './align';
 import { NdArray, claudeMask, djangoMask, djangoUrl, gridFilter, maskToNdArray, refineMask, toNdArray } from './claude-cutout';
 import { eraseBackground } from './bg-eraser';
 import { textureCutFromSeeds } from './texture';
@@ -238,6 +239,20 @@ export class ImageStoreService {
         const height = Math.min(image.height - top, crop[3] + 2 * m);
         return sharp(png).extract({ left, top, width, height }).png({ compressionLevel: 6 }).toBuffer();
       });
+  }
+
+  /**
+   * Alignement : tête à l'ouest, pointe à l'est, lame horizontale (rotation libre, sans miroir),
+   * recadrage autour de la clé. Le détourage, la palette, etc. sont recalculés sur l'image alignée.
+   */
+  align(id: string): { image: ImageInfo; angleDeg: number } {
+    const image = this.get(id);
+    const frame = keyFrame(this.segmentation(id));
+    if (!frame) throw new UnprocessableEntityException('Alignement impossible : aucune clé détectée sur la photo.');
+    const res = alignKey(image.rgb, image.width, image.height, frame, image.alpha);
+    Object.assign(image, { rgb: res.rgb, width: res.width, height: res.height, alpha: res.alpha, version: image.version + 1 });
+    image.gray = image.stats = image.seg = image.palette = image.claudeSeg = undefined;
+    return { image: this.info(image), angleDeg: res.angleDeg };
   }
 
   /** Rotation de 90° (sens horaire ou antihoraire), même convention que cv2.rotate. */
