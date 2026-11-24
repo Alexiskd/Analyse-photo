@@ -25,13 +25,14 @@ function photo(deg: number, headRight: boolean) {
 }
 
 for (const [deg, headRight] of [[35, false], [-120, true], [90, false], [170, true]] as Array<[number, boolean]>) {
-  test(`alignement : clé à ${deg}°, tête ${headRight ? 'à droite' : 'à gauche'} → tête à l'ouest, pointe à l'est, horizontale`, () => {
+  test(`alignement : clé à ${deg}°, tête ${headRight ? 'à droite' : 'à gauche'} → dents au nord, horizontale`, () => {
     const { rgb, w, h } = photo(deg, headRight);
     const f = keyFrame(segment(rgb, w, h))!;
     const res = alignKey(rgb, w, h, f);
     const f2 = keyFrame(segment(res.rgb, res.width, res.height))!;
     assert.ok(f2, 'clé perdue après alignement');
-    assert.ok(f2.u[0] > 0.999, `X après alignement ${f2.u.map((v) => v.toFixed(3))} (tête à l'ouest, pointe à l'est)`);
+    assert.ok(Math.abs(f2.u[0]) > 0.999, `X après alignement ${f2.u.map((v) => v.toFixed(3))} (lame horizontale)`);
+    assert.ok(f2.n[1] < -0.999, `Y après alignement ${f2.n.map((v) => v.toFixed(3))} (dents au nord)`);
     assert.ok(Math.abs(f2.lengthPx - 900) < 15, `longueur ${f2.lengthPx.toFixed(1)}`);
     // Recadrage autour de la clé : bien plus petit que la photo d'origine pivotée.
     assert.ok(res.width < 1400 && res.height < 600, `taille ${res.width}×${res.height}`);
@@ -56,5 +57,5 @@ test('recto / verso : alignement puis mise à la même échelle (même longueur 
   await store.resize(verso.id, lr / lv);
   const fv = keyFrame(store.segmentation(verso.id))!;
   assert.ok(Math.abs(fv.lengthPx - lr) < 10, `verso ${fv.lengthPx.toFixed(1)} / recto ${lr.toFixed(1)}`);
-  assert.ok(fv.u[0] > 0.999, 'verso : tête à l’ouest');
+  assert.ok(fv.n[1] < -0.999, 'verso : dents au nord');
 });

@@ -284,7 +284,7 @@ export class AnalysisController {
     return this.store.resize(id, body.factor);
   }
 
-  /** Alignement : tête à l'ouest, pointe à l'est, lame horizontale, recadrage autour de la clé. */
+  /** Alignement : dents au nord, lame horizontale, recadrage autour de la clé. */
   @Post(':id/align')
   align(@Param('id', ParseUUIDPipe) id: string): { image: ImageInfo; angleDeg: number } {
     return this.store.align(id);
