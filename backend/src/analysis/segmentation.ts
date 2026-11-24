@@ -122,6 +122,10 @@ export function segment(rgb: Uint8Array, width: number, height: number): Segment
   mask = morph(mask, w, h, r, false);
   // Ouverture : retire les traits fins isolés (fibres du papier, poussières).
   mask = morph(morph(mask, w, h, 1, false), w, h, 1, true);
+  // Ombre portée à bord net (lumière ponctuelle) : Canny voit son bord, le remplissage l'a donc
+  // rattachée à la clé. On la retire en partant de l'extérieur.
+  mask = peelCastShadow(mask, rgb, width, height, scale, gray, edges);
+  mask = morph(morph(mask, w, h, 1, false), w, h, 1, true);
 
   // 5) Objets : composantes assez grandes, avec leur axe principal (ACP).
   const objs = label(mask, w, h, 1, true);
@@ -174,6 +178,151 @@ export function segment(rgb: Uint8Array, width: number, height: number): Segment
     }
   }
   return { width: w, height: h, scale, labels: objs.labels, components };
+}
+
+/** Somme sur la fenêtre carrée de rayon r (image intégrale, bords tronqués). */
+function boxSum(src: Float64Array, w: number, h: number, r: number): Float64Array {
+  const I = new Float64Array((w + 1) * (h + 1));
+  for (let y = 0; y < h; y++) {
+    let row = 0;
+    for (let x = 0; x < w; x++) {
+      row += src[y * w + x];
+      I[(y + 1) * (w + 1) + x + 1] = I[y * (w + 1) + x + 1] + row;
+    }
+  }
+  const out = new Float64Array(w * h);
+  for (let y = 0; y < h; y++) {
+    const y0 = Math.max(0, y - r), y1 = Math.min(h, y + r + 1);
+    for (let x = 0; x < w; x++) {
+      const x0 = Math.max(0, x - r), x1 = Math.min(w, x + r + 1);
+      out[y * w + x] = I[y1 * (w + 1) + x1] - I[y0 * (w + 1) + x1] - I[y1 * (w + 1) + x0] + I[y0 * (w + 1) + x0];
+    }
+  }
+  return out;
+}
+
+/**
+ * Retire du masque l'ombre portée de la clé. Un pixel d'ombre est :
+ * - plus sombre que le fond local (rapport 0,25 à 0,92), de même teinte (chromaticité proche de celle du fond) ;
+ * - lisse (écart-type local faible), alors que le métal a des reflets et une texture.
+ * L'ombre est retirée par propagation depuis le bord extérieur du masque, à travers des pixels d'ombre
+ * qui ne sont pas des contours nets, sur une profondeur limitée : la clé elle-même n'est jamais atteinte.
+ */
+function peelCastShadow(mask: Uint8Array, rgb: Uint8Array, width: number, height: number, scale: number, gray: Gray, edges: Uint8Array): Uint8Array {
+  const { width: w, height: h, data: g } = gray;
+  const n = w * h;
+  if (!mask.some(Boolean)) return mask;
+  // Canaux couleur à la taille de travail.
+  const chan = (c: number) => {
+    const d = new Uint8Array(width * height);
+    for (let i = 0; i < d.length; i++) d[i] = rgb[i * 3 + c];
+    return resizeArea({ data: d, width, height }, scale).data;
+  };
+  const R = chan(0), G = chan(1), B = chan(2);
+  // Fond local (moyenne des pixels hors masque dans une large fenêtre), par canal et en gris.
+  const rb = Math.max(8, Math.round(Math.min(w, h) * 0.06));
+  const out = new Float64Array(n), gv = new Float64Array(n), rv = new Float64Array(n), grv = new Float64Array(n), bv = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    if (mask[i]) continue;
+    out[i] = 1;
+    gv[i] = g[i];
+    rv[i] = R[i];
+    grv[i] = G[i];
+    bv[i] = B[i];
+  }
+  const cnt = boxSum(out, w, h, rb);
+  const bgG = boxSum(gv, w, h, rb), bgR = boxSum(rv, w, h, rb), bgGr = boxSum(grv, w, h, rb), bgB = boxSum(bv, w, h, rb);
+  // Texture : écart-type local (rayon 2) du gris.
+  const one = new Float64Array(n), sq = new Float64Array(n), val = new Float64Array(n);
+  for (let i = 0; i < n; i++) { one[i] = 1; val[i] = g[i]; sq[i] = g[i] * g[i]; }
+  const c2 = boxSum(one, w, h, 2), s1 = boxSum(val, w, h, 2), s2 = boxSum(sq, w, h, 2);
+
+  const shadowLike = (i: number) => {
+    if (!mask[i] || cnt[i] < 20) return false;
+    const k = cnt[i];
+    const bg = bgG[i] / k;
+    const ratio = g[i] / Math.max(1, bg);
+    if (ratio < 0.25 || ratio > 0.92) return false;
+    const sum = R[i] + G[i] + B[i] + 1;
+    const bsum = (bgR[i] + bgGr[i] + bgB[i]) / k + 1;
+    const dc = Math.abs(R[i] / sum - bgR[i] / k / bsum) + Math.abs(G[i] / sum - bgGr[i] / k / bsum) + Math.abs(B[i] / sum - bgB[i] / k / bsum);
+    if (dc > 0.04) return false;
+    const m = s1[i] / c2[i];
+    const sd = Math.sqrt(Math.max(0, s2[i] / c2[i] - m * m));
+    return sd < 2.5;
+  };
+
+  const nb = [-1, 1, -w, w];
+  const notMask = new Uint8Array(n);
+  for (let i = 0; i < n; i++) notMask[i] = mask[i] ? 0 : 1;
+  // Distance (4-connexité) de chaque pixel du masque au fond.
+  const dist = new Int32Array(n).fill(-1);
+  const dq: number[] = [];
+  for (let i = 0; i < n; i++) if (!mask[i]) { dist[i] = 0; dq.push(i); }
+  for (let q = 0; q < dq.length; q++) {
+    const i = dq[q];
+    const x = i % w;
+    for (const o of nb) {
+      const j = i + o;
+      if (j < 0 || j >= n || dist[j] >= 0 || Math.abs((j % w) - x) > 1) continue;
+      dist[j] = dist[i] + 1;
+      dq.push(j);
+    }
+  }
+  // Une ombre est une bande mince entre le fond et la clé.
+  const maxDepth = Math.max(4, Math.round(Math.min(w, h) * 0.03));
+  // Graines : pixels d'ombre à 3 px au plus du fond (la bordure même, à cheval sur l'ombre et le fond, n'est pas lisse).
+  const seed = new Uint8Array(n);
+  for (let i = 0; i < n; i++) if (mask[i] && dist[i] <= 3 && shadowLike(i)) seed[i] = 1;
+
+  // Propagation par zone : une zone n'est retirée que si elle reste mince (jamais au-delà de maxDepth
+  // du fond) et forme une bande entre le fond et la clé.
+  const removed = new Uint8Array(n);
+  const zone = new Int32Array(n);
+  let zid = 0;
+  for (let s0 = 0; s0 < n; s0++) {
+    if (!seed[s0] || zone[s0]) continue;
+    zid++;
+    const members = [s0];
+    zone[s0] = zid;
+    let thin = true;
+    for (let q = 0; q < members.length; q++) {
+      const i = members[q];
+      if (dist[i] > maxDepth) thin = false;
+      const x = i % w;
+      for (const o of nb) {
+        const j = i + o;
+        if (j < 0 || j >= n || zone[j] || !mask[j] || Math.abs((j % w) - x) > 1) continue;
+        if (!seed[j] && (edges[j] || !shadowLike(j))) continue;
+        zone[j] = zid;
+        members.push(j);
+      }
+    }
+    if (!thin || members.length < 20) continue;
+    let onKey = 0;
+    let onBg = 0;
+    for (const i of members) {
+      const x = i % w;
+      for (const o of nb) {
+        const j = i + o;
+        if (j < 0 || j >= n || Math.abs((j % w) - x) > 1) continue;
+        if (zone[j] === zid) continue;
+        // Côté fond : le fond lui-même ou le liseré (≤ 3 px du fond) ; côté clé : le reste du masque.
+        if (dist[j] <= 3) onBg++;
+        else onKey++;
+      }
+    }
+    // Bande d'ombre : longée d'un côté par le fond, de l'autre par la clé (contacts comparables).
+    // Une zone lisse qui ne touche presque que le fond (clé uniforme) ou que la clé (reflet, rayure) est gardée.
+    if (onKey < 0.4 * onBg || onBg < 0.4 * onKey) continue;
+    for (const i of members) removed[i] = 1;
+  }
+  if (!removed.some(Boolean)) return mask;
+  // Liseré restant entre l'ombre retirée et le fond (bord de l'ombre) : retiré aussi.
+  const nearRemoved = morph(removed, w, h, 3, true);
+  const res = new Uint8Array(n);
+  for (let i = 0; i < n; i++) res[i] = mask[i] && !removed[i] && !(dist[i] <= 3 && nearRemoved[i]) ? 1 : 0;
+  return res;
 }
 
 /** Projections (s le long de u, t le long de la normale) des pixels d'une composante. */

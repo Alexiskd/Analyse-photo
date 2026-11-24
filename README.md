@@ -44,6 +44,12 @@ Le fond est supprimé automatiquement (`backend/src/analysis/segmentation.ts`) :
 refermés puis remplis — le bord du métal est franc, celui de l'ombre portée est flou — et les zones qui
 touchent le bord de la photo sont écartées. Le dos rectiligne de la lame est trouvé par RANSAC.
 
+**Ombre portée à bord net** (flash, lampe ponctuelle) : son contour est franc, elle est donc d'abord rattachée à
+la clé. Elle est ensuite retirée en partant de l'extérieur. Un pixel est classé comme ombre s'il est plus sombre que le fond local (rapport de 0,25 à 0,92),
+de la même teinte que ce fond et lisse (écart-type local < 2,5). Le métal, lui, a des reflets et une texture.
+Une zone n'est retirée que si elle forme une bande mince, à moins de 3 % de l'image du fond, entre le fond et la clé, avec des contacts comparables des deux côtés.
+Une clé lisse et uniforme n'est donc jamais rognée. Les repères et l'échelle s'accrochent au vrai bord du métal.
+
 Avec **Repères → Accrocher les repères au contour de la clé** (actif par défaut), un clic sur la lame en
 mode « Tracer repère » place un repère perpendiculaire au dos de la lame, du bord haut au bord bas du
 contour, affiné au pixel près sur la photo en pleine résolution. On enchaîne les clics ; Échap termine.
