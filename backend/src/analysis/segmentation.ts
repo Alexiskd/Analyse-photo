@@ -510,7 +510,7 @@ function bladeAxis(labels: Int32Array, w: number, c: Component): [number, number
   const width = widthProfile(pts, sMin, sMax);
   const nb = width.length;
   // Objet peu allongé (pièce) : pas de lame.
-  if (len < 1.6 * Math.max(...Array.from(width))) return null;
+  if (len < 1.6 * width.reduce((m, v) => (v > m ? v : m), -Infinity)) return null;
   const headAtMin = headAtStart(width);
   const lo = headAtMin ? sMin + len * 0.45 : sMin + len * 0.05;
   const hi = headAtMin ? sMax - len * 0.05 : sMax - len * 0.45;
@@ -653,7 +653,7 @@ export function keyFrame(seg: Segmentation): KeyFrame | null {
     const hi: number[] = [];
     const len = sMax - sMin;
     for (const [sv, tv] of pts) if (sv > sMin + len * 0.55 && sv < sMax - len * 0.05) { lo.push(tv); hi.push(tv); }
-    if (lo.length) mid = (Math.min(...lo) + Math.max(...hi)) / 2;
+    if (lo.length) mid = (lo.reduce((m, v) => (v < m ? v : m), Infinity) + hi.reduce((m, v) => (v > m ? v : m), -Infinity)) / 2;
   }
   tMin -= mid;
   tMax -= mid;
