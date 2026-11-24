@@ -35,6 +35,7 @@ import FileDownloadIcon from '@mui/icons-material/FileDownload';
 import FitScreenIcon from '@mui/icons-material/FitScreen';
 import FolderOpenIcon from '@mui/icons-material/FolderOpen';
 import ImageIcon from '@mui/icons-material/Image';
+import KeyIcon from '@mui/icons-material/Key';
 import LinearScaleIcon from '@mui/icons-material/LinearScale';
 import MenuIcon from '@mui/icons-material/Menu';
 import OpenWithIcon from '@mui/icons-material/OpenWith';
@@ -59,6 +60,7 @@ import {
   type Annotation,
   type Axes,
   type Calibration,
+  type DetectCoinResult,
   type LoadedImage,
   type Mode,
   type Point,
@@ -211,7 +213,88 @@ export default function App() {
       setResults('');
       setAxes(null);
       fit(img);
-      setInfo(`${file.name} — image chargée.`);
+      setInfo(`${file.name} — image chargée. Recherche de la pièce de 2 € et de la clé…`);
+      await autoScale(img, EMPTY_CALIBRATION, 0);
+    });
+
+  const calibFromCoin = (res: DetectCoinResult, base: Calibration): Calibration => {
+    const reset: Calibration = { ...base, pts: [], diameter: null, coinConfidence: res.confidence, perspectiveNote: 'Non évaluée' };
+    return res.status === 'ok'
+      ? {
+          ...reset,
+          pts: res.pts!,
+          diameter: res.diameter!,
+          autoDiameter: res.diameter!,
+          autoCenter: res.center!,
+          method: 'Auto (à confirmer)',
+          perspectiveNote: res.perspectiveNote!,
+        }
+      : { ...reset, method: 'Non calibré' };
+  };
+
+  /**
+   * Échelle automatique : pièce de 2 € détectée → mm/px → ébauche mesurée → axes X,Y gradués
+   * avec la longueur de la clé calculée (aucune saisie). Sans pièce, l'utilisateur saisit la longueur.
+   */
+  const autoScale = async (img: LoadedImage, base: Calibration, nAnnotations: number) => {
+    let coin: DetectCoinResult;
+    try {
+      coin = await api.detectCoin(img.id);
+    } catch (e) {
+      setInfo(errorText(e));
+      return;
+    }
+    const cal = calibFromCoin(coin, base);
+    setCalib(cal);
+    if (coin.status !== 'ok') {
+      await runAnalyze(img, cal, nAnnotations);
+      setInfo(`${img.fileName} — pièce de 2 € non détectée : bouton X,Y pour saisir la dimension de la clé.`);
+      return;
+    }
+    const mmPerPx = COIN_MM / coin.diameter!;
+    try {
+      const b = await api.blank(img, mmPerPx);
+      const lengthMm = Math.round(b.dimensions.lengthMm! * 10) / 10;
+      setAxes({ frame: b.frame, keyLengthMm: lengthMm, stepMm: 1, mmPerPx });
+      setInfo(
+        `Échelle automatique (pièce de 2 €, contour ${coin.confidence} %) : clé de ${lengthMm.toLocaleString('fr-FR')} mm, ` +
+          `${(mmPerPx * 1000).toFixed(1)} µm/px. Vérifiez la ligne verte sur la pièce.`,
+      );
+    } catch (e) {
+      setInfo(`Pièce détectée, mais ${errorText(e).toLowerCase()}`);
+    }
+    await runAnalyze(img, cal, nAnnotations);
+  };
+
+  const exportBlank = () =>
+    image &&
+    withBusy(async () => {
+      try {
+        const scale = axes?.mmPerPx ?? (calib.diameter && validDiameter(calib.diameter, image.width, image.height) ? COIN_MM / calib.diameter : null);
+        const b = await api.blank(image, scale);
+        download(new Blob([JSON.stringify({ fichier: image.fileName, ...b }, null, 2)], { type: 'application/json' }), 'ebauche_cle.json');
+        const d = b.dimensions;
+        setInfo(
+          d.lengthMm
+            ? `Ébauche : ${d.lengthMm} × ${d.headWidthMm} mm (lame ${d.bladeLengthMm} × ${d.bladeWidthMm} mm).`
+            : `Ébauche : ${d.lengthPx} px de long (aucune échelle).`,
+        );
+      } catch (e) {
+        setInfo(errorText(e));
+      }
+    });
+
+  const exportBlankPng = () =>
+    image &&
+    withBusy(async () => {
+      try {
+        const res = await fetch(api.blankPngUrl(image));
+        if (!res.ok) throw new Error('Aucune clé détectée sur la photo.');
+        download(await res.blob(), 'ebauche_cle.png');
+        setInfo('Ébauche détourée enregistrée (PNG recadré, fond transparent).');
+      } catch (e) {
+        setInfo(errorText(e));
+      }
     });
 
   const autoCoin = () =>
@@ -226,19 +309,7 @@ export default function App() {
         setInfo(errorText(e));
         return;
       }
-      const base: Calibration = { ...calib, pts: [], diameter: null, coinConfidence: res.confidence, perspectiveNote: 'Non évaluée' };
-      const next: Calibration =
-        res.status === 'ok'
-          ? {
-              ...base,
-              pts: res.pts!,
-              diameter: res.diameter!,
-              autoDiameter: res.diameter!,
-              autoCenter: res.center!,
-              method: 'Auto (à confirmer)',
-              perspectiveNote: res.perspectiveNote!,
-            }
-          : { ...base, method: 'Non calibré' };
+      const next = calibFromCoin(res, calib);
       setCalib(next);
       setInfo(res.message);
       await runAnalyze(image, next, annotations.length);
@@ -601,6 +672,8 @@ export default function App() {
         { label: 'Sauver session', icon: <SaveAltIcon />, onClick: saveSession, hint: 'Ctrl+S' },
         { label: 'Ouvrir session', icon: <FolderOpenIcon />, onClick: () => sessionInput.current?.click() },
         { label: 'Exporter clé détourée (PNG)', icon: <ContentCutIcon />, onClick: exportCutout },
+        { label: 'Récupérer l’ébauche (JSON : dimensions, contour)', icon: <KeyIcon />, onClick: exportBlank },
+        { label: 'Ébauche détourée recadrée (PNG)', icon: <KeyIcon />, onClick: exportBlankPng },
       ],
     },
     {
@@ -622,6 +695,7 @@ export default function App() {
       items: [
         { label: 'Accrocher au contour de la clé', checked: snapToEdge, onClick: () => setSnapToEdge(!snapToEdge) },
         { label: 'Supprimer repère(s) sélectionné(s)', icon: <DeleteIcon />, onClick: deleteSelected },
+        { label: 'Échelle automatique (pièce de 2 €)', icon: <CenterFocusStrongIcon />, onClick: () => image && withBusy(() => autoScale(image, calib, annotations.length)) },
         { label: 'Axes X,Y : échelle et dimension…', icon: <AddIcon />, onClick: openAxesDialog },
         { label: 'Déplacer l’origine des axes', icon: <OpenWithIcon />, onClick: moveAxesOrigin },
       ],

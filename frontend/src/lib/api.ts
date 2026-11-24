@@ -1,4 +1,4 @@
-import type { AiMarkersResult, AnalyzeResult, Calibration, KeyFrame, Point, DetectCoinResult, ImageInfo } from '../types';
+import type { AiMarkersResult, AnalyzeResult, Blank, Calibration, KeyFrame, Point, DetectCoinResult, ImageInfo } from '../types';
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
@@ -38,6 +38,12 @@ export const detectCoin = (id: string) => request<DetectCoinResult>(`/api/images
 export const cutoutUrl = (img: ImageInfo) => `/api/images/${img.id}/cutout?v=${img.version}`;
 
 export const keyFrame = (img: ImageInfo) => request<KeyFrame>(`/api/images/${img.id}/key-frame?v=${img.version}`);
+
+/** Ébauche de la clé : dimensions, contour, repère. Sans mmPerPx, le serveur cherche la pièce de 2 €. */
+export const blank = (img: ImageInfo, mmPerPx?: number | null) =>
+  request<Blank>(`/api/images/${img.id}/blank?v=${img.version}${mmPerPx ? `&mmPerPx=${mmPerPx}` : ''}`);
+
+export const blankPngUrl = (img: ImageInfo) => `/api/images/${img.id}/blank/png?v=${img.version}`;
 
 export const snapMarker = (id: string, point: Point) =>
   request<{ segment: [Point, Point] }>(`/api/images/${id}/snap`, json({ point }));

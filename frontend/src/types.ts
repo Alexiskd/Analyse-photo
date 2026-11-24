@@ -87,3 +87,21 @@ export const EMPTY_CALIBRATION: Calibration = {
   coinConfidence: null,
   perspectiveNote: 'Non évaluée',
 };
+
+/** Ébauche de la clé plate renvoyée par l'API (GET /api/images/:id/blank). */
+export interface Blank {
+  scale: { mmPerPx: number | null; source: 'piece' | 'client' | null; coinDiameterPx: number | null };
+  frame: KeyFrame;
+  dimensions: {
+    lengthPx: number;
+    bladeLengthPx: number;
+    bladeWidthPx: number;
+    headWidthPx: number;
+    lengthMm: number | null;
+    bladeLengthMm: number | null;
+    bladeWidthMm: number | null;
+    headWidthMm: number | null;
+  };
+  bbox: [number, number, number, number];
+  outline: { px: Point[]; mm: Point[] | null };
+}

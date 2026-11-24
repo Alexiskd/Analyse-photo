@@ -144,3 +144,24 @@ for (const c of cases) {
     assert.ok(len > 25 && len <= 72, `longueur du repère ${len.toFixed(1)}`);
   });
 }
+
+test('ébauche : dimensions en mm à partir de l’échelle, contour fermé', async () => {
+  const { extractBlank, traceContour, simplify } = await import('../src/analysis/blank');
+  const k = flatKey({ angle: 20, headRight: false, cuts: 'top' });
+  const seg = segment(k.rgb, k.w, k.h);
+  const mmPerPx = 0.05; // 1100 px → 55 mm
+  const b = extractBlank(seg, { mmPerPx, source: 'client', coinDiameterPx: null })!;
+  assert.ok(b, 'pas d’ébauche');
+  assert.ok(Math.abs(b.dimensions.lengthMm! - 55) <= 0.5, `longueur ${b.dimensions.lengthMm} mm`);
+  assert.ok(Math.abs(b.dimensions.bladeLengthMm! - 40) <= 0.5, `lame ${b.dimensions.bladeLengthMm} mm`);
+  assert.ok(Math.abs(b.dimensions.bladeWidthMm! - 3.5) <= 0.35, `largeur lame ${b.dimensions.bladeWidthMm} mm`);
+  assert.ok(Math.abs(b.dimensions.headWidthMm! - 12) <= 0.4, `largeur tête ${b.dimensions.headWidthMm} mm`);
+  assert.ok(b.outline.px.length > 20 && b.outline.mm!.length === b.outline.px.length);
+  // Contour : tous les points sur le bord de la clé (distance au masque ≤ 2 px de travail).
+  const c = traceContour(seg.labels, seg.width, seg.height, b.frame.componentId);
+  assert.ok(c.length > 100);
+  assert.ok(simplify(c, 0.75).length < c.length / 3);
+  const noScale = extractBlank(seg, { mmPerPx: null, source: null, coinDiameterPx: null })!;
+  assert.equal(noScale.dimensions.lengthMm, null);
+  assert.equal(noScale.outline.mm, null);
+});

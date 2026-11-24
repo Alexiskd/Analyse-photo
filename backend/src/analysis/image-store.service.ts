@@ -107,11 +107,12 @@ export class ImageStoreService {
   }
 
   /** PNG détouré : photo d'origine avec fond transparent (mêmes dimensions, mêmes coordonnées). */
-  async cutout(id: string): Promise<Buffer> {
+  async cutout(id: string, crop?: [number, number, number, number]): Promise<Buffer> {
     const image = this.get(id);
     const seg = this.segmentation(id);
     const alpha = await sharp(Buffer.from(alphaMask(seg)), { raw: { width: seg.width, height: seg.height, channels: 1 } })
       .resize(image.width, image.height, { fit: 'fill', kernel: 'linear' })
+      .extractChannel(0) // sharp renvoie sinon 3 canaux : le masque alpha doit n'en avoir qu'un
       .raw()
       .toBuffer();
     return sharp(Buffer.from(image.rgb.buffer, image.rgb.byteOffset, image.rgb.length), {
@@ -119,7 +120,17 @@ export class ImageStoreService {
     })
       .joinChannel(alpha, { raw: { width: image.width, height: image.height, channels: 1 } })
       .png({ compressionLevel: 6 })
-      .toBuffer();
+      .toBuffer()
+      .then((png) => {
+        if (!crop) return png;
+        // Recadrage sur la clé, avec une marge de 2 %.
+        const m = Math.round(Math.max(image.width, image.height) * 0.02);
+        const left = Math.max(0, crop[0] - m);
+        const top = Math.max(0, crop[1] - m);
+        const width = Math.min(image.width - left, crop[2] + 2 * m);
+        const height = Math.min(image.height - top, crop[3] + 2 * m);
+        return sharp(png).extract({ left, top, width, height }).png({ compressionLevel: 6 }).toBuffer();
+      });
   }
 
   /** Rotation de 90° (sens horaire ou antihoraire), même convention que cv2.rotate. */

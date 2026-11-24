@@ -16,7 +16,8 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ImageStoreService } from './image-store.service';
 import { ClaudeMarkersService } from './claude-markers.service';
-import { analyze, detectCoin } from './analysis.logic';
+import { COIN_MM, analyze, detectCoin } from './analysis.logic';
+import { Blank, BlankScale, extractBlank } from './blank';
 import { KeyFrame, keyFrame, snapMarker } from './segmentation';
 import { AiMarkersResult, AnalyzeRequest, AnalyzeResult, DetectCoinResult, ImageInfo, Point } from './analysis.types';
 
@@ -86,6 +87,34 @@ export class AnalysisController {
     const res = keyFrame(this.store.segmentation(id));
     if (!res) throw new UnprocessableEntityException('Aucune clé détectée sur la photo.');
     return res;
+  }
+
+  /**
+   * Ébauche de la clé plate : dimensions, contour, repère X,Y. Échelle : `mmPerPx` fourni,
+   * sinon pièce de 2 € détectée automatiquement sur la photo, sinon aucune (valeurs en px seulement).
+   */
+  @Get(':id/blank')
+  blank(@Param('id', ParseUUIDPipe) id: string, @Query('mmPerPx') mmPerPx?: string): Blank {
+    const res = extractBlank(this.store.segmentation(id), this.scaleFor(id, mmPerPx));
+    if (!res) throw new UnprocessableEntityException('Aucune clé détectée sur la photo.');
+    return res;
+  }
+
+  /** Ébauche détourée, recadrée sur la clé (PNG à fond transparent). */
+  @Get(':id/blank/png')
+  @Header('Cache-Control', 'private, max-age=3600')
+  async blankPng(@Param('id', ParseUUIDPipe) id: string): Promise<StreamableFile> {
+    const res = extractBlank(this.store.segmentation(id), { mmPerPx: null, source: null, coinDiameterPx: null });
+    if (!res) throw new UnprocessableEntityException('Aucune clé détectée sur la photo.');
+    return new StreamableFile(await this.store.cutout(id, res.bbox), { type: 'image/png' });
+  }
+
+  private scaleFor(id: string, mmPerPx?: string): BlankScale {
+    const given = mmPerPx !== undefined ? Number(mmPerPx) : NaN;
+    if (Number.isFinite(given) && given > 0 && given < 10) return { mmPerPx: given, source: 'client', coinDiameterPx: null };
+    const coin = detectCoin(this.store.gray(id));
+    if (coin.status === 'ok' && coin.diameter) return { mmPerPx: COIN_MM / coin.diameter, source: 'piece', coinDiameterPx: coin.diameter };
+    return { mmPerPx: null, source: null, coinDiameterPx: null };
   }
 
   /** Repère accroché au contour : perpendiculaire à la lame, d'un bord du métal à l'autre. */
