@@ -36,7 +36,7 @@ export function AxesDialog({ keyLengthMm, stepMm, hasAxes, onApply, onRemove, on
           <input type="text" inputMode="decimal" value={step} placeholder="ex. 1" onChange={(e) => setStep(e.target.value)} />
         </label>
         <p className="hint">
-          X suit le dos de la lame vers la pointe, Y le croise au tiers côté tête (croix latine).
+          X suit la lame vers la pointe (dos rectiligne, ou axe central pour une clé réversible) ; Y la croise à l'épaulement (croix latine). Toute clé plate, toute orientation.
           Repères → « Déplacer l'origine des axes » pour changer le croisement.
         </p>
         <div className="dialog-actions">

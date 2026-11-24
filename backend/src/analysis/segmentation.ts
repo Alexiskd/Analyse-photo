@@ -163,6 +163,9 @@ export function segment(rgb: Uint8Array, width: number, height: number): Segment
     components.push({ id, area, cx, cy, ux: Math.cos(angle), uy: Math.sin(angle), extent: Math.hypot(s.x1 - s.x0, s.y1 - s.y0), edge: null });
   });
   for (const c of components) {
+    // Axe de la lame seule (sans la tête), puis bord rectiligne parallèle s'il existe (dos de lame).
+    const blade = bladeAxis(objs.labels, w, c);
+    if (blade) [c.ux, c.uy] = blade;
     const axis = straightEdgeAxis(objs.labels, w, h, c);
     if (axis) {
       c.ux = axis.ux;
@@ -171,6 +174,73 @@ export function segment(rgb: Uint8Array, width: number, height: number): Segment
     }
   }
   return { width: w, height: h, scale, labels: objs.labels, components };
+}
+
+/** Projections (s le long de u, t le long de la normale) des pixels d'une composante. */
+function project(labels: Int32Array, w: number, c: Component, px: number, py: number, ux: number, uy: number) {
+  const out: Array<[number, number]> = [];
+  for (let i = 0; i < labels.length; i++) {
+    if (labels[i] !== c.id) continue;
+    const x = i % w;
+    const y = (i - x) / w;
+    out.push([(x - px) * ux + (y - py) * uy, -(x - px) * uy + (y - py) * ux]);
+  }
+  return out;
+}
+
+/** Profil de largeur le long de s (une case par pixel de travail) : min et max de t. */
+function widthProfile(pts: Array<[number, number]>, sMin: number, sMax: number) {
+  const nb = Math.max(1, Math.ceil(sMax - sMin) + 1);
+  const lo = new Float64Array(nb).fill(Infinity);
+  const hi = new Float64Array(nb).fill(-Infinity);
+  for (const [sv, tv] of pts) {
+    const k = Math.min(nb - 1, Math.max(0, Math.floor(sv - sMin)));
+    if (tv < lo[k]) lo[k] = tv;
+    if (tv > hi[k]) hi[k] = tv;
+  }
+  const width = new Float64Array(nb);
+  for (let k = 0; k < nb; k++) width[k] = hi[k] >= lo[k] ? hi[k] - lo[k] : 0;
+  return width;
+}
+
+const median = (v: number[]) => {
+  const a = [...v].sort((x, y) => x - y);
+  return a.length ? a[Math.floor(a.length / 2)] : 0;
+};
+
+/**
+ * Axe de la lame : ACP des pixels situés côté pointe (la tête, plus large, est écartée).
+ * Indispensable pour les clés réversibles, sans bord rectiligne. Null pour un objet rond.
+ */
+function bladeAxis(labels: Int32Array, w: number, c: Component): [number, number] | null {
+  const pts = project(labels, w, c, c.cx, c.cy, c.ux, c.uy);
+  let sMin = Infinity, sMax = -Infinity;
+  for (const [sv] of pts) { sMin = Math.min(sMin, sv); sMax = Math.max(sMax, sv); }
+  const len = sMax - sMin;
+  const width = widthProfile(pts, sMin, sMax);
+  const nb = width.length;
+  const band = Math.max(1, Math.floor(nb * 0.2));
+  const avg = (a: number, b: number) => { let t = 0; for (let k = a; k < b; k++) t += width[k]; return t / Math.max(1, b - a); };
+  // Objet peu allongé (pièce) : pas de lame.
+  if (len < 1.6 * Math.max(...Array.from(width))) return null;
+  const headAtMin = avg(0, band) > avg(nb - band, nb);
+  const lo = headAtMin ? sMin + len * 0.45 : sMin + len * 0.05;
+  const hi = headAtMin ? sMax - len * 0.05 : sMax - len * 0.45;
+  let n = 0, sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0;
+  pts.forEach(([sv, tv]) => {
+    if (sv < lo || sv > hi) return;
+    const x = c.cx + sv * c.ux - tv * c.uy;
+    const y = c.cy + sv * c.uy + tv * c.ux;
+    n++; sx += x; sy += y; sxx += x * x; syy += y * y; sxy += x * y;
+  });
+  if (n < 30) return null;
+  const mx = sx / n;
+  const my = sy / n;
+  const angle = 0.5 * Math.atan2(2 * (sxy / n - mx * my), sxx / n - mx * mx - (syy / n - my * my));
+  let ux = Math.cos(angle);
+  let uy = Math.sin(angle);
+  if (ux * c.ux + uy * c.uy < 0) { ux = -ux; uy = -uy; }
+  return [ux, uy];
 }
 
 /**
@@ -206,6 +276,8 @@ function straightEdgeAxis(labels: Int32Array, w: number, h: number, c: Component
     if (len < minSpan) continue;
     const ux = dx / len;
     const uy = dy / len;
+    // Le dos de la lame est presque parallèle à l'axe de la clé (les côtés de la tête ne le sont pas).
+    if (Math.abs(ux * c.ux + uy * c.uy) < Math.cos((20 * Math.PI) / 180)) continue;
     let count = 0;
     for (let k = 0; k < m; k++) if (Math.abs(-(xs[k] - xs[a]) * uy + (ys[k] - ys[a]) * ux) <= 1) count++;
     if (count > best) {
@@ -244,60 +316,70 @@ export interface KeyFrame {
 }
 
 /**
- * Repère de la clé en forme de croix latine : X sur le dos de la lame (bord rectiligne), orienté
- * vers la pointe ; Y perpendiculaire, croisant X au tiers de la longueur côté tête.
+ * Repère de la clé en forme de croix latine, pour toute clé plate et toute orientation :
+ * X le long de la lame (dos rectiligne, ou axe central pour une clé réversible), orienté vers la
+ * pointe ; Y perpendiculaire, orienté vers les entailles, croisant X à l'épaulement (au tiers de
+ * la longueur côté tête si l'épaulement n'est pas net).
  */
 export function keyFrame(seg: Segmentation): KeyFrame | null {
-  const candidates = seg.components.filter((c) => c.edge);
-  const pool = candidates.length ? candidates : seg.components;
+  // La clé : objet le plus grand parmi ceux qui ont une lame (allongés), sinon le plus grand.
+  const elongated = seg.components.filter((c) => c.edge || c.extent * c.extent > 4 * c.area);
+  const pool = elongated.length ? elongated : seg.components;
   if (!pool.length) return null;
   const c = pool.reduce((a, b) => (b.area > a.area ? b : a));
   const { width: w, labels, scale } = seg;
   const [px, py] = c.edge ?? [c.cx, c.cy];
   let ux = c.ux;
   let uy = c.uy;
+  let pts = project(labels, w, c, px, py, ux, uy);
+  let sMin = Infinity, sMax = -Infinity;
+  for (const [sv] of pts) { sMin = Math.min(sMin, sv); sMax = Math.max(sMax, sv); }
+  let width = widthProfile(pts, sMin, sMax);
+  const nb = width.length;
+  const band = Math.max(1, Math.floor(nb * 0.15));
+  const avg = (a: number, b: number) => { let t = 0; for (let k = a; k < b; k++) t += width[k]; return t / Math.max(1, b - a); };
+  // La tête est l'extrémité la plus large : X est orienté vers l'autre extrémité (la pointe).
+  if (avg(nb - band, nb) > avg(0, band)) {
+    ux = -ux;
+    uy = -uy;
+    pts = pts.map(([sv, tv]) => [-sv, -tv]);
+    [sMin, sMax] = [-sMax, -sMin];
+    width = width.reverse();
+  }
   let nx = -uy;
   let ny = ux;
-  let sMin = Infinity, sMax = -Infinity;
-  const pts: Array<[number, number]> = [];
-  for (let i = 0; i < labels.length; i++) {
-    if (labels[i] !== c.id) continue;
-    const x = i % w;
-    const y = (i - x) / w;
-    const sv = (x - px) * ux + (y - py) * uy;
-    const tv = (x - px) * nx + (y - py) * ny;
-    pts.push([sv, tv]);
-    if (sv < sMin) sMin = sv;
-    if (sv > sMax) sMax = sv;
-  }
-  // La tête est l'extrémité la plus large : X est orienté vers l'autre extrémité (la pointe).
-  const band = (sMax - sMin) * 0.15;
-  const width = (lo: number, hi: number) => {
-    let a = Infinity, b = -Infinity;
-    for (const [sv, tv] of pts) if (sv >= lo && sv <= hi) { a = Math.min(a, tv); b = Math.max(b, tv); }
-    return b - a;
-  };
-  if (width(sMax - band, sMax) > width(sMin, sMin + band)) {
-    ux = -ux; uy = -uy;
-    [sMin, sMax] = [-sMax, -sMin];
-    for (const p of pts) p[0] = -p[0];
-  }
-  nx = -uy;
-  ny = ux;
   // Y positif vers l'intérieur de la clé (du dos de la lame vers les entailles).
   let sumT = 0;
   for (const p of pts) sumT += p[1];
-  if (sumT < 0) {
-    nx = -nx; ny = -ny;
-    for (const p of pts) p[1] = -p[1];
+  if (c.edge && sumT < 0) {
+    nx = -nx;
+    ny = -ny;
+    pts = pts.map(([sv, tv]) => [sv, -tv]);
   }
   let tMin = Infinity, tMax = -Infinity;
   for (const [, tv] of pts) { tMin = Math.min(tMin, tv); tMax = Math.max(tMax, tv); }
-  // Sans bord rectiligne (clé réversible) : X passe par le milieu de la clé.
-  const mid = c.edge ? 0 : (tMin + tMax) / 2;
+  // Sans bord rectiligne (clé réversible) : X passe par le milieu de la lame.
+  let mid = 0;
+  if (!c.edge) {
+    const lo: number[] = [];
+    const hi: number[] = [];
+    const len = sMax - sMin;
+    for (const [sv, tv] of pts) if (sv > sMin + len * 0.55 && sv < sMax - len * 0.05) { lo.push(tv); hi.push(tv); }
+    if (lo.length) mid = (Math.min(...lo) + Math.max(...hi)) / 2;
+  }
   tMin -= mid;
   tMax -= mid;
-  const s0 = sMin + (sMax - sMin) / 3;
+  // Épaulement : en partant de la pointe, première position où la clé s'élargit nettement
+  // par rapport à la lame (largeur médiane de la moitié côté pointe).
+  const bladeWidth = median(Array.from(width.subarray(Math.floor(nb * 0.55), Math.floor(nb * 0.95))));
+  let shoulder = -1;
+  for (let k = Math.floor(nb * 0.9); k >= 2; k--) {
+    if (width[k] > bladeWidth * 1.3 && width[k - 1] > bladeWidth * 1.3 && width[k - 2] > bladeWidth * 1.3) {
+      shoulder = k + 1;
+      break;
+    }
+  }
+  const s0 = shoulder > nb * 0.08 && shoulder < nb * 0.7 ? sMin + shoulder : sMin + (sMax - sMin) / 3;
   const ox = px + s0 * ux + mid * nx;
   const oy = py + s0 * uy + mid * ny;
   return {
