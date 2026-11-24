@@ -24,7 +24,21 @@ niveaux de gris, variance du Laplacien, médian 5×5, réduction INTER_AREA, Can
 | POST | `/api/images/:id/rotate` `{clockwise}` | Rotation de 90° |
 | POST | `/api/images/:id/detect-coin` | Détection automatique de la pièce |
 | POST | `/api/images/:id/analyze` | Rapport qualité + calibration |
+| POST | `/api/images/:id/snap` `{point}` | Repère accroché au contour : droit, d'un bord de la clé à l'autre |
+| GET | `/api/images/:id/cutout` | Clé détourée : PNG à fond transparent |
 | POST | `/api/images/:id/ai-markers` | Repères IA : un segment par entaille de la clé plate (API Claude) |
+
+### Contour de la clé et repères accrochés (sans IA)
+
+Le fond est supprimé automatiquement (`backend/src/analysis/segmentation.ts`) : contours nets (Canny)
+refermés puis remplis — le bord du métal est franc, celui de l'ombre portée est flou — et les zones qui
+touchent le bord de la photo sont écartées. Le dos rectiligne de la lame est trouvé par RANSAC.
+
+Avec **Repères → Accrocher les repères au contour de la clé** (actif par défaut), un clic sur la lame en
+mode « Tracer repère » place un repère perpendiculaire au dos de la lame, du bord haut au bord bas du
+contour, affiné au pixel près sur la photo en pleine résolution. On enchaîne les clics ; Échap termine.
+**Affichage → Afficher la clé détourée** montre la clé sans fond ; **Session → Exporter clé détourée**
+l'enregistre en PNG transparent.
 
 ### Repères IA (API Claude)
 

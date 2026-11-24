@@ -8,6 +8,7 @@ import {
   ParseUUIDPipe,
   Post,
   Query,
+  UnprocessableEntityException,
   StreamableFile,
   UploadedFile,
   UseInterceptors,
@@ -16,6 +17,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { ImageStoreService } from './image-store.service';
 import { ClaudeMarkersService } from './claude-markers.service';
 import { analyze, detectCoin } from './analysis.logic';
+import { snapMarker } from './segmentation';
 import { AiMarkersResult, AnalyzeRequest, AnalyzeResult, DetectCoinResult, ImageInfo, Point } from './analysis.types';
 
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -70,6 +72,21 @@ export class AnalysisController {
   async image(@Param('id', ParseUUIDPipe) id: string, @Query('format') format?: string): Promise<StreamableFile> {
     const fmt = format === 'png' ? 'png' : 'jpeg';
     return new StreamableFile(await this.store.encode(id, fmt), { type: `image/${fmt}` });
+  }
+
+  @Get(':id/cutout')
+  @Header('Cache-Control', 'private, max-age=3600')
+  async cutout(@Param('id', ParseUUIDPipe) id: string): Promise<StreamableFile> {
+    return new StreamableFile(await this.store.cutout(id), { type: 'image/png' });
+  }
+
+  /** Repère accroché au contour : perpendiculaire à la lame, d'un bord du métal à l'autre. */
+  @Post(':id/snap')
+  snap(@Param('id', ParseUUIDPipe) id: string, @Body() body: { point?: unknown }): { segment: [Point, Point] } {
+    if (!isPoint(body?.point)) throw new BadRequestException('point invalide');
+    const res = snapMarker(this.store.segmentation(id), this.store.gray(id), body.point);
+    if (!res) throw new UnprocessableEntityException('Aucun contour de clé sous ce point : cliquez sur la lame.');
+    return { segment: res.segment };
   }
 
   @Post(':id/rotate')

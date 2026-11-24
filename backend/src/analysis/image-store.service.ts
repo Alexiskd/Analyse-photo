@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { randomUUID } from 'node:crypto';
 import sharp from 'sharp';
 import { Gray, glareAndDark, laplacianVariance, rgbToGray } from './vision';
+import { Segmentation, alphaMask, segment } from './segmentation';
 import { GlobalStats } from './analysis.logic';
 import { ImageInfo } from './analysis.types';
 
@@ -20,6 +21,7 @@ interface StoredImage {
   touched: number;
   gray?: Gray;
   stats?: GlobalStats;
+  seg?: Segmentation;
 }
 
 /** Stockage en mémoire des photos décodées (RGB brut), limité aux plus récentes. */
@@ -97,6 +99,29 @@ export class ImageStoreService {
       : pipeline.jpeg({ quality: 92, chromaSubsampling: '4:4:4' }).toBuffer();
   }
 
+  /** Détourage de la clé (calculé une fois par photo). */
+  segmentation(id: string): Segmentation {
+    const image = this.get(id);
+    image.seg ??= segment(image.rgb, image.width, image.height);
+    return image.seg;
+  }
+
+  /** PNG détouré : photo d'origine avec fond transparent (mêmes dimensions, mêmes coordonnées). */
+  async cutout(id: string): Promise<Buffer> {
+    const image = this.get(id);
+    const seg = this.segmentation(id);
+    const alpha = await sharp(Buffer.from(alphaMask(seg)), { raw: { width: seg.width, height: seg.height, channels: 1 } })
+      .resize(image.width, image.height, { fit: 'fill', kernel: 'linear' })
+      .raw()
+      .toBuffer();
+    return sharp(Buffer.from(image.rgb.buffer, image.rgb.byteOffset, image.rgb.length), {
+      raw: { width: image.width, height: image.height, channels: 3 },
+    })
+      .joinChannel(alpha, { raw: { width: image.width, height: image.height, channels: 1 } })
+      .png({ compressionLevel: 6 })
+      .toBuffer();
+  }
+
   /** Rotation de 90° (sens horaire ou antihoraire), même convention que cv2.rotate. */
   rotate(id: string, clockwise: boolean): ImageInfo {
     const image = this.get(id);
@@ -114,7 +139,7 @@ export class ImageStoreService {
       }
     }
     Object.assign(image, { rgb: out, width: h, height: w, version: image.version + 1 });
-    image.gray = image.stats = undefined;
+    image.gray = image.stats = image.seg = undefined;
     return this.info(image);
   }
 
