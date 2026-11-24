@@ -38,13 +38,13 @@ export function AxesDialog({ keyLengthMm, stepMm, hasAxes, lengthLabel, onApply,
         },
       }}
     >
-      <DialogTitle>Axes X,Y — échelle de la clé</DialogTitle>
+      <DialogTitle>Axes X,Y — cran de butée → pointe</DialogTitle>
       <DialogContent>
         <TextField
           autoFocus
           fullWidth
           margin="dense"
-          label={lengthLabel ?? 'Dimension de la clé (tête → pointe)'}
+          label={lengthLabel ?? 'Longueur : cran de butée → pointe'}
           value={length}
           onChange={(e) => setLength(e.target.value)}
           error={length !== '' && !lengthOk}
@@ -60,8 +60,8 @@ export function AxesDialog({ keyLengthMm, stepMm, hasAxes, lengthLabel, onApply,
           slotProps={{ input: { endAdornment: <InputAdornment position="end">mm</InputAdornment> }, htmlInput: { inputMode: 'decimal' } }}
         />
         <DialogContentText variant="body2" sx={{ mt: 1 }}>
-          X suit la lame vers la pointe (dos rectiligne, ou axe central pour une clé réversible) ; Y la croise à
-          l’épaulement (croix latine). Toute clé plate, toute orientation.
+          X suit la lame du cran de butée jusqu’à la pointe (dos rectiligne, ou axe central pour une clé réversible) ;
+          Y la croise au cran de butée. Toute clé plate, toute orientation.
         </DialogContentText>
       </DialogContent>
       <DialogActions>

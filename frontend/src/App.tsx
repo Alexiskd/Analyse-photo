@@ -37,7 +37,6 @@ import FolderOpenIcon from '@mui/icons-material/FolderOpen';
 import ImageIcon from '@mui/icons-material/Image';
 import KeyIcon from '@mui/icons-material/Key';
 import LinearScaleIcon from '@mui/icons-material/LinearScale';
-import StraightenIcon from '@mui/icons-material/Straighten';
 import PaletteIcon from '@mui/icons-material/Palette';
 import MenuIcon from '@mui/icons-material/Menu';
 import OpenWithIcon from '@mui/icons-material/OpenWith';
@@ -398,7 +397,7 @@ export default function App() {
       if (!res.found) {
         // Ébauche introuvable en API et en recherche DOM : l'utilisateur saisit l'échelle (appliquée aux deux faces).
         setLastAxesInput((prev) => ({ ...prev, keyLengthMm: null }));
-        setAxesDialog(true);
+        startScale();
       }
     });
 
@@ -485,7 +484,7 @@ export default function App() {
     if (mode === 'scale') {
       if (!annotationStart) {
         setAnnotationStart(pt);
-        setInfo('Tête placée. Appuyez maintenant sur la pointe de la clé.');
+        setInfo('Cran de butée placé. Appuyez maintenant sur la pointe de la clé.');
         return;
       }
       const head = annotationStart;
@@ -498,9 +497,9 @@ export default function App() {
           setAxesDialog(true);
           const loose = res.snapped.filter((v) => !v).length;
           setInfo(
-            `Échelle cran de butée → pointe : ${res.lengthPx.toFixed(1)} px, accrochée ${res.engine === 'texture' ? 'à la séparation texture métal / fond' : 'au détourage'}, collée au bord bas de la lame.` +
+            `Axes X,Y, cran de butée → pointe : ${res.lengthPx.toFixed(1)} px, accrochée ${res.engine === 'texture' ? 'à la séparation texture métal / fond' : 'au détourage'}, collée au bord bas de la lame.` +
               (loose ? ` ${loose === 2 ? 'Aucune extrémité accrochée' : 'Une extrémité non accrochée'} : appui trop loin de la clé.` : '') +
-              ' Saisissez la longueur réelle de la clé.',
+              ' Saisissez la longueur cran de butée → pointe en mm.',
           );
         } catch (e) {
           setAnnotationStart(null);
@@ -580,20 +579,13 @@ export default function App() {
       }
     });
 
-  const openAxesDialog = () => {
-    if (!image) return;
-    setMode('pan');
-    setAnnotationStart(null);
-    setAxesDialog(true);
-  };
-
   const applyAxes = (keyLengthMm: number, stepMm: number) =>
     image &&
     withBusy(async () => {
       setAxesDialog(false);
       setLastAxesInput({ keyLengthMm, stepMm });
       try {
-        // Échelle posée tête → pointe si elle vient d'être placée, sinon axes existants, sinon repère automatique.
+        // Axes posés cran de butée → pointe s'ils viennent d'être placés, sinon axes existants, sinon repère automatique.
         const frame = scaleFrame ?? axes?.frame ?? toBottomEdge(await api.keyFrame(image));
         setScaleFrame(null);
         const mmPerPx = keyLengthMm / frame.lengthPx;
@@ -606,7 +598,9 @@ export default function App() {
           const snap = faces[other];
           try {
             const f2 = snap.axes?.frame ?? toBottomEdge(await api.keyFrame(snap.image));
-            const mm2 = keyLengthMm / f2.lengthPx;
+            // Même clé sur les deux faces : mm/px de l'autre face = mm/px de celle-ci × (longueur auto ici ÷ longueur auto là-bas).
+            const [autoHere, autoThere] = await Promise.all([api.keyFrame(image), api.keyFrame(snap.image)]);
+            const mm2 = mmPerPx * (autoHere.lengthPx / autoThere.lengthPx);
             const pose2 = await api.pose(snap.image, { mmPerPx: mm2 }).catch(() => null);
             setFaces({ ...faces, [other]: { ...snap, axes: { frame: f2, keyLengthMm, stepMm, mmPerPx: mm2, pose: pose2, unit: 'mm' } } });
           } catch {
@@ -659,7 +653,7 @@ export default function App() {
     setMode('scale');
     setAnnotationStart(null);
     setScaleFrame(null);
-    setInfo('Échelle : appuyez sur le cran de butée (épaulement qui limite l’entrée dans le cylindre), puis sur la pointe ; saisissez ensuite la longueur de lame en mm. Échap pour annuler.');
+    setInfo('Axes X,Y : appuyez sur le cran de butée (épaulement qui limite l’entrée dans le cylindre), puis sur la pointe de la clé ; saisissez ensuite la longueur cran de butée → pointe en mm. Échap pour annuler.');
   };
 
   const removeAxes = () => {
@@ -800,8 +794,7 @@ export default function App() {
     { label: 'Ouvrir recto + verso', short: 'Ouvrir', icon: <AddPhotoAlternateIcon />, onClick: () => photoInput.current?.click(), primary: true, always: true },
     { label: 'Identifier (recto / verso)', short: 'Identifier', icon: <KeyIcon />, onClick: () => setIdentifyOpen(true), primary: true, always: true },
     { label: 'Tracer repère', short: 'Repère', icon: <LinearScaleIcon />, onClick: startAnnotation, primary: true },
-    { label: 'Échelle butée → pointe', short: 'Échelle', icon: <StraightenIcon />, onClick: startScale, primary: true },
-    { label: 'X,Y', short: 'X,Y', icon: <AddIcon />, onClick: openAxesDialog, primary: true },
+    { label: 'X,Y : cran de butée → pointe', short: 'X,Y', icon: <AddIcon />, onClick: startScale, primary: true },
     { label: 'Annuler repère', short: 'Annuler', icon: <UndoIcon />, onClick: undoAnnotation },
     { label: 'Effacer repères', short: 'Effacer', icon: <DeleteSweepIcon />, onClick: clearAnnotations },
     { label: 'Enregistrer image', short: 'Image', icon: <SaveIcon />, onClick: saveAnnotated },
@@ -843,8 +836,7 @@ export default function App() {
       items: [
         { label: 'Accrocher au contour de la clé', checked: snapToEdge, onClick: () => setSnapToEdge(!snapToEdge) },
         { label: 'Supprimer repère(s) sélectionné(s)', icon: <DeleteIcon />, onClick: deleteSelected },
-        { label: 'Axes X,Y : échelle et dimension…', icon: <AddIcon />, onClick: openAxesDialog },
-        { label: 'Échelle : cran de butée puis pointe (mm)', icon: <StraightenIcon />, onClick: startScale },
+        { label: 'Axes X,Y : cran de butée → pointe (mm)', icon: <AddIcon />, onClick: startScale },
         { label: 'Déplacer l’origine des axes', icon: <OpenWithIcon />, onClick: moveAxesOrigin },
       ],
     },
@@ -961,7 +953,7 @@ export default function App() {
           </ToggleButtonGroup>
         )}
         {mode !== 'pan' && (
-          <Chip size="small" color="warning" label={mode === 'manual' ? 'Calibration' : mode === 'origin' ? 'Origine des axes' : mode === 'scale' ? (annotationStart ? 'Échelle : pointe' : 'Échelle : cran de butée') : 'Tracé des repères'} onDelete={stopMode} />
+          <Chip size="small" color="warning" label={mode === 'manual' ? 'Calibration' : mode === 'origin' ? 'Origine des axes' : mode === 'scale' ? (annotationStart ? 'X,Y : pointe' : 'X,Y : cran de butée') : 'Tracé des repères'} onDelete={stopMode} />
         )}
       </Box>
 
@@ -1095,10 +1087,9 @@ export default function App() {
       {identifyOpen && <IdentifyDialog onClose={() => setIdentifyOpen(false)} onApply={(res, recto, verso) => void applyIdentification(res, recto, verso)} />}
       {axesDialog && (
         <AxesDialog
-          keyLengthMm={scaleFrame ? (bladeLengthMm ?? lastAxesInput.keyLengthMm) : (mmAxes?.keyLengthMm ?? lastAxesInput.keyLengthMm)}
+          keyLengthMm={bladeLengthMm ?? mmAxes?.keyLengthMm ?? lastAxesInput.keyLengthMm}
           stepMm={mmAxes?.stepMm ?? lastAxesInput.stepMm}
           hasAxes={!!axes}
-          lengthLabel={scaleFrame ? 'Longueur de lame : cran de butée → pointe' : undefined}
           onApply={(l, st) => void applyAxes(l, st)}
           onRemove={removeAxes}
           onClose={() => {
