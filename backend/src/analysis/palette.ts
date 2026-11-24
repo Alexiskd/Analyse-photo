@@ -31,6 +31,8 @@ export interface Palette {
   /** Part de la bande autour de la clé couverte par l'ombre (%). */
   ombrePart: number;
   message: string;
+  /** Découpage par trois filtres (IA, texture, palette). */
+  filtres?: { used: string[]; agreement: Record<string, number>; rejectedObjects: number; seed: string };
 }
 
 type RGB = [number, number, number];
@@ -148,6 +150,7 @@ export function colorPalette(rgb: Uint8Array, width: number, height: number, seg
     ombrePresente: present,
     ombreSupprimee: removed,
     ombrePart: Math.round(shadowShare * 1000) / 10,
+    filtres: seg.filters,
     message: present
       ? removed
         ? 'Ombre portée à bord net détectée et retirée du détourage.'

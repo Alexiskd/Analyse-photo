@@ -4,8 +4,8 @@
  */
 import { Gray, canny, medianBlur5, resizeArea, rgbToGray, sobel } from './vision';
 import { Point } from './analysis.types';
-import { eraseBackground, morph as morphSq } from './bg-eraser';
-import { textureCut } from './texture';
+import { eraseBackground } from './bg-eraser';
+import { fuseFilters, FilterReport } from './filters';
 
 export interface Component {
   id: number;
@@ -34,6 +34,8 @@ export interface Segmentation {
   shadowMask?: Uint8Array;
   /** Moteur de texture : utilisé ou non, séparation métal / fond, descripteurs discriminants. */
   texture?: { used: boolean; separation: number; discriminants: Array<[string, number]> };
+  /** Trois filtres (IA, texture, palette) : filtres utilisés, accord, objets écartés. */
+  filters?: FilterReport;
 }
 
 export interface ShadowInfo {
@@ -48,6 +50,8 @@ export interface ShadowInfo {
 export interface SegmentOptions {
   /** Retirer l'ombre portée si elle est présente (défaut : true). */
   removeShadow?: boolean;
+  /** Filtre IA : masque (0/1) à la taille de travail (Claude ou rembg). */
+  aiMask?: Uint8Array | null;
 }
 
 const WORK_EDGE = 1200;
@@ -128,26 +132,14 @@ export function segment(rgb: Uint8Array, width: number, height: number, opts: Se
   const grayWork = resizeArea(grayOf(rgb, width, height), scale);
   const channels = workChannels(rgb, width, height, scale);
   const er = eraseBackground(channels, grayWork);
-  // Moteur de texture : apprend la texture du métal et celle du fond sur la photo, puis découpe le métal.
-  const tex = textureCut(channels, grayWork, er.bgAt, er.mask);
-  // Combinaison : la texture décide QUELLES zones sont du métal (elle écarte un fond texturé gardé à tort
-  // par la gomme et rend le métal lisse oublié) ; la gomme garde le bord exact au pixel.
-  //   métal = (gomme ∩ texture élargie de d px) ∪ (texture rétrécie de d px)
-  let mask = er.mask;
-  if (tex) {
-    const { width: w, height: h } = grayWork;
-    // La texture se mesure sur des fenêtres (rayons 2 à 6, lissage 5 × 5) : sa frontière déborde
-    // de quelques pixels, d'où une marge de ≈ 1,2 % de l'image.
-    const d = Math.max(6, Math.round(Math.min(w, h) * 0.012));
-    const wide = morphSq(tex.mask, w, h, d, true);
-    const core = morphSq(tex.mask, w, h, d, false);
-    mask = new Uint8Array(w * h);
-    // Suppression de l'ombre désactivée : l'ombre (fond par sa texture) reste là où la gomme l'a gardée.
-    const keep = opts.removeShadow === false;
-    for (let i = 0; i < mask.length; i++) mask[i] = (er.mask[i] && (keep || wide[i])) || core[i] ? 1 : 0;
-  }
+  // Trois filtres (filters.ts) : IA (si un masque IA est fourni), texture et palette, appris sur l'objet
+  // métal de référence ; les autres objets de la photo sont écartés ; bord exact de la gomme.
+  const fusion = fuseFilters(channels, grayWork, er.bgAt, er.mask, opts.aiMask ?? null, opts.removeShadow === false);
+  const tex = fusion.texture;
+  const mask = fusion.mask;
   const seg = withShadow(mask, rgb, width, height, scale, er.gray, er.edges, opts);
   seg.texture = tex ? { used: true, separation: tex.separation, discriminants: tex.discriminants } : { used: false, separation: 0, discriminants: [] };
+  seg.filters = fusion.report;
   return seg;
 }
 
@@ -158,6 +150,15 @@ export function segment(rgb: Uint8Array, width: number, height: number, opts: Se
 export function segmentFromWorkMask(mask: Uint8Array, rgb: Uint8Array, width: number, height: number, gray: Gray, edges: Uint8Array, opts: SegmentOptions = {}): Segmentation {
   const scale = Math.min(1, WORK_EDGE / Math.max(width, height));
   return withShadow(mask, rgb, width, height, scale, gray, edges, opts);
+}
+
+/** Masque alpha (taille photo, 0-255) → masque 0/1 à la taille de travail (filtre IA). */
+export function alphaToWork(alpha: Uint8Array, width: number, height: number): Uint8Array {
+  const scale = Math.min(1, WORK_EDGE / Math.max(width, height));
+  const small = resizeArea({ data: alpha, width, height }, scale);
+  const m = new Uint8Array(small.data.length);
+  for (let i = 0; i < m.length; i++) m[i] = small.data[i] >= 128 ? 1 : 0;
+  return m;
 }
 
 /** Taille de travail : rapport et image en niveaux de gris réduite. */

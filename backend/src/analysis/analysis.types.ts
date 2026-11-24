@@ -11,6 +11,8 @@ export interface ImageInfo {
   removeShadow?: boolean;
   /** Ombre portée à bord net : présente, retirée (connu une fois le détourage calculé). */
   shadow?: { present: boolean; removed: boolean };
+  /** Découpage par trois filtres (IA, texture, palette) : filtres utilisés, accord (%), objets écartés. */
+  filters?: { used: string[]; agreement: Record<string, number>; rejectedObjects: number; seed: string };
 }
 
 export interface DetectCoinResult {

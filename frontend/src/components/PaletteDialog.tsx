@@ -60,6 +60,12 @@ export function PaletteDialog({ palette, loading, error, removeShadow, onRemoveS
             <Row title="Clé" items={palette.cle} />
             <Row title={`Ombre (${palette.ombrePart.toLocaleString('fr-FR')} % de la bande autour de la clé)`} items={palette.ombre} />
             <Row title="Fond" items={palette.fond} />
+            {palette.filtres && (
+              <Typography variant="body2" sx={{ mb: 1 }}>
+                Découpage par filtres : {palette.filtres.used.map((f) => `${f === 'ia' ? 'IA' : f} (${palette.filtres!.agreement[f] ?? 0} %)`).join(' · ')}
+                {palette.filtres.rejectedObjects > 0 && ` — ${palette.filtres.rejectedObjects} autre(s) objet(s) écarté(s)`}
+              </Typography>
+            )}
             <Typography variant="caption" color="text.secondary">
               {palette.message} Part de chaque teinte dans sa zone ; ×1,00 = luminosité du fond.
             </Typography>

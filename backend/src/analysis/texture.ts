@@ -180,14 +180,18 @@ export function classify(f: TextureFeatures, metal: number[], bg: number[], w: n
   const raw = new Float32Array(n);
   const { dims, data } = f;
   for (let i = 0; i < n; i++) {
-    let s = 0;
+    let s = 0, far = 0;
     for (let k = 0; k < dims; k++) {
       const x = data[i * dims + k];
-      const zm = Math.min(4, Math.abs(x - M.mu[k]) / M.sd[k]);
+      const zmRaw = Math.abs(x - M.mu[k]) / M.sd[k];
+      const zm = Math.min(4, zmRaw);
       const zb = Math.min(4, Math.abs(x - Bk.mu[k]) / Bk.sd[k]);
       s += 0.5 * (zb * zb - zm * zm) + Math.log(Bk.sd[k] / M.sd[k]);
+      far = Math.max(far, zmRaw);
     }
-    raw[i] = s;
+    // Nouveauté : un pixel très loin de la texture du métal sur un descripteur (autre objet : stylo,
+    // carton…) n'est pas du métal, même s'il est encore plus loin du fond.
+    raw[i] = far > 6 ? Math.min(s, -8) : s;
   }
   const score = boxMean(raw, w, h, 2);
   let mask: Uint8Array = new Uint8Array(n);
