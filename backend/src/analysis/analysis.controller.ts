@@ -262,9 +262,9 @@ export class AnalysisController {
    * (tête = 0 → pointe), accroché aux extrémités réelles et collé au bord bas de la clé.
    */
   @Post(':id/scale-ends')
-  scaleEnds(@Param('id', ParseUUIDPipe) id: string, @Body() body: { head?: unknown; tip?: unknown }): ScaleEnds {
+  scaleEnds(@Param('id', ParseUUIDPipe) id: string, @Body() body: { head?: unknown; tip?: unknown; start?: unknown }): ScaleEnds {
     if (!isPoint(body?.head) || !isPoint(body?.tip)) throw new BadRequestException('head et tip attendus : [x, y] en pixels.');
-    const res = this.store.scaleEnds(id, body.head, body.tip);
+    const res = this.store.scaleEnds(id, body.head, body.tip, body?.start === 'butee' ? 'butee' : 'tete');
     if (!res) throw new UnprocessableEntityException('Échelle impossible : clé introuvable, ou tête et pointe trop proches.');
     return res;
   }

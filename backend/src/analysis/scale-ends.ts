@@ -22,7 +22,14 @@ export interface ScaleEnds extends KeyFrame {
  * @param metal masque métal (taille de travail) donné par le moteur de texture à partir de la ligne
  *   tête → pointe cliquée ; sans lui, le détourage de la photo est utilisé.
  */
-export function scaleFromEnds(seg: Segmentation, headTap: Point, tipTap: Point, metal?: Uint8Array | null): ScaleEnds | null {
+export function scaleFromEnds(
+  seg: Segmentation,
+  headTap: Point,
+  tipTap: Point,
+  metal?: Uint8Array | null,
+  /** 'butee' : le 1er appui est le cran de butée (épaulement qui limite l'entrée dans le cylindre). */
+  start: 'tete' | 'butee' = 'tete',
+): ScaleEnds | null {
   const base = keyFrame(seg);
   if (!base && !metal) return null;
   const dx = tipTap[0] - headTap[0];
@@ -55,8 +62,42 @@ export function scaleFromEnds(seg: Segmentation, headTap: Point, tipTap: Point, 
       if (Math.hypot(x / scale - tipTap[0], y / scale - tipTap[1]) <= radius && s > bestTip) { bestTip = s; tipHit = true; }
     }
   }
-  if (headHit) sHead = bestHead;
   if (tipHit) sTip = bestTip;
+  if (start === 'tete') {
+    if (headHit) sHead = bestHead;
+  } else {
+    // Cran de butée : là où la clé s'élargit nettement (épaulement) en venant de la pointe, près de l'appui.
+    const bin = 1 / scale;
+    const s0 = -radius;
+    const nb = Math.max(1, Math.ceil((sTip - s0) / bin) + 1);
+    const lo = new Float64Array(nb).fill(Infinity), hi = new Float64Array(nb).fill(-Infinity);
+    for (const [sv, tv] of pts) {
+      if (sv < s0 || sv > sTip) continue;
+      const k = Math.min(nb - 1, Math.floor((sv - s0) / bin));
+      if (tv < lo[k]) lo[k] = tv;
+      if (tv > hi[k]) hi[k] = tv;
+    }
+    const widthAt = (k: number) => (Number.isFinite(lo[k]) ? hi[k] - lo[k] : 0);
+    // Largeur de la lame : médiane entre l'appui et la pointe (hors 15 % de chaque bout).
+    const ws: number[] = [];
+    for (let k = 0; k < nb; k++) {
+      const sv = s0 + k * bin;
+      if (sv > 0.15 * sTip && sv < 0.85 * sTip && widthAt(k) > 0) ws.push(widthAt(k));
+    }
+    ws.sort((a, b) => a - b);
+    const blade = ws[ws.length >> 1] ?? 0;
+    headHit = false;
+    if (blade > 0) {
+      const kStart = Math.min(nb - 1, Math.floor((radius - s0) / bin));
+      for (let k = kStart; k >= 2; k--) {
+        if (widthAt(k) > 1.25 * blade && widthAt(k - 1) > 1.25 * blade && widthAt(k - 2) > 1.25 * blade) {
+          sHead = s0 + (k + 1) * bin;
+          headHit = true;
+          break;
+        }
+      }
+    }
+  }
   if (sTip - sHead < 10) return null;
 
   // Bord bas : Y minimal de la clé entre la tête et la pointe ; haut : Y maximal.

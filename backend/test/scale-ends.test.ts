@@ -69,3 +69,13 @@ test('échelle tête → pointe : appuis hors de la clé → points saisis conse
   assert.deepEqual(res.snapped, [false, false]);
   assert.ok(Math.abs(res.lengthPx - 380) < 1);
 });
+
+test('échelle cran de butée → pointe : accrochée à l’épaulement (longueur de lame)', () => {
+  const { rgb, w, h, toImg } = rotatedKey(30);
+  const seg = segment(rgb, w, h);
+  // Appui près du cran de butée (épaulement en x = 320 du repère clé), un peu à côté.
+  const res = scaleFromEnds(seg, toImg(335, 50), toImg(1095, 50), null, 'butee');
+  assert.ok(res);
+  assert.deepEqual(res.snapped, [true, true]);
+  assert.ok(Math.abs(res.lengthPx - 800) < 8, `longueur de lame ${res.lengthPx.toFixed(1)} (800 attendu)`);
+});

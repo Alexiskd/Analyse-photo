@@ -14,7 +14,7 @@ interface Props {
   toMm?: ((p: Point) => Point) | null;
 }
 
-/** Tableau des repères — longueurs en micromètres. Un appui sélectionne / désélectionne une ligne. */
+/** Tableau des repères — longueurs en mm (3 décimales). Un appui sélectionne / désélectionne une ligne. */
 export function MeasureTable({ annotations, selected, onSelect, umPerPx, scaleSource, toMm }: Props) {
   const lengthUm = (a: Point, b: Point) => (toMm ? dist(toMm(a), toMm(b)) * 1000 : umPerPx ? dist(a, b) * umPerPx : null);
   if (!annotations.length) {
@@ -36,7 +36,7 @@ export function MeasureTable({ annotations, selected, onSelect, umPerPx, scaleSo
         <TableHead>
           <TableRow>
             <TableCell align="center">Repère</TableCell>
-            <TableCell align="center">Longueur (µm)</TableCell>
+            <TableCell align="center">Longueur (mm)</TableCell>
           </TableRow>
         </TableHead>
         <TableBody>
@@ -44,7 +44,7 @@ export function MeasureTable({ annotations, selected, onSelect, umPerPx, scaleSo
             <TableRow key={i} hover selected={selected.has(i)} onClick={() => toggle(i)} sx={{ cursor: 'pointer' }}>
               <TableCell align="center">{i + 1}</TableCell>
               <TableCell align="center">
-                {lengthUm(a, b) !== null ? Math.round(lengthUm(a, b)!).toLocaleString('fr-FR') : '—'}
+                {lengthUm(a, b) !== null ? (lengthUm(a, b)! / 1000).toLocaleString('fr-FR', { minimumFractionDigits: 3, maximumFractionDigits: 3 }) : '—'}
               </TableCell>
             </TableRow>
           ))}
