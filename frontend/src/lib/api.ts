@@ -1,4 +1,4 @@
-import type { AiMarkersResult, AnalyzeResult, Bitting, Blank, Palette, Calibration, IdentifyResult, KeyFrame, Mat3, Point, Pose, DetectCoinResult, ImageInfo } from '../types';
+import type { AiMarkersResult, AnalyzeResult, Bitting, Blank, ClaudeCutout, NdArray, Palette, Calibration, IdentifyResult, KeyFrame, Mat3, Point, Pose, DetectCoinResult, ImageInfo } from '../types';
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
@@ -58,6 +58,13 @@ export const palette = (img: ImageInfo) => request<Palette>(`/api/images/${img.i
 /** Retrait de l'ombre portée (booléen) : détourage recalculé, nouvelle version de la photo. */
 export const setRemoveShadow = (id: string, remove: boolean) =>
   request<{ image: ImageInfo; palette: Palette }>(`/api/images/${id}/shadow`, json({ remove }));
+
+/** Photo réduite en tableau équivalent numpy JSON ({ shape: [h, w, 3], dtype, data }). */
+export const ndarray = (img: ImageInfo, grid = 64) => request<NdArray>(`/api/images/${img.id}/ndarray?grid=${grid}`);
+
+/** Détourage par l'API Claude (service Django numpy, ou JavaScript) ; reset = revenir au détourage local. */
+export const claudeCutout = (id: string, p: { grid?: number; reset?: boolean } = {}) =>
+  request<ClaudeCutout>(`/api/images/${id}/claude-cutout`, json(p));
 
 export const blankPngUrl = (img: ImageInfo) => `/api/images/${img.id}/blank/png?v=${img.version}`;
 

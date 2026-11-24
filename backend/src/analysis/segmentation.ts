@@ -127,6 +127,21 @@ export function segment(rgb: Uint8Array, width: number, height: number, opts: Se
   return withShadow(mask, rgb, width, height, scale, gray, edges, opts);
 }
 
+/**
+ * Détourage à partir d'un masque déjà calculé à la taille de travail (ex. masque Claude affiné) :
+ * mêmes étapes que segment() ensuite (moteur d'ombre, objets, axe de la lame).
+ */
+export function segmentFromWorkMask(mask: Uint8Array, rgb: Uint8Array, width: number, height: number, gray: Gray, edges: Uint8Array, opts: SegmentOptions = {}): Segmentation {
+  const scale = Math.min(1, WORK_EDGE / Math.max(width, height));
+  return withShadow(mask, rgb, width, height, scale, gray, edges, opts);
+}
+
+/** Taille de travail : rapport et image en niveaux de gris réduite. */
+export function workGray(rgb: Uint8Array, width: number, height: number): { scale: number; gray: Gray } {
+  const scale = Math.min(1, WORK_EDGE / Math.max(width, height));
+  return { scale, gray: resizeArea(grayOf(rgb, width, height), scale) };
+}
+
 /** Ombre portée : détection (toujours), retrait du masque si demandé, puis objets du masque. */
 function withShadow(mask: Uint8Array, rgb: Uint8Array, width: number, height: number, scale: number, gray: Gray, edges: Uint8Array, opts: SegmentOptions): Segmentation {
   const { width: w, height: h } = gray;

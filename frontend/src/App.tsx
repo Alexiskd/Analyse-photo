@@ -618,6 +618,37 @@ export default function App() {
     }
   };
 
+  /** Détourage par l'API Claude : tableau numpy JSON → masque numpy, affiné puis affiché détouré. */
+  const claudeCutout = (reset = false) =>
+    image &&
+    withBusy(async () => {
+      setInfo(reset ? 'Retour au détourage local…' : 'Détourage Claude : envoi du tableau numpy…');
+      try {
+        const res = await api.claudeCutout(image.id, { reset });
+        setImage({ ...res.image, fileName: image.fileName });
+        setShowCutout(!reset);
+        setInfo(
+          reset
+            ? 'Détourage local rétabli.'
+            : `Détourage Claude (${res.engine === 'django' ? 'service Django numpy' : 'JavaScript'}) : tableau ${JSON.stringify(res.input)} → masque ${JSON.stringify(res.mask?.shape)}, affiné au pixel.${res.note ? ' ' + res.note : ''}`,
+        );
+      } catch (e) {
+        setInfo(errorText(e));
+      }
+    });
+
+  const exportNdarray = () =>
+    image &&
+    withBusy(async () => {
+      try {
+        const a = await api.ndarray(image);
+        download(new Blob([JSON.stringify(a)], { type: 'application/json' }), 'image_numpy.json');
+        setInfo(`Tableau numpy ${JSON.stringify(a.shape)} exporté (image_numpy.json).`);
+      } catch (e) {
+        setInfo(errorText(e));
+      }
+    });
+
   const startScale = () => {
     if (!image) return;
     setMode('scale');
@@ -798,6 +829,9 @@ export default function App() {
         { label: 'Afficher original (sans réglages)', checked: showOriginal, onClick: () => setShowOriginal(!showOriginal) },
         { label: 'Afficher la clé détourée', checked: showCutout, onClick: () => setShowCutout(!showCutout) },
         { label: 'Palette couleur et ombre…', icon: <PaletteIcon />, onClick: () => void openPalette() },
+        { label: 'Détourage Claude (tableau numpy)', icon: <AutoAwesomeIcon />, onClick: () => claudeCutout() },
+        { label: 'Revenir au détourage local', onClick: () => claudeCutout(true) },
+        { label: 'Exporter l’image en tableau numpy (JSON)', icon: <FileDownloadIcon />, onClick: exportNdarray },
         { label: 'Vue 3D de la caméra (three.js)', checked: show3d, onClick: () => setShow3d(!show3d) },
         { label: 'Masquer les résultats', checked: hideResults, onClick: () => setHideResults(!hideResults), hint: 'F8' },
         { label: 'Plein écran', checked: fullscreen, onClick: () => toggleFullscreen(), hint: 'F11' },

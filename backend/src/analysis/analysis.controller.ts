@@ -24,6 +24,7 @@ import { Mat3, Pose, estimatePose } from './pose';
 import { KeyFrame, keyFrame, snapMarker } from './segmentation';
 import { ScaleEnds, scaleFromEnds } from './scale-ends';
 import { Palette } from './palette';
+import { NdArray } from './claude-cutout';
 import { AiMarkersResult, AnalyzeRequest, AnalyzeResult, DetectCoinResult, ImageInfo, Point } from './analysis.types';
 
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -129,6 +130,19 @@ export class AnalysisController {
   upload(@UploadedFile() file?: Express.Multer.File, @Body() body: { removeShadow?: string } = {}): Promise<ImageInfo> {
     if (!file?.buffer?.length) throw new BadRequestException('Aucune photo reçue');
     return this.store.add(file.buffer, body?.removeShadow === undefined ? undefined : bool(body.removeShadow));
+  }
+
+  /** Photo réduite en tableau équivalent numpy JSON : { shape: [h, w, 3], dtype: 'uint8', data }. */
+  @Get(':id/ndarray')
+  ndarray(@Param('id', ParseUUIDPipe) id: string, @Query('grid') grid?: string): NdArray {
+    return this.store.ndarray(id, grid ? Number(grid) : undefined);
+  }
+
+  /** Détourage par l'API Claude (tableau numpy → masque numpy), affiné au pixel ; { reset: true } pour l'annuler. */
+  @Post(':id/claude-cutout')
+  claudeCutout(@Param('id', ParseUUIDPipe) id: string, @Body() body: { grid?: unknown; reset?: unknown } = {}) {
+    const grid = typeof body?.grid === 'number' ? body.grid : undefined;
+    return this.store.claudeCutout(id, grid, body?.reset === true);
   }
 
   /** Palette couleur clé / ombre / fond et booléen « ombre présente ». */

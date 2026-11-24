@@ -36,6 +36,8 @@ niveaux de gris, variance du Laplacien, médian 5×5, réduction INTER_AREA, Can
 | GET | `/api/images/:id/blank/png` | Ébauche détourée, recadrée sur la clé (PNG transparent) |
 | POST | `/api/images/:id/ai-markers` | Repères IA : un segment par entaille de la clé plate (API Claude) |
 | POST | `/api/images/:id/scale-ends` | Échelle posée comme un repère : tête et pointe de la clé → axe X collé au bord bas |
+| GET | `/api/images/:id/ndarray?grid=64` | Photo réduite en tableau équivalent numpy JSON `{shape: [h, w, 3], dtype, data}` |
+| POST | `/api/images/:id/claude-cutout` | `{ grid?, reset? }` : détourage par l'API Claude (tableau numpy → masque numpy), affiné au pixel |
 | GET | `/api/images/:id/palette` | Palette couleur clé / ombre / fond, booléens `ombrePresente`, `ombreSupprimee` |
 | POST | `/api/images/:id/shadow` | `{ remove: boolean }` : retire (ou garde) l'ombre portée ; détourage recalculé |
 | GET | `/api/images/:id/bitting` | Code de taille : profondeur et niveau de chaque coupe (sans IA) |
@@ -51,6 +53,20 @@ utilisé si rembg n'est pas configuré ou ne répond pas).
 rembg tourne dans un service séparé (`rembg/Dockerfile`) : sur Render, créer un Web Service Docker avec
 **Root Directory = `rembg`**, puis renseigner `REMBG_URL` sur le service principal.
 Le modèle `isnet-general-use` demande environ 1 Go de RAM : sur l'offre gratuite (512 Mo), utiliser `REMBG_MODEL=u2netp`.
+
+### Détourage par l'API Claude (tableau numpy JSON)
+
+**Affichage → Détourage Claude (tableau numpy)** :
+1. La photo est réduite (côté long ≤ 64 px, 96 au plus), puis écrite en tableau équivalent numpy `uint8` `[h, w, 3]` en JSON (`{shape, dtype, data}`, comme `ndarray.tolist()`).
+   La photo entière, avec ses millions de pixels, ne tiendrait pas dans une requête.
+2. Claude (`CLAUDE_API_KEY`) renvoie le masque `[h, w]` (1 = clé, 0 = fond et ombre) en JSON.
+3. Le masque est agrandi : l'intérieur est gardé, la bordure est affinée au pixel par la gomme locale. Le détourage est ensuite affiché.
+
+Deux moteurs, avec le même résultat :
+- le **service Django** (`django-cutout/`, vrai numpy), si `DJANGO_CUTOUT_URL` est défini ;
+- sinon le calcul en **JavaScript** dans le serveur NestJS (`claude-cutout.ts`).
+
+**Revenir au détourage local** annule le détourage Claude. **Exporter l'image en tableau numpy (JSON)** télécharge `image_numpy.json`.
 
 ### Contour de la clé et repères accrochés (sans IA)
 
@@ -224,6 +240,7 @@ Variables d'environnement du serveur :
 | `MAX_IMAGE_EDGE` | 3000 | Côté le plus long conservé ; les photos plus grandes sont réduites à l'ouverture |
 | `MAX_IMAGES` | 12 | Nombre de photos gardées en mémoire |
 | `REMOVE_SHADOW` | 1 | 0 = garder l'ombre portée dans le détourage (sinon retirée si présente) |
+| `DJANGO_CUTOUT_URL` | — | Adresse du service Django de détourage Claude (sinon calcul en JavaScript) |
 | `MAX_STORE_MB` | 120 | Budget mémoire des photos ; les plus anciennes sont retirées au-delà |
 | `REMBG_URL` | — | Adresse du service rembg (ex. `https://analyse-photo-rembg.onrender.com`) ; vide = détourage local |
 | `REMBG_MODEL` | `isnet-general-use` | Modèle rembg (`u2netp` pour 512 Mo de RAM, `birefnet-general` pour la meilleure qualité) |
