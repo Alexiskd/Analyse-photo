@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import sharp from 'sharp';
 import { Gray, glareAndDark, laplacianVariance, rgbToGray } from './vision';
 import { Segmentation, alphaMask, segment, segmentFromAlpha } from './segmentation';
+import { Palette, colorPalette } from './palette';
 import { removeBackground, rotateMask } from './background-removal';
 import { GlobalStats } from './analysis.logic';
 import { ImageInfo } from './analysis.types';
@@ -25,6 +26,9 @@ interface StoredImage {
   seg?: Segmentation;
   /** Masque alpha IA (rembg), aux dimensions de la photo ; absent = détourage local. */
   alpha?: Uint8Array;
+  /** Retirer l'ombre portée du détourage si elle est présente (booléen, défaut : true). */
+  removeShadow: boolean;
+  palette?: Palette;
 }
 
 /** Stockage en mémoire des photos décodées (RGB brut), limité aux plus récentes. */
@@ -37,7 +41,7 @@ export class ImageStoreService {
   /** Budget mémoire total des photos stockées (RGB + niveaux de gris). */
   private readonly maxBytes = Number(process.env.MAX_STORE_MB ?? 120) * 1024 * 1024;
 
-  async add(buffer: Buffer): Promise<ImageInfo> {
+  async add(buffer: Buffer, removeShadow = process.env.REMOVE_SHADOW !== '0'): Promise<ImageInfo> {
     let decoded: { data: Buffer; info: sharp.OutputInfo };
     try {
       // rotate() sans argument applique l'orientation EXIF, comme cv2.imdecode(IMREAD_COLOR).
@@ -59,6 +63,7 @@ export class ImageStoreService {
       height: decoded.info.height,
       version: 1,
       touched: Date.now(),
+      removeShadow,
     };
     // Arrière-plan retiré automatiquement dès le chargement (rembg, comme remove.bg).
     image.alpha = (await removeBackground(image.rgb, image.width, image.height)) ?? undefined;
@@ -81,6 +86,8 @@ export class ImageStoreService {
       height: image.height,
       version: image.version,
       background: image.alpha ? 'removed-ai' : 'local',
+      removeShadow: image.removeShadow,
+      shadow: image.seg?.shadow ? { present: image.seg.shadow.present, removed: image.seg.shadow.removed } : undefined,
     };
   }
 
@@ -114,11 +121,31 @@ export class ImageStoreService {
   segmentation(id: string): Segmentation {
     const image = this.get(id);
     if (!image.seg && image.alpha) {
-      const ai = segmentFromAlpha(image.alpha, image.width, image.height);
+      const ai = segmentFromAlpha(image.alpha, image.width, image.height, image.rgb, { removeShadow: image.removeShadow });
       if (ai.components.length) image.seg = ai;
     }
-    image.seg ??= segment(image.rgb, image.width, image.height);
+    image.seg ??= segment(image.rgb, image.width, image.height, { removeShadow: image.removeShadow });
     return image.seg;
+  }
+
+  /** Palette couleur clé / ombre / fond et booléen « ombre présente » (calculée une fois par photo). */
+  palette(id: string): Palette {
+    const image = this.get(id);
+    image.palette ??= colorPalette(image.rgb, image.width, image.height, this.segmentation(id));
+    return image.palette;
+  }
+
+  /** Active ou désactive le retrait de l'ombre : le détourage est recalculé. */
+  setRemoveShadow(id: string, remove: boolean): ImageInfo {
+    const image = this.get(id);
+    if (image.removeShadow !== remove) {
+      image.removeShadow = remove;
+      image.seg = image.palette = undefined;
+      // Nouveau détourage : nouvelle version (le PNG détouré et les repères calculés sont relus).
+      image.version++;
+    }
+    this.segmentation(id);
+    return this.info(image);
   }
 
   /** PNG détouré : photo d'origine avec fond transparent (mêmes dimensions, mêmes coordonnées). */
@@ -127,7 +154,7 @@ export class ImageStoreService {
     const seg = this.segmentation(id);
     // Masque IA : bords adoucis comme remove.bg ; sinon masque local (0/255) agrandi.
     const alpha = image.alpha
-      ? Buffer.from(image.alpha.buffer, image.alpha.byteOffset, image.alpha.length)
+      ? shadowFreeAlpha(image.alpha, image.width, image.height, seg)
       : await sharp(Buffer.from(alphaMask(seg)), { raw: { width: seg.width, height: seg.height, channels: 1 } })
       .resize(image.width, image.height, { fit: 'fill', kernel: 'linear' })
       .extractChannel(0) // sharp renvoie sinon 3 canaux : le masque alpha doit n'en avoir qu'un
@@ -169,7 +196,7 @@ export class ImageStoreService {
     }
     const alpha = image.alpha ? rotateMask(image.alpha, w, h, clockwise) : undefined;
     Object.assign(image, { rgb: out, width: h, height: w, version: image.version + 1, alpha });
-    image.gray = image.stats = image.seg = undefined;
+    image.gray = image.stats = image.seg = image.palette = undefined;
     return this.info(image);
   }
 
@@ -188,4 +215,21 @@ export class ImageStoreService {
       this.images.delete(oldest.id);
     }
   }
+}
+
+/**
+ * Masque alpha IA sans l'ombre portée : les pixels d'ombre trouvés par le moteur (taille de travail)
+ * sont rendus transparents, si le retrait de l'ombre est actif.
+ */
+function shadowFreeAlpha(alpha: Uint8Array, width: number, height: number, seg: Segmentation): Buffer {
+  const out = Buffer.from(alpha);
+  const mask = seg.shadowMask;
+  if (!seg.shadow?.removed || !mask) return out;
+  for (let y = 0; y < height; y++) {
+    const wy = Math.min(seg.height - 1, Math.floor(y * seg.scale));
+    for (let x = 0; x < width; x++) {
+      if (mask[wy * seg.width + Math.min(seg.width - 1, Math.floor(x * seg.scale))]) out[y * width + x] = 0;
+    }
+  }
+  return out;
 }

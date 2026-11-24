@@ -26,6 +26,24 @@ export interface Segmentation {
   /** 0 = fond, sinon numéro de composante (objet). */
   labels: Int32Array;
   components: Component[];
+  /** Ombre portée détectée dans le détourage (bord net) : présence et retrait. */
+  shadow?: ShadowInfo;
+  /** Pixels d'ombre (taille de travail) détectés dans le détourage ; retirés si shadow.removed. */
+  shadowMask?: Uint8Array;
+}
+
+export interface ShadowInfo {
+  /** Ombre à bord net trouvée dans le détourage. */
+  present: boolean;
+  /** Ombre retirée du détourage (option removeShadow, vraie par défaut). */
+  removed: boolean;
+  /** Surface de l'ombre trouvée, en pixels de la photo originale. */
+  areaPx: number;
+}
+
+export interface SegmentOptions {
+  /** Retirer l'ombre portée si elle est présente (défaut : true). */
+  removeShadow?: boolean;
 }
 
 const WORK_EDGE = 1200;
@@ -99,7 +117,7 @@ function label(mask: Uint8Array, w: number, h: number, value: number, eight: boo
   return { labels, areas, touchesBorder };
 }
 
-export function segment(rgb: Uint8Array, width: number, height: number): Segmentation {
+export function segment(rgb: Uint8Array, width: number, height: number, opts: SegmentOptions = {}): Segmentation {
   const scale = Math.min(1, WORK_EDGE / Math.max(width, height));
 
   // Contours nets (Canny) : le bord du métal est franc, celui de l'ombre portée est flou.
@@ -124,16 +142,33 @@ export function segment(rgb: Uint8Array, width: number, height: number): Segment
   mask = morph(morph(mask, w, h, 1, false), w, h, 1, true);
   // Ombre portée à bord net (lumière ponctuelle) : Canny voit son bord, le remplissage l'a donc
   // rattachée à la clé. On la retire en partant de l'extérieur.
-  mask = peelCastShadow(mask, rgb, width, height, scale, gray, edges);
-  mask = morph(morph(mask, w, h, 1, false), w, h, 1, true);
-  return fromMask(mask, w, h, scale);
+  return withShadow(mask, rgb, width, height, scale, gray, edges, opts);
+}
+
+/** Ombre portée : détection (toujours), retrait du masque si demandé, puis objets du masque. */
+function withShadow(mask: Uint8Array, rgb: Uint8Array, width: number, height: number, scale: number, gray: Gray, edges: Uint8Array, opts: SegmentOptions): Segmentation {
+  const { width: w, height: h } = gray;
+  const removedPx = peelCastShadow(mask, rgb, width, height, scale, gray, edges);
+  const remove = opts.removeShadow !== false;
+  let area = 0;
+  if (removedPx) for (let i = 0; i < removedPx.length; i++) area += removedPx[i];
+  let m = mask;
+  if (removedPx && remove) {
+    m = new Uint8Array(mask.length);
+    for (let i = 0; i < m.length; i++) m[i] = mask[i] && !removedPx[i] ? 1 : 0;
+    m = morph(morph(m, w, h, 1, false), w, h, 1, true);
+  }
+  const seg = fromMask(m, w, h, scale);
+  seg.shadow = { present: area > 0, removed: area > 0 && remove, areaPx: Math.round(area / (scale * scale)) };
+  if (removedPx) seg.shadowMask = removedPx;
+  return seg;
 }
 
 /**
  * Détourage à partir d'un masque alpha calculé par IA (rembg, voir background-removal.ts),
  * aux dimensions de la photo. Même résultat que segment() : composantes, axe de la lame, dos rectiligne.
  */
-export function segmentFromAlpha(alpha: Uint8Array, width: number, height: number): Segmentation {
+export function segmentFromAlpha(alpha: Uint8Array, width: number, height: number, rgb?: Uint8Array, opts: SegmentOptions = {}): Segmentation {
   const scale = Math.min(1, WORK_EDGE / Math.max(width, height));
   const small = resizeArea({ data: alpha, width, height }, scale);
   const w = small.width;
@@ -142,7 +177,11 @@ export function segmentFromAlpha(alpha: Uint8Array, width: number, height: numbe
   for (let i = 0; i < mask.length; i++) mask[i] = small.data[i] >= 128 ? 1 : 0;
   // Ouverture : retire les pixels isolés laissés par le modèle.
   mask = morph(morph(mask, w, h, 1, false), w, h, 1, true);
-  return fromMask(mask, w, h, scale);
+  if (!rgb) return fromMask(mask, w, h, scale);
+  // Le modèle IA garde souvent l'ombre portée avec l'objet : même moteur d'ombre que le détourage local.
+  const gray = medianBlur5(resizeArea(grayOf(rgb, width, height), scale));
+  const edges = canny(gray, EDGE_LOW, EDGE_HIGH, sobel(gray));
+  return withShadow(mask, rgb, width, height, scale, gray, edges, opts);
 }
 
 /** Objets du masque (taille de travail) : composantes assez grandes, axe principal, dos de la lame. */
@@ -202,7 +241,7 @@ function fromMask(mask: Uint8Array, w: number, h: number, scale: number): Segmen
 }
 
 /** Somme sur la fenêtre carrée de rayon r (image intégrale, bords tronqués). */
-function boxSum(src: Float64Array, w: number, h: number, r: number): Float64Array {
+export function boxSum(src: Float64Array, w: number, h: number, r: number): Float64Array {
   const I = new Float64Array((w + 1) * (h + 1));
   for (let y = 0; y < h; y++) {
     let row = 0;
@@ -229,17 +268,11 @@ function boxSum(src: Float64Array, w: number, h: number, r: number): Float64Arra
  * L'ombre est retirée par propagation depuis le bord extérieur du masque, à travers des pixels d'ombre
  * qui ne sont pas des contours nets, sur une profondeur limitée : la clé elle-même n'est jamais atteinte.
  */
-function peelCastShadow(mask: Uint8Array, rgb: Uint8Array, width: number, height: number, scale: number, gray: Gray, edges: Uint8Array): Uint8Array {
+function peelCastShadow(mask: Uint8Array, rgb: Uint8Array, width: number, height: number, scale: number, gray: Gray, edges: Uint8Array): Uint8Array | null {
   const { width: w, height: h, data: g } = gray;
   const n = w * h;
-  if (!mask.some(Boolean)) return mask;
-  // Canaux couleur à la taille de travail.
-  const chan = (c: number) => {
-    const d = new Uint8Array(width * height);
-    for (let i = 0; i < d.length; i++) d[i] = rgb[i * 3 + c];
-    return resizeArea({ data: d, width, height }, scale).data;
-  };
-  const R = chan(0), G = chan(1), B = chan(2);
+  if (!mask.some(Boolean)) return null;
+  const [R, G, B] = workChannels(rgb, width, height, scale);
   // Fond local (moyenne des pixels hors masque dans une large fenêtre), par canal et en gris.
   const rb = Math.max(8, Math.round(Math.min(w, h) * 0.06));
   const out = new Float64Array(n), gv = new Float64Array(n), rv = new Float64Array(n), grv = new Float64Array(n), bv = new Float64Array(n);
@@ -267,7 +300,8 @@ function peelCastShadow(mask: Uint8Array, rgb: Uint8Array, width: number, height
     const sum = R[i] + G[i] + B[i] + 1;
     const bsum = (bgR[i] + bgGr[i] + bgB[i]) / k + 1;
     const dc = Math.abs(R[i] / sum - bgR[i] / k / bsum) + Math.abs(G[i] / sum - bgGr[i] / k / bsum) + Math.abs(B[i] / sum - bgB[i] / k / bsum);
-    if (dc > 0.04) return false;
+    // 0,05 : sur photo réelle, l'ombre collée au nickel prend un reflet chaud (écart ≈ 0,045).
+    if (dc > 0.05) return false;
     const m = s1[i] / c2[i];
     const sd = Math.sqrt(Math.max(0, s2[i] / c2[i] - m * m));
     return sd < 2.5;
@@ -338,12 +372,22 @@ function peelCastShadow(mask: Uint8Array, rgb: Uint8Array, width: number, height
     if (onKey < 0.4 * onBg || onBg < 0.4 * onKey) continue;
     for (const i of members) removed[i] = 1;
   }
-  if (!removed.some(Boolean)) return mask;
+  if (!removed.some(Boolean)) return null;
   // Liseré restant entre l'ombre retirée et le fond (bord de l'ombre) : retiré aussi.
   const nearRemoved = morph(removed, w, h, 3, true);
   const res = new Uint8Array(n);
-  for (let i = 0; i < n; i++) res[i] = mask[i] && !removed[i] && !(dist[i] <= 3 && nearRemoved[i]) ? 1 : 0;
+  for (let i = 0; i < n; i++) res[i] = mask[i] && (removed[i] || (dist[i] <= 3 && nearRemoved[i])) ? 1 : 0;
   return res;
+}
+
+/** Canaux R, G, B de la photo à la taille de travail. */
+export function workChannels(rgb: Uint8Array, width: number, height: number, scale: number): [Uint8Array, Uint8Array, Uint8Array] {
+  const chan = (c: number) => {
+    const d = new Uint8Array(width * height);
+    for (let i = 0; i < d.length; i++) d[i] = rgb[i * 3 + c];
+    return resizeArea({ data: d, width, height }, scale).data;
+  };
+  return [chan(0), chan(1), chan(2)];
 }
 
 /** Projections (s le long de u, t le long de la normale) des pixels d'une composante. */
