@@ -7,6 +7,10 @@ export interface ImageInfo {
   version: number;
   /** Arrière-plan : retiré par IA (rembg) dès le chargement, ou détourage local sans IA. */
   background?: 'removed-ai' | 'local';
+  /** Retrait de l'ombre portée demandé (booléen). */
+  removeShadow?: boolean;
+  /** Ombre portée à bord net : présente, retirée (connu une fois le détourage calculé). */
+  shadow?: { present: boolean; removed: boolean };
 }
 
 export interface DetectCoinResult {

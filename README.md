@@ -36,6 +36,8 @@ niveaux de gris, variance du Laplacien, médian 5×5, réduction INTER_AREA, Can
 | GET | `/api/images/:id/blank/png` | Ébauche détourée, recadrée sur la clé (PNG transparent) |
 | POST | `/api/images/:id/ai-markers` | Repères IA : un segment par entaille de la clé plate (API Claude) |
 | POST | `/api/images/:id/scale-ends` | Échelle posée comme un repère : tête et pointe de la clé → axe X collé au bord bas |
+| GET | `/api/images/:id/palette` | Palette couleur clé / ombre / fond, booléens `ombrePresente`, `ombreSupprimee` |
+| POST | `/api/images/:id/shadow` | `{ remove: boolean }` : retire (ou garde) l'ombre portée ; détourage recalculé |
 | GET | `/api/images/:id/bitting` | Code de taille : profondeur et niveau de chaque coupe (sans IA) |
 
 ### Suppression automatique de l'arrière-plan (rembg)
@@ -55,6 +57,12 @@ Le modèle `isnet-general-use` demande environ 1 Go de RAM : sur l'offre gratuit
 Le fond est supprimé automatiquement (`backend/src/analysis/segmentation.ts`) : contours nets (Canny)
 refermés puis remplis — le bord du métal est franc, celui de l'ombre portée est flou — et les zones qui
 touchent le bord de la photo sont écartées. Le dos rectiligne de la lame est trouvé par RANSAC.
+
+**Moteur d'ombre et palette** : le moteur s'applique aux deux détourages, le local (sans IA) et celui de rembg, qui garde souvent l'ombre avec l'objet.
+Il donne un booléen `ombrePresente`. Si l'ombre est présente et que l'option `removeShadow` est active (par défaut), il la retire du détourage et du PNG détouré.
+L'option se règle à l'envoi (`removeShadow=false` dans le formulaire), avec `POST /api/images/:id/shadow`, ou par défaut avec `REMOVE_SHADOW=0`.
+`GET /api/images/:id/palette` renvoie 6 teintes de clé, 3 d'ombre et 3 de fond (k-moyennes), chacune avec sa part, sa luminosité rapportée au fond et sa chromaticité.
+Dans l'interface : **Affichage → Palette couleur et ombre…**, avec l'interrupteur « Supprimer l'ombre si présente ».
 
 **Ombre portée à bord net** (flash, lampe ponctuelle) : son contour est franc, elle est donc d'abord rattachée à
 la clé. Elle est ensuite retirée en partant de l'extérieur. Un pixel est classé comme ombre s'il est plus sombre que le fond local (rapport de 0,25 à 0,92),
@@ -207,6 +215,7 @@ Variables d'environnement du serveur :
 |---|---|---|
 | `MAX_IMAGE_EDGE` | 3000 | Côté le plus long conservé ; les photos plus grandes sont réduites à l'ouverture |
 | `MAX_IMAGES` | 12 | Nombre de photos gardées en mémoire |
+| `REMOVE_SHADOW` | 1 | 0 = garder l'ombre portée dans le détourage (sinon retirée si présente) |
 | `MAX_STORE_MB` | 120 | Budget mémoire des photos ; les plus anciennes sont retirées au-delà |
 | `REMBG_URL` | — | Adresse du service rembg (ex. `https://analyse-photo-rembg.onrender.com`) ; vide = détourage local |
 | `REMBG_MODEL` | `isnet-general-use` | Modèle rembg (`u2netp` pour 512 Mo de RAM, `birefnet-general` pour la meilleure qualité) |

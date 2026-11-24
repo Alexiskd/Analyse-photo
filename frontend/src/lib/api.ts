@@ -1,4 +1,4 @@
-import type { AiMarkersResult, AnalyzeResult, Bitting, Blank, Calibration, IdentifyResult, KeyFrame, Mat3, Point, Pose, DetectCoinResult, ImageInfo } from '../types';
+import type { AiMarkersResult, AnalyzeResult, Bitting, Blank, Palette, Calibration, IdentifyResult, KeyFrame, Mat3, Point, Pose, DetectCoinResult, ImageInfo } from '../types';
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
@@ -51,6 +51,13 @@ export function bitting(img: ImageInfo, p: { mmPerPx?: number | null; depthStepM
   if (p.depthStepMm && p.stepSource) q.set('stepSource', p.stepSource);
   return request<Bitting>(`/api/images/${img.id}/bitting?${q}`);
 }
+
+/** Palette couleur clé / ombre / fond et booléen « ombre présente ». */
+export const palette = (img: ImageInfo) => request<Palette>(`/api/images/${img.id}/palette?v=${img.version}`);
+
+/** Retrait de l'ombre portée (booléen) : détourage recalculé, nouvelle version de la photo. */
+export const setRemoveShadow = (id: string, remove: boolean) =>
+  request<{ image: ImageInfo; palette: Palette }>(`/api/images/${id}/shadow`, json({ remove }));
 
 export const blankPngUrl = (img: ImageInfo) => `/api/images/${img.id}/blank/png?v=${img.version}`;
 

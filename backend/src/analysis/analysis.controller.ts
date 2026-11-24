@@ -23,6 +23,7 @@ import { AutoScale, MeasureOptions, autoScale, measure } from './measure';
 import { Mat3, Pose, estimatePose } from './pose';
 import { KeyFrame, keyFrame, snapMarker } from './segmentation';
 import { ScaleEnds, scaleFromEnds } from './scale-ends';
+import { Palette } from './palette';
 import { AiMarkersResult, AnalyzeRequest, AnalyzeResult, DetectCoinResult, ImageInfo, Point } from './analysis.types';
 
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -36,6 +37,8 @@ function options(mmPerPx?: unknown, keyLengthMm?: unknown): MeasureOptions {
   const num = (v: unknown) => (v === undefined || v === null || v === '' ? undefined : Number(String(v).replace(',', '.')));
   return { mmPerPx: num(mmPerPx), keyLengthMm: num(keyLengthMm) };
 }
+
+const bool = (v: string) => !/^(false|0|non|no|off)$/i.test(v.trim());
 
 const isPoint = (p: unknown): p is Point => Array.isArray(p) && p.length === 2 && isNum(p[0]) && isNum(p[1]);
 
@@ -123,9 +126,23 @@ export class AnalysisController {
 
   @Post()
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 80 * 1024 * 1024 } }))
-  upload(@UploadedFile() file?: Express.Multer.File): Promise<ImageInfo> {
+  upload(@UploadedFile() file?: Express.Multer.File, @Body() body: { removeShadow?: string } = {}): Promise<ImageInfo> {
     if (!file?.buffer?.length) throw new BadRequestException('Aucune photo reçue');
-    return this.store.add(file.buffer);
+    return this.store.add(file.buffer, body?.removeShadow === undefined ? undefined : bool(body.removeShadow));
+  }
+
+  /** Palette couleur clé / ombre / fond et booléen « ombre présente ». */
+  @Get(':id/palette')
+  palette(@Param('id', ParseUUIDPipe) id: string): Palette {
+    return this.store.palette(id);
+  }
+
+  /** Retrait de l'ombre portée (booléen) : le détourage est recalculé ; renvoie la nouvelle palette. */
+  @Post(':id/shadow')
+  shadow(@Param('id', ParseUUIDPipe) id: string, @Body() body: { remove?: unknown }): { image: ImageInfo; palette: Palette } {
+    if (typeof body?.remove !== 'boolean') throw new BadRequestException('remove (booléen) attendu.');
+    const image = this.store.setRemoveShadow(id, body.remove);
+    return { image, palette: this.store.palette(id) };
   }
 
   @Get(':id')

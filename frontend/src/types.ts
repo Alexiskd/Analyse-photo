@@ -8,6 +8,9 @@ export interface ImageInfo {
   version: number;
   /** Arrière-plan : retiré par IA (rembg) dès le chargement, ou détourage local sans IA. */
   background?: 'removed-ai' | 'local';
+  /** Retrait de l'ombre portée demandé (booléen). */
+  removeShadow?: boolean;
+  shadow?: { present: boolean; removed: boolean };
 }
 
 export interface LoadedImage extends ImageInfo {
@@ -218,5 +221,26 @@ export interface Bitting {
   stepSource: 'catalogue' | 'client' | 'estime';
   levels: 'absolus' | 'relatifs';
   confidence: number;
+  message: string;
+}
+
+/** Teinte de la palette (GET /api/images/:id/palette). */
+export interface Swatch {
+  hex: string;
+  rgb: [number, number, number];
+  part: number;
+  ratio: number;
+  chroma: [number, number, number];
+}
+
+/** Palette couleur clé / ombre / fond et booléens d'ombre. */
+export interface Palette {
+  cle: Swatch[];
+  ombre: Swatch[];
+  fond: Swatch[];
+  fondMoyen: string;
+  ombrePresente: boolean;
+  ombreSupprimee: boolean;
+  ombrePart: number;
   message: string;
 }

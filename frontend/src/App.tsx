@@ -39,6 +39,7 @@ import ImageIcon from '@mui/icons-material/Image';
 import KeyIcon from '@mui/icons-material/Key';
 import LinearScaleIcon from '@mui/icons-material/LinearScale';
 import StraightenIcon from '@mui/icons-material/Straighten';
+import PaletteIcon from '@mui/icons-material/Palette';
 import MenuIcon from '@mui/icons-material/Menu';
 import OpenWithIcon from '@mui/icons-material/OpenWith';
 import RotateLeftIcon from '@mui/icons-material/RotateLeft';
@@ -55,6 +56,7 @@ import { Viewer } from './components/Viewer';
 import { ImageSettings } from './components/ImageSettings';
 import { MeasureTable } from './components/MeasureTable';
 import { BittingCard } from './components/BittingCard';
+import { PaletteDialog } from './components/PaletteDialog';
 import { AxesDialog } from './components/AxesDialog';
 import { IdentifyDialog } from './components/IdentifyDialog';
 import { Pose3DView } from './components/Pose3DView';
@@ -64,6 +66,7 @@ import {
   type AiMarkersResult,
   type Axes,
   type Bitting,
+  type Palette,
   type Calibration,
   type IdentifyResult,
   type KeyFrame,
@@ -99,6 +102,11 @@ export default function App() {
   const [cutout, setCutout] = useState<ImageBitmap | null>(null);
   const [axes, setAxes] = useState<Axes | null>(null);
   const [axesDialog, setAxesDialog] = useState(false);
+  // Palette couleur (clé / ombre / fond) et suppression de l'ombre (booléen).
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [palette, setPalette] = useState<Palette | null>(null);
+  const [paletteBusy, setPaletteBusy] = useState(false);
+  const [paletteError, setPaletteError] = useState<string | null>(null);
   // Échelle posée par l'utilisateur (tête → pointe), en attente de la longueur saisie.
   const [scaleFrame, setScaleFrame] = useState<KeyFrame | null>(null);
   // Code de taille (profondeur de chaque coupe) et pas de profondeur du fabricant (catalogue ou saisi).
@@ -580,6 +588,36 @@ export default function App() {
       }
     });
 
+  const openPalette = async () => {
+    if (!image) return;
+    setPaletteOpen(true);
+    setPaletteBusy(true);
+    setPaletteError(null);
+    try {
+      setPalette(await api.palette(image));
+    } catch (e) {
+      setPaletteError(errorText(e));
+    } finally {
+      setPaletteBusy(false);
+    }
+  };
+
+  const toggleRemoveShadow = async (remove: boolean) => {
+    if (!image) return;
+    setPaletteBusy(true);
+    setPaletteError(null);
+    try {
+      const res = await api.setRemoveShadow(image.id, remove);
+      setImage({ ...res.image, fileName: image.fileName });
+      setPalette(res.palette);
+      setInfo(remove ? 'Ombre retirée du détourage si présente.' : 'Ombre conservée dans le détourage.');
+    } catch (e) {
+      setPaletteError(errorText(e));
+    } finally {
+      setPaletteBusy(false);
+    }
+  };
+
   const startScale = () => {
     if (!image) return;
     setMode('scale');
@@ -759,6 +797,7 @@ export default function App() {
         { label: 'Réglages image', icon: <TuneIcon />, onClick: () => setSettingsOpen(true) },
         { label: 'Afficher original (sans réglages)', checked: showOriginal, onClick: () => setShowOriginal(!showOriginal) },
         { label: 'Afficher la clé détourée', checked: showCutout, onClick: () => setShowCutout(!showCutout) },
+        { label: 'Palette couleur et ombre…', icon: <PaletteIcon />, onClick: () => void openPalette() },
         { label: 'Vue 3D de la caméra (three.js)', checked: show3d, onClick: () => setShow3d(!show3d) },
         { label: 'Masquer les résultats', checked: hideResults, onClick: () => setHideResults(!hideResults), hint: 'F8' },
         { label: 'Plein écran', checked: fullscreen, onClick: () => toggleFullscreen(), hint: 'F11' },
@@ -980,6 +1019,16 @@ export default function App() {
             setAxesDialog(false);
             setScaleFrame(null);
           }}
+        />
+      )}
+      {paletteOpen && (
+        <PaletteDialog
+          palette={palette}
+          loading={paletteBusy}
+          error={paletteError}
+          removeShadow={image?.removeShadow !== false}
+          onRemoveShadow={(v) => void toggleRemoveShadow(v)}
+          onClose={() => setPaletteOpen(false)}
         />
       )}
       {settingsOpen && (
