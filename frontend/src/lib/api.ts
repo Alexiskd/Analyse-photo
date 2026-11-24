@@ -1,0 +1,51 @@
+import type { AnalyzeResult, Calibration, DetectCoinResult, ImageInfo } from '../types';
+
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, init);
+  if (!res.ok) {
+    let message = `Erreur ${res.status}`;
+    try {
+      const body = await res.json();
+      if (body?.message) message = Array.isArray(body.message) ? body.message.join(', ') : body.message;
+    } catch {
+      /* corps non JSON */
+    }
+    throw new Error(message);
+  }
+  return res.json() as Promise<T>;
+}
+
+const json = (body: unknown): RequestInit => ({
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+});
+
+export const imageUrl = (img: ImageInfo) => `/api/images/${img.id}?v=${img.version}`;
+
+export function uploadImage(file: Blob, name = 'photo.png'): Promise<ImageInfo> {
+  const form = new FormData();
+  form.append('file', file, name);
+  return request<ImageInfo>('/api/images', { method: 'POST', body: form });
+}
+
+export const rotateImage = (id: string, clockwise: boolean) =>
+  request<ImageInfo>(`/api/images/${id}/rotate`, json({ clockwise }));
+
+export const detectCoin = (id: string) => request<DetectCoinResult>(`/api/images/${id}/detect-coin`, json({}));
+
+export const analyzeImage = (id: string, calib: Calibration, annotationsCount: number, fileName: string) =>
+  request<AnalyzeResult>(
+    `/api/images/${id}/analyze`,
+    json({
+      pts: calib.pts,
+      diameter: calib.diameter,
+      method: calib.method,
+      autoDiameter: calib.autoDiameter,
+      manualDiameter: calib.manualDiameter,
+      coinConfidence: calib.coinConfidence,
+      perspectiveNote: calib.perspectiveNote,
+      annotationsCount,
+      fileName,
+    }),
+  );

@@ -1,0 +1,20 @@
+{
+  "name": "analyse-photo",
+  "version": "3.0.0",
+  "private": true,
+  "description": "Maison Bouvet — contrôle photographique et calibration indicative (React + NestJS)",
+  "workspaces": [
+    "backend",
+    "frontend"
+  ],
+  "scripts": {
+    "build": "npm run build -w frontend && npm run build -w backend",
+    "start": "npm run start:prod -w backend",
+    "dev:backend": "npm run start:dev -w backend",
+    "dev:frontend": "npm run dev -w frontend",
+    "test": "npm test -w backend"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

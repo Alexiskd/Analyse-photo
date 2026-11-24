@@ -1,3 +1,57 @@
-# Analyse-photo
+# Maison Bouvet — Analyse Photo v3.0 (React + NestJS)
 
-Maison Bouvet — contrôle photographique et calibration indicative.
+Contrôle photographique et calibration indicative sur une pièce de 2 € (25,75 mm).
+Portage web de `maison_bouvet_analyse_v2_5.py` (Tkinter + OpenCV).
+**Aucun code de clé ni dimension de taillage n'est calculé.**
+
+## Architecture
+
+```
+frontend/   React 19 + Vite : visionneuse (zoom, déplacement), calibration, repères, sessions, export
+backend/    NestJS 11 : stockage des photos, rotation, détection de la pièce, analyse qualité
+```
+
+Les traitements OpenCV de la v2.5 sont réécrits en TypeScript pur (`backend/src/analysis/vision.ts`) :
+niveaux de gris, variance du Laplacien, médian 5×5, réduction INTER_AREA, Canny, Hough circulaire
+(avec affinage du cercle par moindres carrés). `sharp` ne sert qu'à décoder et encoder les images.
+
+### API
+
+| Méthode | Route | Rôle |
+|---|---|---|
+| POST | `/api/images` (multipart `file`) | Charge une photo (orientation EXIF appliquée) → `{id, width, height, version}` |
+| GET | `/api/images/:id` | Photo en PNG |
+| POST | `/api/images/:id/rotate` `{clockwise}` | Rotation de 90° |
+| POST | `/api/images/:id/detect-coin` | Détection automatique de la pièce |
+| POST | `/api/images/:id/analyze` | Rapport qualité + calibration |
+
+## Lancer
+
+Windows : double-cliquer sur `LANCER.bat` (Node.js 20 ou plus récent requis), puis ouvrir http://localhost:3000.
+
+Ligne de commande :
+
+```bash
+npm install
+npm run build
+npm start                # http://localhost:3000
+```
+
+Développement (deux terminaux) :
+
+```bash
+npm run dev:backend      # API sur :3000
+npm run dev:frontend     # interface sur :5173, /api relayé vers :3000
+```
+
+Tests de la partie vision : `npm test`.
+
+## Raccourcis
+
+F11 plein écran · Échap quitter le plein écran · F8 masquer/afficher les résultats ·
+Origine recentrer · Ctrl+O ouvrir une photo · Ctrl+S sauver la session.
+
+## Compatibilité
+
+Les fichiers `.mbsession` (ZIP `photo.png` + `session.json`) utilisent les mêmes clés que la v2.5 :
+les sessions créées avec l'application Python s'ouvrent dans la version web, et inversement.
