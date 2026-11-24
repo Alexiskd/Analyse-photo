@@ -308,27 +308,6 @@ function peelCastShadow(mask: Uint8Array, rgb: Uint8Array, width: number, height
   }
   const cnt = boxSum(out, w, h, rb);
   const bgG = boxSum(gv, w, h, rb), bgR = boxSum(rv, w, h, rb), bgGr = boxSum(grv, w, h, rb), bgB = boxSum(bv, w, h, rb);
-  // Texture : écart-type local (rayon 2) du gris.
-  const one = new Float64Array(n), sq = new Float64Array(n), val = new Float64Array(n);
-  for (let i = 0; i < n; i++) { one[i] = 1; val[i] = g[i]; sq[i] = g[i] * g[i]; }
-  const c2 = boxSum(one, w, h, 2), s1 = boxSum(val, w, h, 2), s2 = boxSum(sq, w, h, 2);
-
-  const shadowLike = (i: number) => {
-    if (!mask[i] || cnt[i] < 20) return false;
-    const k = cnt[i];
-    const bg = bgG[i] / k;
-    const ratio = g[i] / Math.max(1, bg);
-    if (ratio < 0.25 || ratio > 0.92) return false;
-    const sum = R[i] + G[i] + B[i] + 1;
-    const bsum = (bgR[i] + bgGr[i] + bgB[i]) / k + 1;
-    const dc = Math.abs(R[i] / sum - bgR[i] / k / bsum) + Math.abs(G[i] / sum - bgGr[i] / k / bsum) + Math.abs(B[i] / sum - bgB[i] / k / bsum);
-    // 0,05 : sur photo réelle, l'ombre collée au nickel prend un reflet chaud (écart ≈ 0,045).
-    if (dc > 0.05) return false;
-    const m = s1[i] / c2[i];
-    const sd = Math.sqrt(Math.max(0, s2[i] / c2[i] - m * m));
-    return sd < 2.5;
-  };
-
   const nb = [-1, 1, -w, w];
   const notMask = new Uint8Array(n);
   for (let i = 0; i < n; i++) notMask[i] = mask[i] ? 0 : 1;
@@ -346,6 +325,60 @@ function peelCastShadow(mask: Uint8Array, rgb: Uint8Array, width: number, height
       dq.push(j);
     }
   }
+  // Texture : écart-type local (rayon 2) du gris.
+  const one = new Float64Array(n), sq = new Float64Array(n), val = new Float64Array(n);
+  for (let i = 0; i < n; i++) { one[i] = 1; val[i] = g[i]; sq[i] = g[i] * g[i]; }
+  const c2 = boxSum(one, w, h, 2), s1 = boxSum(val, w, h, 2), s2 = boxSum(sq, w, h, 2);
+  // Résidu « détendancé » (gris − moyenne locale) : une rampe linéaire y disparaît.
+  const hp2 = new Float64Array(n);
+  for (let i = 0; i < n; i++) { const d = g[i] - s1[i] / c2[i]; hp2[i] = d * d; }
+  const sh2 = boxSum(hp2, w, h, 2);
+  const { dx: gx, dy: gy } = sobel(gray);
+  const rawSd = (i: number) => {
+    const m = s1[i] / c2[i];
+    return Math.sqrt(Math.max(0, s2[i] / c2[i] - m * m));
+  };
+  /**
+   * Texture d'un pixel. Ombre douce (pénombre) : la luminosité monte en rampe vers le fond ; son
+   * écart-type brut est fort mais c'est une rampe. Si le gradient pointe vers l'extérieur (vers le fond
+   * le plus proche) et que le résidu détendancé est faible, on prend le résidu (texture d'une rampe = 0).
+   * Les stries du métal, elles, courent le long du bord, pas vers le fond.
+   */
+  const sdAt = (i: number) => {
+    const raw = rawSd(i);
+    const det = Math.sqrt(sh2[i] / c2[i]);
+    if (det >= raw * 0.5) return raw;
+    const x = i % w, y = (i - x) / w;
+    if (x < 1 || y < 1 || x >= w - 1 || y >= h - 1 || dist[i] < 0) return raw;
+    // Direction vers le fond : décroissance de la distance au fond.
+    const ox = dist[i - 1] - dist[i + 1], oy = dist[i - w] - dist[i + w];
+    const gl = Math.hypot(gx[i], gy[i]), ol = Math.hypot(ox, oy);
+    if (gl < 1 || ol < 1e-6) return raw;
+    // Luminosité croissante vers le fond clair, ou décroissante vers un fond sombre : |cos| élevé.
+    const cos = (gx[i] * ox + gy[i] * oy) / (gl * ol);
+    return Math.abs(cos) > 0.8 ? det : raw;
+  };
+  // Grain du fond (médiane de l'écart-type local hors masque) : sur un fond granuleux (similicuir),
+  // l'ombre a le grain du fond, assombri ; elle reste « lisse » par rapport au métal.
+  const bgSd: number[] = [];
+  for (let i = 0; i < n; i += 7) if (!mask[i]) bgSd.push(sdAt(i));
+  bgSd.sort((a, b) => a - b);
+  const sdMax = Math.max(2.5, 1.5 * (bgSd[bgSd.length >> 1] ?? 0));
+
+  const shadowLike = (i: number) => {
+    if (!mask[i] || cnt[i] < 20) return false;
+    const k = cnt[i];
+    const bg = bgG[i] / k;
+    const ratio = g[i] / Math.max(1, bg);
+    if (ratio < 0.25 || ratio > 0.92) return false;
+    const sum = R[i] + G[i] + B[i] + 1;
+    const bsum = (bgR[i] + bgGr[i] + bgB[i]) / k + 1;
+    const dc = Math.abs(R[i] / sum - bgR[i] / k / bsum) + Math.abs(G[i] / sum - bgGr[i] / k / bsum) + Math.abs(B[i] / sum - bgB[i] / k / bsum);
+    // 0,05 : sur photo réelle, l'ombre collée au nickel prend un reflet chaud (écart ≈ 0,045).
+    if (dc > 0.05) return false;
+    return sdAt(i) < sdMax;
+  };
+
   // Une ombre est une bande mince entre le fond et la clé.
   const maxDepth = Math.max(4, Math.round(Math.min(w, h) * 0.03));
   // Graines : pixels d'ombre à 3 px au plus du fond (la bordure même, à cheval sur l'ombre et le fond, n'est pas lisse).
@@ -362,10 +395,10 @@ function peelCastShadow(mask: Uint8Array, rgb: Uint8Array, width: number, height
     zid++;
     const members = [s0];
     zone[s0] = zid;
-    let thin = true;
+    let deep = 0;
     for (let q = 0; q < members.length; q++) {
       const i = members[q];
-      if (dist[i] > maxDepth) thin = false;
+      if (dist[i] > maxDepth) deep++;
       const x = i % w;
       for (const o of nb) {
         const j = i + o;
@@ -375,6 +408,9 @@ function peelCastShadow(mask: Uint8Array, rgb: Uint8Array, width: number, height
         members.push(j);
       }
     }
+    // Mince : quelques pixels profonds tolérés (2 %) — l'ombre s'accumule dans les angles rentrants
+    // (entre la tête et la lame), loin du fond ; une clé uniforme, elle, serait profonde partout.
+    const thin = deep <= Math.max(10, members.length * 0.02);
     if (!thin || members.length < 20) continue;
     let onKey = 0;
     let onBg = 0;

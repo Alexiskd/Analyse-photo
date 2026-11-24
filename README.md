@@ -133,6 +133,12 @@ L'option se règle à l'envoi (`removeShadow=false` dans le formulaire), avec `P
 `GET /api/images/:id/palette` renvoie 6 teintes de clé, 3 d'ombre et 3 de fond (k-moyennes), chacune avec sa part, sa luminosité rapportée au fond et sa chromaticité.
 Dans l'interface : **Affichage → Palette couleur et ombre…**, avec l'interrupteur « Supprimer l'ombre si présente ».
 
+**Ombre douce (pénombre large)** : la luminosité y monte en rampe vers le fond. Son écart-type brut ressemble à de la texture, mais c'est une rampe.
+Quand le gradient pointe vers le fond le plus proche, le moteur d'ombre prend la texture « détendancée » (gris − moyenne locale), qui est nulle pour une rampe. L'ombre est alors classée comme ombre et retirée.
+Quelques pixels d'ombre accumulés dans les angles rentrants (entre la tête et la lame) n'empêchent plus le retrait (2 % tolérés).
+
+**Axe X** : il est toujours posé sur le **bord bas de la clé à l'écran**, parallèle à la clé, quel que soit le côté des entailles. Il est dessiné dans le plan de l'image ; la perspective sert aux mesures, plus au tracé.
+
 **Ombre portée à bord net** (flash, lampe ponctuelle) : son contour est franc, elle est donc d'abord rattachée à
 la clé. Elle est ensuite retirée en partant de l'extérieur. Un pixel est classé comme ombre s'il est plus sombre que le fond local (rapport de 0,25 à 0,92),
 de la même teinte que ce fond et lisse (écart-type local < 2,5). Le métal, lui, a des reflets et une texture.

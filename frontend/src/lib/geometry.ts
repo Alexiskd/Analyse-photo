@@ -39,7 +39,20 @@ export function zoomAt(v: View, x: number, y: number, factor: number): View {
  * touche le point le plus bas de toute la clé (côté opposé aux entailles). Toute la clé est au-dessus.
  */
 export function toBottomEdge(f: KeyFrame): KeyFrame {
-  if (f.yMin >= 0) return f;
+  // Bord BAS à l'écran (y le plus grand), quel que soit le côté des entailles : l'axe X y est posé,
+  // parallèle à la clé (direction u), et Y monte vers la clé.
+  const yAtMin = f.origin[1] + f.yMin * f.n[1];
+  const yAtMax = f.origin[1] + f.yMax * f.n[1];
+  if (yAtMax > yAtMin) {
+    // Le bas est du côté yMax : on retourne n pour que Y monte vers la clé.
+    return {
+      ...f,
+      origin: [f.origin[0] + f.yMax * f.n[0], f.origin[1] + f.yMax * f.n[1]],
+      n: [-f.n[0], -f.n[1]],
+      yMin: 0,
+      yMax: f.yMax - f.yMin,
+    };
+  }
   return {
     ...f,
     origin: [f.origin[0] + f.yMin * f.n[0], f.origin[1] + f.yMin * f.n[1]],
