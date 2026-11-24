@@ -61,7 +61,8 @@ export interface AnalyzeResult {
   summaryLevel: 'none' | 'ok' | 'alert';
 }
 
-export type Mode = 'pan' | 'manual' | 'annotate' | 'origin';
+/** 'scale' : échelle posée comme un repère (appui sur la tête, puis sur la pointe de la clé). */
+export type Mode = 'pan' | 'manual' | 'annotate' | 'origin' | 'scale';
 
 /** Repère X,Y de la clé (croix latine), en pixels de la photo originale. */
 export interface KeyFrame {

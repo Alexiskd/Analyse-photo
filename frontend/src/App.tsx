@@ -38,6 +38,7 @@ import FolderOpenIcon from '@mui/icons-material/FolderOpen';
 import ImageIcon from '@mui/icons-material/Image';
 import KeyIcon from '@mui/icons-material/Key';
 import LinearScaleIcon from '@mui/icons-material/LinearScale';
+import StraightenIcon from '@mui/icons-material/Straighten';
 import MenuIcon from '@mui/icons-material/Menu';
 import OpenWithIcon from '@mui/icons-material/OpenWith';
 import RotateLeftIcon from '@mui/icons-material/RotateLeft';
@@ -63,6 +64,7 @@ import {
   type Axes,
   type Calibration,
   type IdentifyResult,
+  type KeyFrame,
   type LoadedImage,
   type Mode,
   type Point,
@@ -95,6 +97,8 @@ export default function App() {
   const [cutout, setCutout] = useState<ImageBitmap | null>(null);
   const [axes, setAxes] = useState<Axes | null>(null);
   const [axesDialog, setAxesDialog] = useState(false);
+  // Échelle posée par l'utilisateur (tête → pointe), en attente de la longueur saisie.
+  const [scaleFrame, setScaleFrame] = useState<KeyFrame | null>(null);
   const [identifyOpen, setIdentifyOpen] = useState(false);
   const [aiCloud, setAiCloud] = useState<AiMarkersResult | null>(null);
   const [show3d, setShow3d] = useState(true);
@@ -420,6 +424,33 @@ export default function App() {
       setInfo(`Origine des axes déplacée de ${(d * axes.mmPerPx).toFixed(2)} mm le long de X.`);
       return;
     }
+    if (mode === 'scale') {
+      if (!annotationStart) {
+        setAnnotationStart(pt);
+        setInfo('Tête placée. Appuyez maintenant sur la pointe de la clé.');
+        return;
+      }
+      const head = annotationStart;
+      void withBusy(async () => {
+        try {
+          const res = await api.scaleEnds(image.id, head, pt);
+          setScaleFrame(res);
+          setAnnotationStart(null);
+          setMode('pan');
+          setAxesDialog(true);
+          const loose = res.snapped.filter((v) => !v).length;
+          setInfo(
+            `Échelle tête → pointe : ${res.lengthPx.toFixed(1)} px, collée au bord bas de la clé.` +
+              (loose ? ` ${loose === 2 ? 'Aucune extrémité accrochée' : 'Une extrémité non accrochée'} : appui trop loin de la clé.` : '') +
+              ' Saisissez la longueur réelle de la clé.',
+          );
+        } catch (e) {
+          setAnnotationStart(null);
+          setInfo(errorText(e));
+        }
+      });
+      return;
+    }
     if (mode === 'annotate' && snapToEdge) {
       void withBusy(async () => {
         try {
@@ -505,7 +536,9 @@ export default function App() {
       setAxesDialog(false);
       setLastAxesInput({ keyLengthMm, stepMm });
       try {
-        const frame = axes?.frame ?? toBottomEdge(await api.keyFrame(image));
+        // Échelle posée tête → pointe si elle vient d'être placée, sinon axes existants, sinon repère automatique.
+        const frame = scaleFrame ?? axes?.frame ?? toBottomEdge(await api.keyFrame(image));
+        setScaleFrame(null);
         const mmPerPx = keyLengthMm / frame.lengthPx;
         // Perspective : position de la caméra estimée sur la lame (échelle saisie, sans pièce de référence).
         const pose = await api.pose(image, { mmPerPx }).catch(() => null);
@@ -533,6 +566,14 @@ export default function App() {
         setInfo(errorText(e));
       }
     });
+
+  const startScale = () => {
+    if (!image) return;
+    setMode('scale');
+    setAnnotationStart(null);
+    setScaleFrame(null);
+    setInfo('Échelle : appuyez sur la tête de la clé (extrémité côté anneau), puis sur la pointe. Échap pour annuler.');
+  };
 
   const removeAxes = () => {
     setAxes(null);
@@ -673,6 +714,7 @@ export default function App() {
     { label: 'Identifier (recto / verso)', short: 'Identifier', icon: <KeyIcon />, onClick: () => setIdentifyOpen(true), primary: true, always: true },
     { label: 'Tracer repère', short: 'Repère', icon: <LinearScaleIcon />, onClick: startAnnotation, primary: true },
     { label: 'Repères IA', short: 'IA', icon: <AutoAwesomeIcon />, onClick: aiMarkers },
+    { label: 'Échelle tête → pointe', short: 'Échelle', icon: <StraightenIcon />, onClick: startScale, primary: true },
     { label: 'X,Y', short: 'X,Y', icon: <AddIcon />, onClick: openAxesDialog, primary: true },
     { label: 'Annuler repère', short: 'Annuler', icon: <UndoIcon />, onClick: undoAnnotation },
     { label: 'Effacer repères', short: 'Effacer', icon: <DeleteSweepIcon />, onClick: clearAnnotations },
@@ -716,6 +758,7 @@ export default function App() {
         { label: 'Accrocher au contour de la clé', checked: snapToEdge, onClick: () => setSnapToEdge(!snapToEdge) },
         { label: 'Supprimer repère(s) sélectionné(s)', icon: <DeleteIcon />, onClick: deleteSelected },
         { label: 'Axes X,Y : échelle et dimension…', icon: <AddIcon />, onClick: openAxesDialog },
+        { label: 'Échelle : placer tête et pointe', icon: <StraightenIcon />, onClick: startScale },
         { label: 'Déplacer l’origine des axes', icon: <OpenWithIcon />, onClick: moveAxesOrigin },
       ],
     },
@@ -800,7 +843,7 @@ export default function App() {
           </ToggleButtonGroup>
         )}
         {mode !== 'pan' && (
-          <Chip size="small" color="warning" label={mode === 'manual' ? 'Calibration' : mode === 'origin' ? 'Origine des axes' : 'Tracé des repères'} onDelete={stopMode} />
+          <Chip size="small" color="warning" label={mode === 'manual' ? 'Calibration' : mode === 'origin' ? 'Origine des axes' : mode === 'scale' ? (annotationStart ? 'Échelle : pointe' : 'Échelle : tête') : 'Tracé des repères'} onDelete={stopMode} />
         )}
       </Box>
 
@@ -880,7 +923,10 @@ export default function App() {
           hasAxes={!!axes}
           onApply={(l, st) => void applyAxes(l, st)}
           onRemove={removeAxes}
-          onClose={() => setAxesDialog(false)}
+          onClose={() => {
+            setAxesDialog(false);
+            setScaleFrame(null);
+          }}
         />
       )}
       {settingsOpen && (

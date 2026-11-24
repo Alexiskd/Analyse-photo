@@ -35,6 +35,7 @@ niveaux de gris, variance du Laplacien, médian 5×5, réduction INTER_AREA, Can
 | GET | `/api/images/:id/blank[?mmPerPx=]` | **Ébauche** de la clé plate : dimensions (px et mm), contour, repère X,Y, échelle |
 | GET | `/api/images/:id/blank/png` | Ébauche détourée, recadrée sur la clé (PNG transparent) |
 | POST | `/api/images/:id/ai-markers` | Repères IA : un segment par entaille de la clé plate (API Claude) |
+| POST | `/api/images/:id/scale-ends` | Échelle posée comme un repère : tête et pointe de la clé → axe X collé au bord bas |
 
 ### Contour de la clé et repères accrochés (sans IA)
 
@@ -114,6 +115,19 @@ projetées en perspective (alignées sur l'angle de la clé), les longueurs du t
 de points IA passent par l'homographie inverse, et une **vue 3D** (orbitale) montre la clé, ses axes et la
 caméra. Limite : l'inclinaison se déduit de la convergence des bords de la lame — peu précise sur une
 photo prise presque à la verticale.
+
+### Échelle posée comme un repère (tête → pointe)
+
+Le bouton **Échelle** fonctionne comme **Repère**. On appuie d'abord sur la **tête** de la clé, puis sur sa **pointe**, puis on saisit la longueur réelle
+(préremplie par la dernière longueur ou par le catalogue). `POST /api/images/:id/scale-ends { head, tip }` :
+
+1. **Accroche** : chaque appui est accroché à l'extrémité réelle de la clé. C'est le pixel du détourage le plus avancé
+   dans la direction tête → pointe, à moins de 8 % de la longueur de l'appui. Un appui trop loin de la clé est conservé tel quel (`snapped: false`).
+2. **Direction** : l'axe X suit la droite tête → pointe choisie par l'utilisateur, quelle que soit l'orientation de la clé sur la photo.
+3. **Bord bas** : l'axe X est décalé le long de la normale jusqu'au point le plus bas de la clé, c'est-à-dire du côté opposé aux entailles, entre la tête et la pointe.
+   L'échelle est donc collée au découpage. L'axe Y part vers les entailles.
+4. **Échelle** : échelle (mm/px) = longueur saisie ÷ distance tête → pointe en pixels. La perspective est recalculée avec cette échelle.
+   L'origine se trouve à la tête (0 mm). Le bouton « Déplacer l'origine » reste disponible.
 
 ### Axes X,Y (croix latine)
 

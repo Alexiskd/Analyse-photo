@@ -21,6 +21,7 @@ import { Blank, extractBlank } from './blank';
 import { AutoScale, MeasureOptions, autoScale, measure } from './measure';
 import { Mat3, Pose, estimatePose } from './pose';
 import { KeyFrame, keyFrame, snapMarker } from './segmentation';
+import { ScaleEnds, scaleFromEnds } from './scale-ends';
 import { AiMarkersResult, AnalyzeRequest, AnalyzeResult, DetectCoinResult, ImageInfo, Point } from './analysis.types';
 
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -190,6 +191,18 @@ export class AnalysisController {
 
 
   /** Repère accroché au contour : perpendiculaire à la lame, d'un bord du métal à l'autre. */
+  /**
+   * Échelle posée comme un repère : appuis sur la tête puis sur la pointe de la clé. Renvoie le repère X
+   * (tête = 0 → pointe), accroché aux extrémités réelles et collé au bord bas de la clé.
+   */
+  @Post(':id/scale-ends')
+  scaleEnds(@Param('id', ParseUUIDPipe) id: string, @Body() body: { head?: unknown; tip?: unknown }): ScaleEnds {
+    if (!isPoint(body?.head) || !isPoint(body?.tip)) throw new BadRequestException('head et tip attendus : [x, y] en pixels.');
+    const res = scaleFromEnds(this.store.segmentation(id), body.head, body.tip);
+    if (!res) throw new UnprocessableEntityException('Échelle impossible : clé introuvable, ou tête et pointe trop proches.');
+    return res;
+  }
+
   @Post(':id/snap')
   snap(@Param('id', ParseUUIDPipe) id: string, @Body() body: { point?: unknown }): { segment: [Point, Point] } {
     if (!isPoint(body?.point)) throw new BadRequestException('point invalide');
