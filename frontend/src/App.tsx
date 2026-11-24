@@ -1,9 +1,55 @@
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AppBar,
+  Box,
+  Button,
+  Checkbox,
+  Chip,
+  Drawer,
+  IconButton,
+  LinearProgress,
+  List,
+  ListItemButton,
+  ListItemIcon,
+  ListItemText,
+  ListSubheader,
+  Paper,
+  Tab,
+  Tabs,
+  Toolbar,
+  Tooltip,
+  Typography,
+  useMediaQuery,
+  useTheme,
+} from '@mui/material';
+import AddIcon from '@mui/icons-material/Add';
+import AddPhotoAlternateIcon from '@mui/icons-material/AddPhotoAlternate';
+import AnalyticsIcon from '@mui/icons-material/Analytics';
+import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
+import CameraAltIcon from '@mui/icons-material/CameraAlt';
+import CenterFocusStrongIcon from '@mui/icons-material/CenterFocusStrong';
+import ContentCutIcon from '@mui/icons-material/ContentCut';
+import DeleteIcon from '@mui/icons-material/Delete';
+import DeleteSweepIcon from '@mui/icons-material/DeleteSweep';
+import FileDownloadIcon from '@mui/icons-material/FileDownload';
+import FitScreenIcon from '@mui/icons-material/FitScreen';
+import FolderOpenIcon from '@mui/icons-material/FolderOpen';
+import ImageIcon from '@mui/icons-material/Image';
+import LinearScaleIcon from '@mui/icons-material/LinearScale';
+import MenuIcon from '@mui/icons-material/Menu';
+import OpenWithIcon from '@mui/icons-material/OpenWith';
+import RestartAltIcon from '@mui/icons-material/RestartAlt';
+import RotateLeftIcon from '@mui/icons-material/RotateLeft';
+import RotateRightIcon from '@mui/icons-material/RotateRight';
+import SaveIcon from '@mui/icons-material/Save';
+import SaveAltIcon from '@mui/icons-material/SaveAlt';
+import StraightenIcon from '@mui/icons-material/Straighten';
+import TuneIcon from '@mui/icons-material/Tune';
+import UndoIcon from '@mui/icons-material/Undo';
 import * as api from './lib/api';
 import { COIN_MM, dist, fitView, rotatePoint, validDiameter } from './lib/geometry';
 import { buildReport, buildSession, download, readSession, renderAnnotated } from './lib/files';
 import { Viewer } from './components/Viewer';
-import { MenuBar } from './components/MenuBar';
 import { ImageSettings } from './components/ImageSettings';
 import { MeasureTable } from './components/MeasureTable';
 import { AxesDialog } from './components/AxesDialog';
@@ -51,6 +97,11 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const canvasSize = useRef({ w: 0, h: 0 });
   const photoInput = useRef<HTMLInputElement>(null);
+  const cameraInput = useRef<HTMLInputElement>(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [tab, setTab] = useState(0);
+  const theme = useTheme();
+  const mobile = useMediaQuery(theme.breakpoints.down('md'));
   const sessionInput = useRef<HTMLInputElement>(null);
 
   // Chargement de la photo affichée (source de vérité : l'API, déjà orientée EXIF).
@@ -521,74 +572,128 @@ export default function App() {
     return () => window.removeEventListener('keydown', handler);
   }, []);
 
-  const buttons: Array<[string, () => unknown]> = [
-    ['Ouvrir une photo', () => photoInput.current?.click()],
-    ['Détection auto', autoCoin],
-    ['Calibration manuelle', manual],
-    ['Réinitialiser calibration', resetCalibration],
-    ['Tracer repère', startAnnotation],
-    ['Repères IA', aiMarkers],
-    ['X,Y', openAxesDialog],
-    ['Annuler repère', undoAnnotation],
-    ['Effacer repères', clearAnnotations],
-    ['Enregistrer image', saveAnnotated],
-    ['Analyser', analyze],
-    ['Exporter rapport', exportReport],
+  const stopMode = () => {
+    setMode('pan');
+    setAnnotationStart(null);
+    setInfo('Tracé terminé.');
+  };
+
+  const actions: Array<{ label: string; short: string; icon: ReactNode; onClick: () => unknown; primary?: boolean; always?: boolean }> = [
+    { label: 'Ouvrir une photo', short: 'Ouvrir', icon: <AddPhotoAlternateIcon />, onClick: () => photoInput.current?.click(), primary: true, always: true },
+    { label: 'Détection auto', short: 'Pièce auto', icon: <CenterFocusStrongIcon />, onClick: autoCoin },
+    { label: 'Calibration manuelle', short: 'Calibrer', icon: <StraightenIcon />, onClick: manual },
+    { label: 'Réinitialiser calibration', short: 'Réinit.', icon: <RestartAltIcon />, onClick: resetCalibration },
+    { label: 'Tracer repère', short: 'Repère', icon: <LinearScaleIcon />, onClick: startAnnotation, primary: true },
+    { label: 'Repères IA', short: 'IA', icon: <AutoAwesomeIcon />, onClick: aiMarkers },
+    { label: 'X,Y', short: 'X,Y', icon: <AddIcon />, onClick: openAxesDialog, primary: true },
+    { label: 'Annuler repère', short: 'Annuler', icon: <UndoIcon />, onClick: undoAnnotation },
+    { label: 'Effacer repères', short: 'Effacer', icon: <DeleteSweepIcon />, onClick: clearAnnotations },
+    { label: 'Enregistrer image', short: 'Image', icon: <SaveIcon />, onClick: saveAnnotated },
+    { label: 'Analyser', short: 'Analyser', icon: <AnalyticsIcon />, onClick: analyze },
+    { label: 'Exporter rapport', short: 'Rapport', icon: <FileDownloadIcon />, onClick: exportReport },
   ];
 
+  const menu: Array<{ title: string; items: DrawerItem[] }> = [
+    {
+      title: 'Session',
+      items: [
+        { label: 'Prendre une photo', icon: <CameraAltIcon />, onClick: () => cameraInput.current?.click() },
+        { label: 'Sauver session', icon: <SaveAltIcon />, onClick: saveSession, hint: 'Ctrl+S' },
+        { label: 'Ouvrir session', icon: <FolderOpenIcon />, onClick: () => sessionInput.current?.click() },
+        { label: 'Exporter clé détourée (PNG)', icon: <ContentCutIcon />, onClick: exportCutout },
+      ],
+    },
+    {
+      title: 'Affichage',
+      items: [
+        { label: 'Recentrer', icon: <FitScreenIcon />, onClick: () => fit(), hint: 'Origine' },
+        { label: 'Rotation 90° droite', icon: <RotateRightIcon />, onClick: () => rotate(true) },
+        { label: 'Rotation 90° gauche', icon: <RotateLeftIcon />, onClick: () => rotate(false) },
+        { label: 'Réglages image', icon: <TuneIcon />, onClick: () => setSettingsOpen(true) },
+        { label: 'Afficher original (sans réglages)', checked: showOriginal, onClick: () => setShowOriginal(!showOriginal) },
+        { label: 'Afficher la clé détourée', checked: showCutout, onClick: () => setShowCutout(!showCutout) },
+        { label: 'Masquer les résultats', checked: hideResults, onClick: () => setHideResults(!hideResults), hint: 'F8' },
+        { label: 'Plein écran', checked: fullscreen, onClick: () => toggleFullscreen(), hint: 'F11' },
+        { label: 'Rétablir les réglages image', icon: <ImageIcon />, onClick: resetImageSettings },
+      ],
+    },
+    {
+      title: 'Repères',
+      items: [
+        { label: 'Accrocher au contour de la clé', checked: snapToEdge, onClick: () => setSnapToEdge(!snapToEdge) },
+        { label: 'Supprimer repère(s) sélectionné(s)', icon: <DeleteIcon />, onClick: deleteSelected },
+        { label: 'Axes X,Y : échelle et dimension…', icon: <AddIcon />, onClick: openAxesDialog },
+        { label: 'Déplacer l’origine des axes', icon: <OpenWithIcon />, onClick: moveAxesOrigin },
+      ],
+    },
+  ];
+
+  const summaryColor = summary.level === 'alert' ? 'error' : summary.level === 'ok' ? 'success' : 'default';
+
   return (
-    <div className="app">
-      <MenuBar
-        menus={[
-          {
-            label: 'Session',
-            items: [
-              { type: 'action', label: 'Sauver session', onClick: saveSession, shortcut: 'Ctrl+S' },
-              { type: 'action', label: 'Ouvrir session', onClick: () => sessionInput.current?.click() },
-              { type: 'separator' },
-              { type: 'action', label: 'Exporter clé détourée (PNG)', onClick: exportCutout },
-            ],
-          },
-          {
-            label: 'Affichage',
-            items: [
-              { type: 'action', label: 'Recentrer', onClick: () => fit(), shortcut: 'Origine' },
-              { type: 'action', label: 'Rotation 90° droite', onClick: () => rotate(true) },
-              { type: 'action', label: 'Rotation 90° gauche', onClick: () => rotate(false) },
-              { type: 'action', label: 'Réglages image', onClick: () => setSettingsOpen(true) },
-              { type: 'check', label: 'Afficher original (sans réglages)', checked: showOriginal, onClick: () => setShowOriginal(!showOriginal) },
-              { type: 'check', label: 'Afficher la clé détourée (fond supprimé)', checked: showCutout, onClick: () => setShowCutout(!showCutout) },
-              { type: 'separator' },
-              { type: 'check', label: 'Plein écran', checked: fullscreen, onClick: () => toggleFullscreen(), shortcut: 'F11' },
-              { type: 'check', label: 'Masquer les résultats', checked: hideResults, onClick: () => setHideResults(!hideResults), shortcut: 'F8' },
-              { type: 'action', label: 'Rétablir les réglages image', onClick: resetImageSettings },
-            ],
-          },
-          {
-            label: 'Repères',
-            items: [
-              { type: 'check', label: 'Accrocher les repères au contour de la clé', checked: snapToEdge, onClick: () => setSnapToEdge(!snapToEdge) },
-              { type: 'action', label: 'Supprimer repère sélectionné', onClick: deleteSelected },
-              { type: 'separator' },
-              { type: 'action', label: 'Axes X,Y : échelle et dimension…', onClick: openAxesDialog },
-              { type: 'action', label: 'Déplacer l’origine des axes (clic)', onClick: moveAxesOrigin },
-            ],
-          },
-        ]}
-      />
-      <header className="toolbar">
-        <h1>MAISON BOUVET — ANALYSE PHOTO</h1>
-        {[buttons.slice(0, 6), buttons.slice(6)].map((row, r) => (
-          <div className="button-row" key={r}>
-            {row.map(([label, fn]) => (
-              <button key={label} onClick={() => void fn()} disabled={busy && label !== 'Ouvrir une photo'}>
-                {label}
-              </button>
-            ))}
-          </div>
+    <Box sx={{ height: '100dvh', display: 'flex', flexDirection: 'column', bgcolor: 'background.default' }}>
+      <AppBar position="static" elevation={1}>
+        <Toolbar variant="dense" sx={{ gap: 1 }}>
+          <IconButton edge="start" color="inherit" aria-label="Menu" onClick={() => setDrawerOpen(true)}>
+            <MenuIcon />
+          </IconButton>
+          <Typography variant="h6" noWrap sx={{ flex: 1, fontSize: { xs: 16, sm: 20 }, fontWeight: 700, letterSpacing: 0.5 }}>
+            {mobile ? 'Maison Bouvet' : 'MAISON BOUVET — ANALYSE PHOTO'}
+          </Typography>
+          <Tooltip title="Prendre une photo">
+            <IconButton color="inherit" onClick={() => cameraInput.current?.click()}>
+              <CameraAltIcon />
+            </IconButton>
+          </Tooltip>
+          <Tooltip title="Recentrer">
+            <span>
+              <IconButton color="inherit" onClick={() => fit()} disabled={!image}>
+                <FitScreenIcon />
+              </IconButton>
+            </span>
+          </Tooltip>
+        </Toolbar>
+        {busy && <LinearProgress color="secondary" />}
+      </AppBar>
+
+      {/* Actions : rangées sur ordinateur, bande défilante sur smartphone. */}
+      <Box
+        component="nav"
+        sx={{
+          display: 'flex',
+          gap: 1,
+          px: 1,
+          py: 1,
+          flexWrap: { xs: 'nowrap', md: 'wrap' },
+          overflowX: { xs: 'auto', md: 'visible' },
+          scrollbarWidth: 'none',
+          bgcolor: 'background.paper',
+          borderBottom: 1,
+          borderColor: 'divider',
+        }}
+      >
+        {actions.map((a) => (
+          <Button
+            key={a.label}
+            size="small"
+            variant={a.primary ? 'contained' : 'outlined'}
+            startIcon={a.icon}
+            onClick={() => void a.onClick()}
+            disabled={(busy || !image) && !a.always}
+            sx={{ flexShrink: 0, whiteSpace: 'nowrap', textTransform: 'none', borderRadius: 5 }}
+          >
+            {mobile ? a.short : a.label}
+          </Button>
         ))}
-      </header>
-      <div className={`summary ${summary.level}`}>{summary.text}</div>
+      </Box>
+
+      <Box sx={{ px: 1, pt: 1, display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
+        <Chip size="small" color={summaryColor} variant={summary.level === 'none' ? 'outlined' : 'filled'} label={summary.text} sx={{ maxWidth: '100%' }} />
+        {mode !== 'pan' && (
+          <Chip size="small" color="warning" label={mode === 'manual' ? 'Calibration' : mode === 'origin' ? 'Origine des axes' : 'Tracé des repères'} onDelete={stopMode} />
+        )}
+      </Box>
+
       <Viewer
         source={source}
         width={image?.width ?? 0}
@@ -603,17 +708,55 @@ export default function App() {
         annotationStart={annotationStart}
         axes={axes}
         onImageClick={onImageClick}
+        compact={mobile}
       />
-      <div className="info">
-        {busy && <span className="spinner" />}
+
+      <Typography variant="body2" color="text.secondary" sx={{ px: 1.5, py: 0.5, minHeight: 28 }}>
         {info}
-      </div>
+      </Typography>
+
       {!hideResults && (
-        <>
-          <pre className="results">{results}</pre>
-          <MeasureTable annotations={annotations} selected={selected} onSelect={setSelected} />
-        </>
+        <Paper square elevation={2} sx={{ display: 'flex', flexDirection: 'column', maxHeight: { xs: '32dvh', md: 300 } }}>
+          <Tabs value={tab} onChange={(_, v) => setTab(v)} variant="fullWidth" sx={{ minHeight: 40, '& .MuiTab-root': { minHeight: 40 } }}>
+            <Tab label="Rapport" />
+            <Tab label={`Repères (${annotations.length})`} />
+          </Tabs>
+          <Box sx={{ overflow: 'auto', flex: 1 }}>
+            {tab === 0 ? (
+              <Box component="pre" sx={{ m: 0, p: 1.5, fontFamily: 'Consolas, "Roboto Mono", monospace', fontSize: { xs: 11, sm: 13 }, whiteSpace: 'pre-wrap' }}>
+                {results}
+              </Box>
+            ) : (
+              <MeasureTable annotations={annotations} selected={selected} onSelect={setSelected} />
+            )}
+          </Box>
+        </Paper>
       )}
+
+      <Drawer anchor="left" open={drawerOpen} onClose={() => setDrawerOpen(false)}>
+        <Box sx={{ width: 300 }} role="presentation">
+          {menu.map((group) => (
+            <List key={group.title} dense subheader={<ListSubheader>{group.title}</ListSubheader>}>
+              {group.items.map((item) => (
+                <ListItemButton
+                  key={item.label}
+                  disabled={!image && group.title !== 'Session'}
+                  onClick={() => {
+                    setDrawerOpen(false);
+                    void item.onClick();
+                  }}
+                >
+                  <ListItemIcon sx={{ minWidth: 40 }}>
+                    {item.checked !== undefined ? <Checkbox edge="start" size="small" checked={item.checked} tabIndex={-1} disableRipple sx={{ p: 0 }} /> : item.icon}
+                  </ListItemIcon>
+                  <ListItemText primary={item.label} secondary={!mobile ? item.hint : undefined} />
+                </ListItemButton>
+              ))}
+            </List>
+          ))}
+        </Box>
+      </Drawer>
+
       {axesDialog && (
         <AxesDialog
           keyLengthMm={axes?.keyLengthMm ?? lastAxesInput.keyLengthMm}
@@ -647,6 +790,18 @@ export default function App() {
         }}
       />
       <input
+        ref={cameraInput}
+        type="file"
+        hidden
+        accept="image/*"
+        capture="environment"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = '';
+          if (f) void openPhoto(f);
+        }}
+      />
+      <input
         ref={sessionInput}
         type="file"
         hidden
@@ -657,6 +812,14 @@ export default function App() {
           if (f) void loadSession(f);
         }}
       />
-    </div>
+    </Box>
   );
+}
+
+interface DrawerItem {
+  label: string;
+  onClick: () => unknown;
+  icon?: ReactNode;
+  checked?: boolean;
+  hint?: string;
 }

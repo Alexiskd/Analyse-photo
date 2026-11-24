@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Button, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, InputAdornment, TextField } from '@mui/material';
 
 interface Props {
   keyLengthMm: number | null;
@@ -15,44 +16,62 @@ export function AxesDialog({ keyLengthMm, stepMm, hasAxes, onApply, onRemove, on
   const [step, setStep] = useState(String(stepMm));
   const l = Number(length.replace(',', '.'));
   const st = Number(step.replace(',', '.'));
-  const valid = Number.isFinite(l) && l > 0 && l <= 500 && Number.isFinite(st) && st > 0 && st <= l;
+  const lengthOk = Number.isFinite(l) && l > 0 && l <= 500;
+  const stepOk = Number.isFinite(st) && st > 0 && (!lengthOk || st <= l);
+  const valid = lengthOk && stepOk;
   return (
-    <div className="dialog-backdrop" onMouseDown={onClose}>
-      <form
-        className="dialog"
-        onMouseDown={(e) => e.stopPropagation()}
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (valid) onApply(l, st);
-        }}
-      >
-        <h3>Axes X,Y — échelle de la clé</h3>
-        <label>
-          Dimension de la clé : longueur totale, de la tête à la pointe (mm)
-          <input autoFocus type="text" inputMode="decimal" value={length} placeholder="ex. 50" onChange={(e) => setLength(e.target.value)} />
-        </label>
-        <label>
-          Échelle : pas des graduations (mm)
-          <input type="text" inputMode="decimal" value={step} placeholder="ex. 1" onChange={(e) => setStep(e.target.value)} />
-        </label>
-        <p className="hint">
-          X suit la lame vers la pointe (dos rectiligne, ou axe central pour une clé réversible) ; Y la croise à l'épaulement (croix latine). Toute clé plate, toute orientation.
-          Repères → « Déplacer l'origine des axes » pour changer le croisement.
-        </p>
-        <div className="dialog-actions">
-          {hasAxes && (
-            <button type="button" onClick={onRemove}>
-              Retirer les axes
-            </button>
-          )}
-          <button type="button" onClick={onClose}>
-            Annuler
-          </button>
-          <button type="submit" disabled={!valid}>
-            Appliquer
-          </button>
-        </div>
-      </form>
-    </div>
+    <Dialog
+      open
+      onClose={onClose}
+      fullWidth
+      maxWidth="xs"
+      slotProps={{
+        paper: {
+          component: 'form',
+          onSubmit: (e: React.FormEvent) => {
+            e.preventDefault();
+            if (valid) onApply(l, st);
+          },
+        },
+      }}
+    >
+      <DialogTitle>Axes X,Y — échelle de la clé</DialogTitle>
+      <DialogContent>
+        <TextField
+          autoFocus
+          fullWidth
+          margin="dense"
+          label="Dimension de la clé (tête → pointe)"
+          value={length}
+          onChange={(e) => setLength(e.target.value)}
+          error={length !== '' && !lengthOk}
+          slotProps={{ input: { endAdornment: <InputAdornment position="end">mm</InputAdornment> }, htmlInput: { inputMode: 'decimal' } }}
+        />
+        <TextField
+          fullWidth
+          margin="dense"
+          label="Échelle : pas des graduations"
+          value={step}
+          onChange={(e) => setStep(e.target.value)}
+          error={!stepOk}
+          slotProps={{ input: { endAdornment: <InputAdornment position="end">mm</InputAdornment> }, htmlInput: { inputMode: 'decimal' } }}
+        />
+        <DialogContentText variant="body2" sx={{ mt: 1 }}>
+          X suit la lame vers la pointe (dos rectiligne, ou axe central pour une clé réversible) ; Y la croise à
+          l’épaulement (croix latine). Toute clé plate, toute orientation.
+        </DialogContentText>
+      </DialogContent>
+      <DialogActions>
+        {hasAxes && (
+          <Button color="error" onClick={onRemove}>
+            Retirer
+          </Button>
+        )}
+        <Button onClick={onClose}>Annuler</Button>
+        <Button type="submit" variant="contained" disabled={!valid}>
+          Appliquer
+        </Button>
+      </DialogActions>
+    </Dialog>
   );
 }

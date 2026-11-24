@@ -96,6 +96,15 @@ npm run dev:frontend     # interface sur :5173, /api relayé vers :3000
 
 Tests de la partie vision : `npm test`.
 
+## Interface (Material UI, smartphone et ordinateur)
+
+- Barre du haut : menu latéral (Session, Affichage, Repères), **Prendre une photo** (ouvre l'appareil
+  photo du téléphone), Recentrer.
+- Actions avec icônes : rangées sur ordinateur, bande défilante au doigt sur smartphone.
+- Photo : zoom à deux doigts, déplacement au doigt ; un appui (sans glisser) place un repère.
+  La pastille « Tracé des repères » (ou Échap) termine le tracé.
+- Résultats en onglets **Rapport** / **Repères** (appui sur une ligne pour la sélectionner).
+
 ## Raccourcis
 
 F11 plein écran · Échap quitter le plein écran · F8 masquer/afficher les résultats ·
