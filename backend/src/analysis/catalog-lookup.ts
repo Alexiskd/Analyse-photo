@@ -1,9 +1,8 @@
 /**
  * Cotes d'une ébauche de clé à partir de sa référence : lecture du DOM de pages publiques
- * (moteur de recherche HTML puis fiches produit). Repli API Claude désactivé par défaut.
+ * (moteur de recherche HTML puis fiches produit).
  * Pages publiques uniquement : robots.txt respecté, aucune connexion ni contournement d'accès.
  */
-import { claudeMessages, hasClaudeKey } from './claude-client';
 
 export interface CatalogDimensions {
   /** Longueur totale de la clé (tête → pointe). */
@@ -195,71 +194,12 @@ async function lookupDom(reference: string, brand?: string): Promise<CatalogResu
   return { reference, dimensions: dims, method: 'dom', sources, message: `Cotes trouvées sur ${sources.length} page(s) publique(s).` };
 }
 
-// ---------------------------------------------------------------------------
-// Repli : API Claude avec recherche web, réponse structurée par un outil.
-
-const REPORT_TOOL = {
-  name: 'report_dimensions',
-  description: "Rapporte les cotes officielles de l'ébauche de clé trouvées dans des sources fiables.",
-  input_schema: {
-    type: 'object',
-    properties: {
-      key_length_mm: { type: 'number', description: 'Longueur totale tête → pointe, si publiée' },
-      blade_length_mm: { type: 'number', description: 'Longueur de lame (épaulement → pointe)' },
-      blade_width_mm: { type: 'number', description: 'Largeur / hauteur de lame' },
-      sources: { type: 'array', items: { type: 'object', properties: { url: { type: 'string' }, title: { type: 'string' } }, required: ['url'] } },
-      note: { type: 'string' },
-    },
-    required: ['sources'],
-  },
-};
-
-async function lookupApi(reference: string, brand?: string): Promise<CatalogResult | null> {
-  if (!hasClaudeKey()) return null;
-  const messages: Array<{ role: string; content: unknown }> = [
-    {
-      role: 'user',
-      content:
-        `Cherche les cotes publiées de l'ébauche de clé plate « ${reference} »${brand ? ` (marque ${brand})` : ''} ` +
-        `(catalogues Silca, JMA, Errebi, Keyline, distributeurs) : longueur de lame, largeur de lame, longueur totale, en mm. ` +
-        `N'invente aucune valeur : laisse vide ce qui n'est pas publié. Puis appelle report_dimensions avec les URL des sources.`,
-    },
-  ];
-  for (let turn = 0; turn < 4; turn++) {
-    const body = await claudeMessages({
-      model: process.env.CLAUDE_MODEL ?? 'claude-opus-5-5',
-      max_tokens: 2048,
-      tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 5 }, REPORT_TOOL],
-      messages,
-    });
-    const call = body.content?.find((c: { type: string; name?: string }) => c.type === 'tool_use' && c.name === REPORT_TOOL.name);
-    if (call) {
-      const d = call.input as { key_length_mm?: number; blade_length_mm?: number; blade_width_mm?: number; sources?: Array<{ url: string; title?: string }>; note?: string };
-      const dims: CatalogDimensions = {};
-      if (d.key_length_mm && plausible('keyLengthMm', d.key_length_mm)) dims.keyLengthMm = d.key_length_mm;
-      if (d.blade_length_mm && plausible('bladeLengthMm', d.blade_length_mm)) dims.bladeLengthMm = d.blade_length_mm;
-      if (d.blade_width_mm && plausible('bladeWidthMm', d.blade_width_mm)) dims.bladeWidthMm = d.blade_width_mm;
-      if (!Object.keys(dims).length) return null;
-      return { reference, dimensions: dims, method: 'api', sources: (d.sources ?? []).slice(0, 5), message: d.note ?? 'Cotes trouvées par recherche web (API Claude).' };
-    }
-    if (body.stop_reason !== 'pause_turn') return null;
-    // Recherche longue : on renvoie le tour tel quel pour que Claude continue.
-    messages.push({ role: 'assistant', content: body.content });
-  }
-  return null;
-}
-
-/** Cotes de l'ébauche : DOM de pages publiques d'abord, API Claude ensuite. Résultats gardés 24 h. */
+/** Cotes de l'ébauche : DOM de pages publiques. Résultats gardés 24 h. */
 export async function lookupBlank(reference: string, brand?: string): Promise<CatalogResult> {
   const key = `${brand ?? ''}|${reference}`.toLowerCase();
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < DAY) return hit.value;
   let value = await lookupDom(reference, brand);
-  // Repli API Claude seulement s'il est explicitement activé (CATALOG_USE_CLAUDE=1).
-  if (process.env.CATALOG_USE_CLAUDE === '1' && !value?.dimensions.bladeLengthMm && !value?.dimensions.keyLengthMm) {
-    const api = await lookupApi(reference, brand).catch(() => null);
-    if (api) value = { ...api, dimensions: { ...value?.dimensions, ...api.dimensions }, sources: [...(value?.sources ?? []), ...api.sources] };
-  }
   value ??= { reference, dimensions: {}, method: null, sources: [], message: `Aucune cote publique trouvée pour « ${reference} ».` };
   cache.set(key, { at: Date.now(), value });
   return value;

@@ -15,6 +15,12 @@ export const rembgUrl = () => process.env.REMBG_URL?.replace(/\/+$/, '') || null
 /** Modèle rembg : isnet-general-use (qualité), u2netp (léger, offre Render gratuite), birefnet-general… */
 const rembgModel = () => process.env.REMBG_MODEL || 'isnet-general-use';
 const timeoutMs = () => Number(process.env.REMBG_TIMEOUT_MS ?? 60_000);
+/**
+ * Côté le plus long envoyé à rembg : ses modèles travaillent en 1024 px (isnet, birefnet) ou 320 px (u2net),
+ * une photo plus grande n'apporte rien au masque mais allonge l'envoi, le décodage et l'inférence.
+ * Le masque est ensuite agrandi à la taille de la photo.
+ */
+const rembgEdge = () => Number(process.env.REMBG_MAX_EDGE ?? 1024);
 
 /**
  * Masque alpha (0 = fond, 255 = objet), aux dimensions de la photo, calculé par rembg.
@@ -25,7 +31,8 @@ export async function removeBackground(rgb: Uint8Array, width: number, height: n
   if (!base) return null;
   try {
     const jpeg = await sharp(Buffer.from(rgb.buffer, rgb.byteOffset, rgb.length), { raw: { width, height, channels: 3 } })
-      .jpeg({ quality: 92 })
+      .resize(rembgEdge(), rembgEdge(), { fit: 'inside', withoutEnlargement: true })
+      .jpeg({ quality: 90 })
       .toBuffer();
     const form = new FormData();
     form.append('file', new Blob([new Uint8Array(jpeg)], { type: 'image/jpeg' }), 'photo.jpg');

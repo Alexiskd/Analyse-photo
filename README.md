@@ -24,7 +24,7 @@ niveaux de gris, variance du Laplacien, médian 5×5, réduction INTER_AREA, Can
 | POST | `/api/measure` (multipart `file`, option `mmPerPx` ou `keyLengthMm`) | **Mesure en un appel** : échelle, dimensions, ébauche, liens PNG |
 | GET | `/api/images/:id/scale[?mmPerPx=&keyLengthMm=]` | Échelle automatique seule (mm/px et origine) |
 | POST | `/api/identify` (multipart `recto`, `verso`, option `reference`) | **Nom de la clé** + cotes catalogue de l'ébauche + calibrage X,Y automatique |
-| GET | `/api/catalog/:reference` | Cotes publiques d'une ébauche (DOM de pages publiques, sinon API Claude) |
+| GET | `/api/catalog/:reference` | Cotes publiques d'une ébauche (DOM de pages publiques) |
 | POST | `/api/images` (multipart `file`) | Charge une photo (orientation EXIF appliquée) → `{id, width, height, version}` |
 | GET | `/api/images/:id` | Photo en PNG |
 | POST | `/api/images/:id/rotate` `{clockwise}` | Rotation de 90° |
@@ -34,12 +34,9 @@ niveaux de gris, variance du Laplacien, médian 5×5, réduction INTER_AREA, Can
 | GET | `/api/images/:id/cutout` | Clé détourée : PNG à fond transparent |
 | GET | `/api/images/:id/blank[?mmPerPx=]` | **Ébauche** de la clé plate : dimensions (px et mm), contour, repère X,Y, échelle |
 | GET | `/api/images/:id/blank/png` | Ébauche détourée, recadrée sur la clé (PNG transparent) |
-| POST | `/api/images/:id/ai-markers` | Repères IA : un segment par entaille de la clé plate (API Claude) |
 | POST | `/api/images/:id/resize` | `{ factor }` : mise à l'échelle (recto et verso à la même échelle) |
 | POST | `/api/images/:id/align` | Tête à l'ouest, pointe à l'est, lame horizontale ; image recadrée autour de la clé |
 | POST | `/api/images/:id/scale-ends` | Échelle posée comme un repère : tête et pointe de la clé → axe X collé au bord bas |
-| GET | `/api/images/:id/ndarray?pixels=400` | Photo réduite en tableau équivalent numpy JSON `{shape: [h, w, 3], dtype, data}` |
-| POST | `/api/images/:id/claude-cutout` | `{ pixels?, reset? }` : détourage par l'API Claude (tableau numpy → masque numpy), affiné au pixel |
 | GET | `/api/images/:id/palette` | Palette couleur clé / ombre / fond, booléens `ombrePresente`, `ombreSupprimee` |
 | POST | `/api/images/:id/shadow` | `{ remove: boolean }` : retire (ou garde) l'ombre portée ; détourage recalculé |
 | GET | `/api/images/:id/bitting` | Code de taille : profondeur et niveau de chaque coupe (sans IA) |
@@ -50,7 +47,11 @@ Dès qu'une photo est envoyée (`POST /api/images` ou `/api/measure`), l'arrièr
 automatiquement par IA, comme sur remove.bg, avec [rembg](https://github.com/danielgatis/rembg) (licence MIT).
 Le masque obtenu sert au détourage, à l'ébauche, aux repères et au code de taille ; l'interface affiche
 directement la clé détourée. `ImageInfo.background` vaut `removed-ai` (rembg) ou `local` (détourage sans IA,
-utilisé si rembg n'est pas configuré ou ne répond pas).
+utilisé si rembg n'est pas configuré ou ne répond pas). Aucune API externe d'IA n'est appelée : tout le détourage
+est fait par rembg (open source) ou en local.
+
+**Chargement optimisé** : le navigateur réduit la photo à 3 000 px de côté et la recompresse en JPEG avant l'envoi
+(`frontend/src/lib/photo.ts`), le recto et le verso partent en même temps, et rembg reçoit une copie de 1 024 px.
 
 rembg tourne dans un service séparé (`rembg/Dockerfile`) : sur Render, créer un Web Service Docker avec
 **Root Directory = `rembg`**, puis renseigner `REMBG_URL` sur le service principal.
@@ -72,7 +73,7 @@ Les outils agissent sur la face active (cadre bleu). On change de face avec la p
 ### Découpage par trois filtres : IA, texture, palette
 
 `backend/src/analysis/filters.ts`. D'autres objets peuvent être sur la photo (stylo, bouchon, carton…).
-0. **Objet de référence** : parmi les objets du masque IA (Claude ou rembg), sinon de la gomme, on prend celui qui ressemble le plus à du métal : peu saturé, texturé, allongé.
+0. **Objet de référence** : parmi les objets du masque IA (rembg), sinon de la gomme, on prend celui qui ressemble le plus à du métal : peu saturé, texturé, allongé.
 1. **Filtre texture** : le moteur de texture est appris sur cet objet. Un pixel trop éloigné de la texture du métal (nouveauté) est rejeté.
 2. **Filtre palette** : les couleurs de la clé sont comparées à celles du fond et à celles des **autres objets** (palettes séparées).
 3. **Filtre IA** : le masque IA, s'il existe.
@@ -95,20 +96,6 @@ Les deux textures sont apprises sur la photo elle-même, chacune modélisée par
 Chaque pixel reçoit un score métal − fond, lissé sur 5 × 5 px.
 - **Découpe** : la texture décide quelles zones sont du métal (elle écarte un fond texturé gardé à tort et rend le métal lisse oublié). La gomme garde le bord exact : métal = (gomme ∩ texture élargie) ∪ texture rétrécie.
 - **Échelle tête → pointe** : le métal est appris sur la ligne cliquée (60 % central, ± 2 px). Les appuis s'accrochent sur la **séparation entre la texture du métal et celle du fond**, même si la clé et le fond ont la même luminosité. Si la texture ne sépare pas, c'est le détourage qui sert (`engine`).
-
-### Détourage par l'API Claude (tableau numpy JSON)
-
-**Affichage → Détourage Claude (tableau numpy)** :
-1. La photo est réduite à **400 pixels** au total (≈ 3 000 tokens d'entrée et 500 de sortie ; 4 096 pixels au plus), puis écrite en tableau équivalent numpy `uint8` `[h, w, 3]` en JSON (`{shape, dtype, data}`, comme `ndarray.tolist()`).
-2. Claude (`CLAUDE_API_KEY`) renvoie le masque `[h, w]` (1 = clé, 0 = fond et ombre) en JSON.
-3. **Filtre** : le masque est dilaté d'une cellule. Il donne la zone où la clé peut se trouver (renvoyé dans `filter`).
-4. **Découpe par rapport au filtre** : tout ce qui est hors du filtre est du fond. Les cellules entourées de clé sont gardées entières. Le reste du filtre est tranché au pixel par la gomme locale, puis le détourage est affiché.
-
-Deux moteurs, avec le même résultat :
-- le **service Django** (`django-cutout/`, vrai numpy), si `DJANGO_CUTOUT_URL` est défini ;
-- sinon le calcul en **JavaScript** dans le serveur NestJS (`claude-cutout.ts`).
-
-**Revenir au détourage local** annule le détourage Claude. **Exporter l'image en tableau numpy (JSON)** télécharge `image_numpy.json`.
 
 ### Contour de la clé et repères accrochés (sans IA)
 
@@ -193,8 +180,7 @@ Bouton **Identifier** : l'utilisateur fournit le **recto** et le **verso** de la
    usage.)
 2. **Cotes de l'ébauche** (`catalog-lookup.ts`) : recherche dans le **DOM de pages publiques** (moteur
    HTML, fiches produit : tableaux « Blade Length / Blade Width », listes « libellé valeur », FR/EN/ES/IT),
-   robots.txt respecté, aucune page protégée par connexion. Résultats gardés 24 h. (Repli API Claude
-   désactivé, activable par `CATALOG_USE_CLAUDE=1`.)
+   robots.txt respecté, aucune page protégée par connexion. Résultats gardés 24 h.
    Les références lues sont essayées dans l'ordre (3 au plus).
 3. **Repères X,Y sur les deux photos** : pour chaque face, mm/px = cote catalogue ÷ même cote mesurée sur
    cette face (longueur de lame en priorité, sinon longueur totale, sinon largeur de lame) ; perspective calculée pour chaque face (position de la caméra). Bascule **Recto / Verso** dans l'interface, chaque
@@ -264,32 +250,6 @@ croisement le long de X. Les axes sont enregistrés dans la session et dans le r
   Une coupe est marquée `doubtful` si son écart dépasse 25 % du pas. Sans échelle, les valeurs sont en pixels.
 - **Interface** : la carte « Code de taille » de l'onglet Repères se relit automatiquement à chaque photo, échelle ou pas. Les coupes douteuses y apparaissent en orange.
 
-### Repères IA : nuage de points dans le cadre de l'échelle
-
-Le bouton **Repères IA** envoie la photo à l'API Claude, qui repère chaque **cuvette** (fond d'entaille),
-chaque **alvéole** (creux fraisé sur la face) et chaque **point de perçage**. Le serveur recale le fond
-des cuvettes sur le contour réel de la clé, puis exprime chaque point dans le **cadre de l'échelle**
-(axes X,Y affichés, sinon repère de la clé détourée) : X le long de la lame depuis l'origine
-(épaulement), Y depuis l'axe X (dos de la lame), en px et en mm si l'échelle est connue. Chaque point est
-marqué d'un repère horizontal (parallèle à X) ; les cuvettes gardent leur repère perpendiculaire jusqu'à
-l'axe X. **Session → Exporter nuage de points IA (JSON)** enregistre le nuage :
-`{ cadre, mm_par_px, unite, points: [{ numero, type, image_px, x_px, y_px, x_mm, y_mm }] }`.
-
-### Repères IA (API Claude) — détails
-
-Le bouton **Repères IA** envoie la photo (réduite à 2576 px de côté maximum) à l'API Claude, qui renvoie
-la droite du bord non taillé de la lame et le fond de chaque entaille. Le serveur en tire, pour chaque
-entaille, un segment perpendiculaire à la lame (fond d'entaille → droite de référence) et fusionne les
-doublons. Les segments
-sont ajoutés aux repères (longueurs en pixels uniquement) ; leurs positions sont approximatives et à vérifier.
-
-Variables d'environnement du serveur :
-
-| Variable | Rôle |
-|---|---|
-| `CLAUDE_API_KEY` | Clé API Claude (obligatoire pour les repères IA ; `ANTHROPIC_API_KEY` est aussi accepté) |
-| `CLAUDE_MODEL` | Modèle utilisé, `claude-opus-5-5` par défaut |
-
 ### Mémoire
 
 | Variable | Défaut | Rôle |
@@ -297,11 +257,11 @@ Variables d'environnement du serveur :
 | `MAX_IMAGE_EDGE` | 3000 | Côté le plus long conservé ; les photos plus grandes sont réduites à l'ouverture |
 | `MAX_IMAGES` | 12 | Nombre de photos gardées en mémoire |
 | `REMOVE_SHADOW` | 1 | 0 = garder l'ombre portée dans le détourage (sinon retirée si présente) |
-| `DJANGO_CUTOUT_URL` | — | Adresse du service Django de détourage Claude (sinon calcul en JavaScript) |
 | `MAX_STORE_MB` | 120 | Budget mémoire des photos ; les plus anciennes sont retirées au-delà |
 | `REMBG_URL` | — | Adresse du service rembg (ex. `https://analyse-photo-rembg.onrender.com`) ; vide = détourage local |
 | `REMBG_MODEL` | `isnet-general-use` | Modèle rembg (`u2netp` pour 512 Mo de RAM, `birefnet-general` pour la meilleure qualité) |
 | `REMBG_TIMEOUT_MS` | `60000` | Délai maximal de réponse de rembg |
+| `REMBG_MAX_EDGE` | `1024` | Côté le plus long de la photo envoyée à rembg (le masque est agrandi ensuite) |
 | `MALLOC_ARENA_MAX` | — | À fixer à `2` sur Render (limite la fragmentation mémoire de sharp/libvips) |
 
 ## Lancer

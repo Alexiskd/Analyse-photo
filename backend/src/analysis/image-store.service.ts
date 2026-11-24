@@ -4,7 +4,6 @@ import sharp from 'sharp';
 import { Gray, glareAndDark, laplacianVariance, rgbToGray } from './vision';
 import { Segmentation, alphaMask, alphaToWork, keyFrame, segment, workChannels, workGray } from './segmentation';
 import { alignKey } from './align';
-import { NdArray, claudeMask, djangoMask, djangoUrl, gridFilter, maskToNdArray, refineMask, toNdArray } from './claude-cutout';
 import { eraseBackground } from './bg-eraser';
 import { textureCutFromSeeds } from './texture';
 import { ScaleEnds, metalAlongLine, scaleFromEnds } from './scale-ends';
@@ -34,8 +33,6 @@ interface StoredImage {
   /** Retirer l'ombre portée du détourage si elle est présente (booléen, défaut : true). */
   removeShadow: boolean;
   palette?: Palette;
-  /** Détourage par l'API Claude (masque numpy affiné), prioritaire sur rembg et la gomme locale. */
-  claudeSeg?: Segmentation;
 }
 
 /** Stockage en mémoire des photos décodées (RGB brut), limité aux plus récentes. */
@@ -92,10 +89,10 @@ export class ImageStoreService {
       width: image.width,
       height: image.height,
       version: image.version,
-      background: image.claudeSeg ? 'claude' : image.alpha ? 'removed-ai' : 'local',
+      background: image.alpha ? 'removed-ai' : 'local',
       removeShadow: image.removeShadow,
       shadow: image.seg?.shadow ? { present: image.seg.shadow.present, removed: image.seg.shadow.removed } : undefined,
-      filters: (image.claudeSeg ?? image.seg)?.filters,
+      filters: image.seg?.filters,
     };
   }
 
@@ -128,7 +125,6 @@ export class ImageStoreService {
   /** Détourage de la clé (calculé une fois par photo). */
   segmentation(id: string): Segmentation {
     const image = this.get(id);
-    if (image.claudeSeg) return image.claudeSeg;
     // Masque rembg (s'il existe) = filtre IA des trois filtres (IA, texture, palette).
     const aiMask = image.alpha ? alphaToWork(image.alpha, image.width, image.height) : null;
     image.seg ??= segment(image.rgb, image.width, image.height, { removeShadow: image.removeShadow, aiMask });
@@ -158,54 +154,12 @@ export class ImageStoreService {
     return res;
   }
 
-  /** Tableau équivalent numpy [h, w, 3] de la photo réduite (h × w ≤ pixels, 400 par défaut). */
-  ndarray(id: string, pixels?: number): NdArray {
-    const image = this.get(id);
-    return toNdArray(image.rgb, image.width, image.height, pixels);
-  }
-
-  /**
-   * Détourage par l'API Claude : tableau numpy → masque numpy, affiné au pixel par la gomme locale.
-   * reset = true revient au détourage précédent (rembg ou gomme locale).
-   */
-  async claudeCutout(id: string, pixels?: number, reset = false): Promise<{ image: ImageInfo; engine?: 'django' | 'javascript'; input?: number[]; mask?: NdArray; filter?: NdArray; note?: string }> {
-    const image = this.get(id);
-    if (reset) {
-      if (image.claudeSeg) {
-        image.claudeSeg = image.palette = undefined;
-        image.version++;
-      }
-      return { image: this.info(image) };
-    }
-    // Service Django (numpy) si DJANGO_CUTOUT_URL est défini, sinon même calcul en JavaScript.
-    let gh: number, gw: number, mask: Uint8Array, note: string, input: number[];
-    const engine = djangoUrl() ? 'django' : 'javascript';
-    if (engine === 'django') {
-      ({ mask, gh, gw, note, input } = await djangoMask(image.rgb, image.width, image.height, pixels));
-    } else {
-      const array = toNdArray(image.rgb, image.width, image.height, pixels);
-      [gh, gw] = array.shape;
-      input = array.shape;
-      ({ mask, note } = await claudeMask(array));
-    }
-    const { scale, gray } = workGray(image.rgb, image.width, image.height);
-    const fine = eraseBackground(workChannels(image.rgb, image.width, image.height, scale), gray);
-    const refined = refineMask(mask, gh, gw, fine.mask, fine.gray.width, fine.gray.height);
-    // Masque Claude affiné = filtre IA ; fusion avec les filtres texture et palette.
-    const seg = segment(image.rgb, image.width, image.height, { removeShadow: image.removeShadow, aiMask: refined });
-    if (!seg.components.length) throw new BadRequestException('Masque Claude sans clé exploitable.');
-    image.claudeSeg = seg;
-    image.palette = undefined;
-    image.version++;
-    return { image: this.info(image), engine, input, mask: maskToNdArray(mask, gh, gw), filter: maskToNdArray(gridFilter(mask, gh, gw).filter, gh, gw), note };
-  }
-
   /** Active ou désactive le retrait de l'ombre : le détourage est recalculé. */
   setRemoveShadow(id: string, remove: boolean): ImageInfo {
     const image = this.get(id);
     if (image.removeShadow !== remove) {
       image.removeShadow = remove;
-      image.seg = image.palette = image.claudeSeg = undefined;
+      image.seg = image.palette = undefined;
       // Nouveau détourage : nouvelle version (le PNG détouré et les repères calculés sont relus).
       image.version++;
     }
@@ -251,7 +205,7 @@ export class ImageStoreService {
     if (!frame) throw new UnprocessableEntityException('Alignement impossible : aucune clé détectée sur la photo.');
     const res = alignKey(image.rgb, image.width, image.height, frame, image.alpha);
     Object.assign(image, { rgb: res.rgb, width: res.width, height: res.height, alpha: res.alpha, version: image.version + 1 });
-    image.gray = image.stats = image.seg = image.palette = image.claudeSeg = undefined;
+    image.gray = image.stats = image.seg = image.palette = undefined;
     return { image: this.info(image), angleDeg: res.angleDeg };
   }
 
@@ -278,7 +232,7 @@ export class ImageStoreService {
       height,
       version: image.version + 1,
     });
-    image.gray = image.stats = image.seg = image.palette = image.claudeSeg = undefined;
+    image.gray = image.stats = image.seg = image.palette = undefined;
     return this.info(image);
   }
 
@@ -300,7 +254,7 @@ export class ImageStoreService {
     }
     const alpha = image.alpha ? rotateMask(image.alpha, w, h, clockwise) : undefined;
     Object.assign(image, { rgb: out, width: h, height: w, version: image.version + 1, alpha });
-    image.gray = image.stats = image.seg = image.palette = image.claudeSeg = undefined;
+    image.gray = image.stats = image.seg = image.palette = undefined;
     return this.info(image);
   }
 

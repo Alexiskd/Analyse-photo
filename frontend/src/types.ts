@@ -7,7 +7,7 @@ export interface ImageInfo {
   height: number;
   version: number;
   /** Arrière-plan : retiré par IA (rembg) dès le chargement, ou détourage local sans IA. */
-  background?: 'removed-ai' | 'local' | 'claude';
+  background?: 'removed-ai' | 'local';
   /** Retrait de l'ombre portée demandé (booléen). */
   removeShadow?: boolean;
   shadow?: { present: boolean; removed: boolean };
@@ -46,15 +46,6 @@ export interface AiPoint {
   y_px: number;
   x_mm: number | null;
   y_mm: number | null;
-}
-
-export interface AiMarkersResult {
-  annotations: Annotation[];
-  /** Nuage de points (cuvettes, alvéoles, perçages) dans le cadre de l'échelle. */
-  points?: AiPoint[];
-  frame?: { origin: Point; u: Point; n: Point } | null;
-  mmPerPx?: number | null;
-  note: string;
 }
 
 export interface AnalyzeResult {
@@ -244,22 +235,4 @@ export interface Palette {
   ombrePart: number;
   message: string;
   filtres?: { used: string[]; agreement: Record<string, number>; rejectedObjects: number; seed: string };
-}
-
-/** Tableau équivalent numpy en JSON : np.array(data, dtype) redonne le tableau. */
-export interface NdArray {
-  shape: number[];
-  dtype: 'uint8';
-  data: unknown;
-}
-
-/** Résultat du détourage par l'API Claude (tableau numpy → masque numpy). */
-export interface ClaudeCutout {
-  image: ImageInfo;
-  engine?: 'django' | 'javascript';
-  input?: number[];
-  mask?: NdArray;
-  /** Filtre : masque dilaté d'une cellule, zone de découpe au pixel. */
-  filter?: NdArray;
-  note?: string;
 }
