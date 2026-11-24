@@ -165,3 +165,42 @@ test('ébauche : dimensions en mm à partir de l’échelle, contour fermé', as
   assert.equal(noScale.dimensions.lengthMm, null);
   assert.equal(noScale.outline.mm, null);
 });
+
+test('mesure automatique : priorité mm/px fourni, puis longueur de clé si pas de pièce', async () => {
+  const { measure, autoScale } = await import('../src/analysis/measure');
+  const k = flatKey({ angle: 10, headRight: true, cuts: 'top' });
+  const seg = segment(k.rgb, k.w, k.h);
+  const gray = rgbToGray(k.rgb, k.w, k.h);
+  // Aucune pièce sur cette photo : sans option, pas d'échelle.
+  const none = autoScale(gray, seg);
+  assert.equal(none.source, null);
+  assert.equal(none.mmPerPx, null);
+  // Longueur fournie : 1100 px ↔ 55 mm.
+  const byLength = measure(gray, seg, { keyLengthMm: 55 });
+  assert.equal(byLength.scale.source, 'longueur');
+  assert.ok(Math.abs(byLength.scale.mmPerPx! - 0.05) < 0.0005, `mm/px ${byLength.scale.mmPerPx}`);
+  assert.ok(Math.abs(byLength.blank!.dimensions.bladeLengthMm! - 40) <= 0.5);
+  // mm/px fourni : prioritaire.
+  const given = measure(gray, seg, { mmPerPx: 0.1, keyLengthMm: 55 });
+  assert.equal(given.scale.source, 'client');
+  assert.ok(Math.abs(given.blank!.dimensions.lengthMm! - 110) <= 1);
+});
+
+test('mesure automatique : pièce de 2 € détectée = échelle', async () => {
+  const { autoScale } = await import('../src/analysis/measure');
+  const k = flatKey({ angle: 0, headRight: false, cuts: 'top' });
+  // Ajoute une pièce de 2 € (Ø 200 px → 0,12875 mm/px) en bas à droite.
+  const [cx, cy, r] = [1300, 1000, 100];
+  for (let y = cy - r - 2; y <= cy + r + 2; y++) {
+    for (let x = cx - r - 2; x <= cx + r + 2; x++) {
+      const inside = Math.min(1, Math.max(0, r + 0.5 - Math.hypot(x - cx, y - cy)));
+      if (!inside) continue;
+      const i = (y * k.w + x) * 3;
+      const v = Math.round(inside * (70 + 20 * Math.sin((x + y) / 9)) + (1 - inside) * k.rgb[i]);
+      k.rgb[i] = k.rgb[i + 1] = k.rgb[i + 2] = v;
+    }
+  }
+  const s = autoScale(rgbToGray(k.rgb, k.w, k.h), segment(k.rgb, k.w, k.h), { keyLengthMm: 99 });
+  assert.equal(s.source, 'piece', s.message);
+  assert.ok(Math.abs(s.mmPerPx! - 25.75 / 200) / (25.75 / 200) < 0.02, `mm/px ${s.mmPerPx}`);
+});

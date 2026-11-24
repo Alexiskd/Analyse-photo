@@ -19,6 +19,8 @@ niveaux de gris, variance du Laplacien, médian 5×5, réduction INTER_AREA, Can
 
 | Méthode | Route | Rôle |
 |---|---|---|
+| POST | `/api/measure` (multipart `file`, option `mmPerPx` ou `keyLengthMm`) | **Mesure en un appel** : échelle, dimensions, ébauche, liens PNG |
+| GET | `/api/images/:id/scale[?mmPerPx=&keyLengthMm=]` | Échelle automatique seule (mm/px et origine) |
 | POST | `/api/images` (multipart `file`) | Charge une photo (orientation EXIF appliquée) → `{id, width, height, version}` |
 | GET | `/api/images/:id` | Photo en PNG |
 | POST | `/api/images/:id/rotate` `{clockwise}` | Rotation de 90° |
@@ -52,6 +54,19 @@ axes X,Y gradués posés sans saisie. Sinon, le bouton X,Y permet de saisir la d
 de la lame, largeur de la tête (px, et mm si l'échelle est connue), rectangle englobant, contour simplifié
 (pixels de la photo, et mm dans le repère X,Y de la clé). Échelle : paramètre `mmPerPx`, sinon pièce de
 2 € détectée, sinon aucune. Aucune identification de référence commerciale n'est faite.
+
+### API de mesure en un appel
+
+```bash
+curl -F file=@cle.jpg https://analyse-photo.onrender.com/api/measure
+# sans pièce de 2 € sur la photo : fournir la longueur réelle de la clé
+curl -F file=@cle.jpg -F keyLengthMm=56 https://analyse-photo.onrender.com/api/measure
+```
+
+Réponse : `image` (id, taille), `scale` (`mmPerPx`, `source` = `client` | `piece` | `longueur` | `null`,
+pièce détectée, message), `dimensions` (longueur, lame, tête en px et mm), `frame` (axes X,Y), `bbox`,
+`outline` (contour en px et en mm), `links` (photo, clé détourée, ébauche PNG recadrée…).
+Priorité de l'échelle : `mmPerPx` fourni → pièce de 2 € détectée → `keyLengthMm` fourni.
 
 ### Axes X,Y (croix latine)
 
