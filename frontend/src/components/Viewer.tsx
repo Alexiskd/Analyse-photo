@@ -2,17 +2,16 @@ import { useEffect, useRef } from 'react';
 import type { AiPoint, Annotation, Axes, Mode, Placement, Point, View } from '../types';
 import { depthMm, mm3 } from '../lib/depth';
 import { placed, scaleOf, toImage, toScreen, zoomAt } from '../lib/geometry';
+import { levelsOf, pick } from '../lib/pyramid';
+import { viewStore } from '../lib/viewStore';
 import { makeProjector } from '../lib/perspective';
 
 interface Props {
   source: CanvasImageSource | null;
   width: number;
   height: number;
-  /** Vue commune (zoom et déplacement partagés par recto et verso). */
-  view: View;
   /** Placement d'affichage de cette photo (rotation, échelle, centre) ; la photo elle-même n'est jamais modifiée. */
   place?: Placement | null;
-  onViewChange: (v: View) => void;
   onSize: (w: number, h: number) => void;
   onFit: () => void;
   mode: Mode;
@@ -128,39 +127,67 @@ function drawAxes(ctx: CanvasRenderingContext2D, view: View, axes: Axes) {
   ctx.restore();
 }
 
-/** Zone photo : zoom molette au curseur, glisser pour déplacer, double-clic pour ajuster. */
+/**
+ * Zone photo : zoom molette au curseur, glisser pour déplacer, double-clic pour ajuster.
+ *
+ * Rapide par construction :
+ * - deux calques : la photo (redessinée seulement quand la vue, l'image ou le placement changent) et, par-dessus,
+ *   les axes et les repères (redessinés seuls quand on trace) ;
+ * - la vue (zoom, déplacement) vient de `viewStore`, hors de React : déplacer ou zoomer ne redessine que les canvas ;
+ * - pyramide d'images : en dézoom, la copie réduite adaptée est dessinée au lieu de la photo pleine taille ;
+ * - lissage léger pendant le mouvement, lissage fin 150 ms après l'arrêt.
+ */
 export function Viewer(p: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
+  const photoRef = useRef<HTMLCanvasElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const size = useRef({ w: 0, h: 0 });
   const drag = useRef<{ x: number; y: number; dragged: boolean } | null>(null);
   const latest = useRef(p);
   latest.current = p;
   const frame = useRef<number | null>(null);
+  const need = useRef({ photo: true, overlay: true });
+  /** Fin de mouvement (lissage fin quand on s'arrête). */
+  const moving = useRef<{ until: number; timer: number | null }>({ until: 0, timer: null });
 
-  const draw = () => {
-    frame.current = null;
-    const canvas = canvasRef.current;
+  /** Vue effective de cette photo : vue commune + placement (rotation dents au nord, échelle liée). */
+  const effView = () => placed(viewStore.get(), latest.current.place);
+
+  const drawPhoto = () => {
+    const canvas = photoRef.current;
     if (!canvas) return;
-    const { source, width, height, pts, annotations, annotationStart, axes } = latest.current;
-    // Vue effective de cette photo : vue commune + placement (rotation dents au nord, échelle liée).
-    const view = placed(latest.current.view, latest.current.place);
+    const { source, width, height } = latest.current;
+    const view = effView();
     const dpr = window.devicePixelRatio || 1;
     const { w, h } = size.current;
-    const ctx = canvas.getContext('2d')!;
+    const ctx = canvas.getContext('2d', { alpha: false })!;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = '#20252b';
     ctx.fillRect(0, 0, w, h);
     if (!source) return;
     const s = scaleOf(view);
+    const interacting = performance.now() < moving.current.until;
     ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = s > 1 ? 'low' : 'high';
+    ctx.imageSmoothingQuality = interacting || s > 1 ? 'low' : 'high';
+    // Copie de la pyramide adaptée au zoom (au moins 1 pixel d'image par pixel d'écran).
+    const img = pick(levelsOf(source, width, height, () => schedule('photo')), width * s * dpr);
     // Photo complète, à sa taille d'origine, dessinée tournée et mise à l'échelle par la vue (pixels inchangés).
     const ca = Math.cos(view.angle ?? 0) * s, sa = Math.sin(view.angle ?? 0) * s;
     ctx.setTransform(dpr * ca, dpr * sa, -dpr * sa, dpr * ca, dpr * view.offset[0], dpr * view.offset[1]);
-    ctx.drawImage(source, 0, 0, width, height);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.drawImage(img, 0, 0, width, height);
+  };
 
+  const drawOverlay = () => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const { source, pts, annotations, annotationStart, axes } = latest.current;
+    const view = effView();
+    const dpr = window.devicePixelRatio || 1;
+    const { w, h } = size.current;
+    const ctx = canvas.getContext('2d')!;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    if (!source) return;
     if (axes) drawAxes(ctx, view, axes);
 
     if (pts.length) {
@@ -238,39 +265,72 @@ export function Viewer(p: Props) {
     );
   };
 
-  const schedule = () => {
-    if (frame.current == null) frame.current = requestAnimationFrame(draw);
+  const run = () => {
+    frame.current = null;
+    const n = need.current;
+    if (n.photo) drawPhoto();
+    if (n.overlay) drawOverlay();
+    need.current = { photo: false, overlay: false };
   };
 
-  useEffect(schedule);
+  const schedule = (what: 'photo' | 'overlay' | 'all' = 'all') => {
+    if (what !== 'overlay') need.current.photo = true;
+    if (what !== 'photo') need.current.overlay = true;
+    if (frame.current == null) frame.current = requestAnimationFrame(run);
+  };
+
+  // À chaque rendu React : calque des repères ; la photo seulement si l'image, sa taille ou son placement ont changé.
+  const shown = useRef<{ source: unknown; width: number; height: number; place: unknown }>({ source: null, width: 0, height: 0, place: null });
+  useEffect(() => {
+    const prev = shown.current;
+    const changed = prev.source !== p.source || prev.width !== p.width || prev.height !== p.height || prev.place !== p.place;
+    shown.current = { source: p.source, width: p.width, height: p.height, place: p.place };
+    schedule(changed ? 'all' : 'overlay');
+  });
 
   useEffect(() => {
     const wrap = wrapRef.current!;
     const canvas = canvasRef.current!;
+    const photo = photoRef.current!;
     const ro = new ResizeObserver(() => {
       const w = wrap.clientWidth;
       const h = wrap.clientHeight;
       const dpr = window.devicePixelRatio || 1;
       size.current = { w, h };
-      canvas.width = Math.round(w * dpr);
-      canvas.height = Math.round(h * dpr);
-      canvas.style.width = `${w}px`;
-      canvas.style.height = `${h}px`;
+      for (const c of [canvas, photo]) {
+        c.width = Math.round(w * dpr);
+        c.height = Math.round(h * dpr);
+        c.style.width = `${w}px`;
+        c.style.height = `${h}px`;
+      }
       latest.current.onSize(w, h);
-      schedule();
+      schedule('all');
     });
     ro.observe(wrap);
+    // Vue commune modifiée (ici ou dans l'autre visionneuse) : redessin des deux calques, lissage fin à l'arrêt.
+    const unsubscribe = viewStore.subscribe(() => {
+      const m = moving.current;
+      m.until = performance.now() + 150;
+      if (m.timer != null) clearTimeout(m.timer);
+      m.timer = window.setTimeout(() => {
+        m.timer = null;
+        schedule('photo');
+      }, 160);
+      schedule('all');
+    });
     const wheel = (e: WheelEvent) => {
       e.preventDefault();
       if (!latest.current.source) return;
       const r = canvas.getBoundingClientRect();
-      latest.current.onViewChange(zoomAt(latest.current.view, e.clientX - r.left, e.clientY - r.top, e.deltaY < 0 ? 1.15 : 1 / 1.15));
+      viewStore.set(zoomAt(viewStore.get(), e.clientX - r.left, e.clientY - r.top, e.deltaY < 0 ? 1.15 : 1 / 1.15));
     };
     canvas.addEventListener('wheel', wheel, { passive: false });
     return () => {
       ro.disconnect();
+      unsubscribe();
       canvas.removeEventListener('wheel', wheel);
       if (frame.current != null) cancelAnimationFrame(frame.current);
+      if (moving.current.timer != null) clearTimeout(moving.current.timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -308,10 +368,10 @@ export function Viewer(p: Props) {
     if (pointers.current.size === 2 && pinch.current) {
       const now = pinchState();
       const prev = pinch.current;
-      let v = zoomAt(p.view, now.mx, now.my, prev.dist > 0 ? now.dist / prev.dist : 1);
+      let v = zoomAt(viewStore.get(), now.mx, now.my, prev.dist > 0 ? now.dist / prev.dist : 1);
       v = { ...v, offset: [v.offset[0] + now.mx - prev.mx, v.offset[1] + now.my - prev.my] };
       pinch.current = now;
-      p.onViewChange(v);
+      viewStore.set(v);
       return;
     }
     const d = drag.current;
@@ -325,7 +385,10 @@ export function Viewer(p: Props) {
     d.x = x;
     d.y = y;
     // Pendant un tracé, un glissement au doigt déplace quand même la photo (pas de clic).
-    if (p.mode === 'pan' || e.pointerType === 'touch') p.onViewChange({ ...p.view, offset: [p.view.offset[0] + dx, p.view.offset[1] + dy] });
+    if (p.mode === 'pan' || e.pointerType === 'touch') {
+      const v = viewStore.get();
+      viewStore.set({ ...v, offset: [v.offset[0] + dx, v.offset[1] + dy] });
+    }
   };
 
   const onPointerUp = (e: React.PointerEvent) => {
@@ -335,7 +398,7 @@ export function Viewer(p: Props) {
     drag.current = null;
     if (!d || !p.source || p.mode === 'pan' || d.dragged) return;
     const [x, y] = local(e);
-    const pt = toImage(placed(p.view, p.place), x, y);
+    const pt = toImage(effView(), x, y);
     p.onImageClick(pt, pt[0] >= 0 && pt[0] < p.width && pt[1] >= 0 && pt[1] < p.height);
   };
 
@@ -347,8 +410,12 @@ export function Viewer(p: Props) {
 
   return (
     <div ref={wrapRef} className="viewer">
+      {/* Calque photo (dessous) : ne reçoit pas les appuis. */}
+      <canvas ref={photoRef} className="viewer-photo" aria-hidden="true" />
+      {/* Calque des axes et repères (dessus) : reçoit les appuis, la molette et le pincement. */}
       <canvas
         ref={canvasRef}
+        className="viewer-overlay"
         style={{ cursor: p.mode === 'pan' ? 'grab' : 'crosshair' }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}

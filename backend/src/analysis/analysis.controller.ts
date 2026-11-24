@@ -8,12 +8,21 @@ import {
   ParseUUIDPipe,
   Post,
   Query,
+  Res,
   UnprocessableEntityException,
   StreamableFile,
   UploadedFile,
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import type { Response } from 'express';
+
+/**
+ * En-tête de cache des images : une adresse versionnée (?v=…) ne change jamais de contenu (immuable, 1 an) ;
+ * sans version, une heure seulement.
+ */
+const imageCache = (res: Response, v?: string) =>
+  res.setHeader('Cache-Control', v ? 'private, max-age=31536000, immutable' : 'private, max-age=3600');
 import { ImageStoreService } from './image-store.service';
 import { analyze, detectCoin } from './analysis.logic';
 import { Blank, extractBlank } from './blank';
@@ -129,15 +138,20 @@ export class AnalysisController {
   }
 
   @Get(':id')
-  @Header('Cache-Control', 'private, max-age=3600')
-  async image(@Param('id', ParseUUIDPipe) id: string, @Query('format') format?: string): Promise<StreamableFile> {
+  async image(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Res({ passthrough: true }) res: Response,
+    @Query('format') format?: string,
+    @Query('v') v?: string,
+  ): Promise<StreamableFile> {
+    imageCache(res, v);
     const fmt = format === 'png' ? 'png' : 'jpeg';
     return new StreamableFile(await this.store.encode(id, fmt), { type: `image/${fmt}` });
   }
 
   @Get(':id/cutout')
-  @Header('Cache-Control', 'private, max-age=3600')
-  async cutout(@Param('id', ParseUUIDPipe) id: string): Promise<StreamableFile> {
+  async cutout(@Param('id', ParseUUIDPipe) id: string, @Res({ passthrough: true }) res: Response, @Query('v') v?: string): Promise<StreamableFile> {
+    imageCache(res, v);
     return new StreamableFile(await this.store.cutout(id), { type: 'image/png' });
   }
 

@@ -51,6 +51,8 @@ import { dist, fitPlaced, placeOf, toBottomEdge } from './lib/geometry';
 import { makeImageToModel } from './lib/perspective';
 import { buildReport, buildSession, download, readSession, renderAnnotated } from './lib/files';
 import { shrinkPhoto } from './lib/photo';
+import { adjustImage } from './lib/adjust';
+import { viewStore } from './lib/viewStore';
 import { Viewer } from './components/Viewer';
 import { ImageSettings } from './components/ImageSettings';
 import { MeasureTable } from './components/MeasureTable';
@@ -71,7 +73,6 @@ import {
   type LoadedImage,
   type Mode,
   type Point,
-  type View,
 } from './types';
 
 const INITIAL_INFO = 'Ouvrez une photo. Molette : zoom ; glisser : déplacer ; double-clic : ajuster.';
@@ -85,7 +86,6 @@ export default function App() {
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   const [mode, setMode] = useState<Mode>('pan');
   const [annotationStart, setAnnotationStart] = useState<Point | null>(null);
-  const [view, setView] = useState<View>({ base: 1, zoom: 1, offset: [0, 0] });
   const [brightness, setBrightness] = useState(0);
   const [contrast, setContrast] = useState(1);
   const [showOriginal, setShowOriginal] = useState(false);
@@ -194,25 +194,13 @@ export default function App() {
   const source = useMemo<CanvasImageSource | null>(() => {
     if (showCutout && cutout) return cutout;
     if (!bitmap || showOriginal || (b === 0 && c === 1)) return bitmap;
-    const canvas = document.createElement('canvas');
-    canvas.width = bitmap.width;
-    canvas.height = bitmap.height;
-    const ctx = canvas.getContext('2d')!;
-    ctx.drawImage(bitmap, 0, 0);
-    const data = ctx.getImageData(0, 0, canvas.width, canvas.height);
-    const px = data.data;
-    for (let i = 0; i < px.length; i += 4) {
-      px[i] = px[i] * c + b;
-      px[i + 1] = px[i + 1] * c + b;
-      px[i + 2] = px[i + 2] * c + b;
-    }
-    ctx.putImageData(data, 0, 0);
-    return canvas;
+    // Une seule passe par le filtre du canvas (plus de boucle JavaScript sur chaque pixel).
+    return adjustImage(bitmap, b, c);
   }, [bitmap, showOriginal, b, c, showCutout, cutout]);
 
   /** Vue qui montre toute la photo (complète, avec son placement : dents au nord, échelle liée à l'autre face). */
   const fit = (img: LoadedImage | null = image) => {
-    if (img) setView(fitPlaced(img, canvasSize.current.w, canvasSize.current.h));
+    if (img) viewStore.set(fitPlaced(img, canvasSize.current.w, canvasSize.current.h));
   };
 
   const runAnalyze = async (img: LoadedImage | null, cal: Calibration, nAnnotations: number) => {
@@ -952,9 +940,7 @@ export default function App() {
             source={source}
             width={image?.width ?? 0}
             height={image?.height ?? 0}
-            view={view}
             place={image ? placeOf(image) : null}
-            onViewChange={setView}
             onSize={(w, h) => (canvasSize.current = { w, h })}
             onFit={() => fit()}
             mode={mode}
@@ -975,9 +961,7 @@ export default function App() {
             source={otherBitmap}
             width={otherSnap.image.width}
             height={otherSnap.image.height}
-            view={view}
             place={placeOf(otherSnap.image)}
-            onViewChange={setView}
             onSize={() => undefined}
             onFit={() => fit()}
             mode="pan"

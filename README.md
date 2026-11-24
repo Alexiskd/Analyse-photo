@@ -57,6 +57,19 @@ rembg tourne dans un service séparé (`rembg/Dockerfile`) : sur Render, créer 
 **Root Directory = `rembg`**, puis renseigner `REMBG_URL` sur le service principal.
 Le modèle `isnet-general-use` demande environ 1 Go de RAM : sur l'offre gratuite (512 Mo), utiliser `REMBG_MODEL=u2netp`.
 
+### Visionneuse rapide
+
+- **Deux calques** : la photo (dessous) n'est redessinée que si la vue, l'image ou son placement changent ; les axes et
+  repères (dessus) se redessinent seuls pendant un tracé.
+- **Vue hors de React** (`lib/viewStore.ts`) : glisser, zoomer ou pincer ne redessine que les canvas, pas toute l'interface ;
+  recto et verso partagent la même vue.
+- **Pyramide d'images** (`lib/pyramid.ts`) : copies ½, ¼… préparées en arrière-plan ; en dézoom, la plus petite copie qui garde
+  au moins un pixel d'image par pixel d'écran est dessinée. Lissage léger pendant le mouvement, fin 150 ms après l'arrêt.
+- **Luminosité / contraste** (`lib/adjust.ts`) : une seule passe par le filtre du canvas (SVG feComponentTransfer, même formule
+  pixel × contraste + luminosité), vérifiée sur un pixel au démarrage, avec repli sur l'ancien calcul.
+- **Serveur** : JPEG d'affichage et détourage PNG gardés en cache par version ; adresses versionnées (`?v=`) servies avec
+  `Cache-Control: immutable`.
+
 ### Recto + verso toujours analysés ensemble, photo toujours complète
 
 **Ouvrir recto + verso** : on choisit les deux photos d'un coup (1re = recto, 2e = verso). Si on n'en choisit qu'une, le bouton **Ajouter le verso** apparaît.

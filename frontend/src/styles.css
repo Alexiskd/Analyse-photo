@@ -25,3 +25,12 @@ nav::-webkit-scrollbar {
   user-select: none;
   -webkit-user-select: none;
 }
+/* Visionneuse en deux calques : photo dessous, axes et repères dessus (seul le calque du dessus reçoit les appuis). */
+.viewer canvas.viewer-photo,
+.viewer canvas.viewer-overlay {
+  position: absolute;
+  inset: 0;
+}
+.viewer canvas.viewer-photo {
+  pointer-events: none;
+}

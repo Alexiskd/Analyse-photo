@@ -33,6 +33,8 @@ interface StoredImage {
   /** Retirer l'ombre portée du détourage si elle est présente (booléen, défaut : true). */
   removeShadow: boolean;
   palette?: Palette;
+  /** Encodages déjà faits pour la version courante (affichage JPEG, détourage PNG) : renvoyés sans réencoder. */
+  encoded?: { version: number; jpeg?: Buffer; cutout?: Buffer };
 }
 
 /** Stockage en mémoire des photos décodées (RGB brut), limité aux plus récentes. */
@@ -111,9 +113,28 @@ export class ImageStoreService {
     return image.stats;
   }
 
-  /** Photo encodée à la demande (non mise en cache) : JPEG pour l'affichage, PNG sans perte pour les sessions. */
+  /** Cache d'encodage de la version courante de la photo (vidé à chaque nouvelle version). */
+  private encodedOf(image: StoredImage) {
+    if (image.encoded?.version !== image.version) image.encoded = { version: image.version };
+    return image.encoded;
+  }
+
+  /**
+   * Photo encodée : JPEG pour l'affichage (gardé en cache pour la version courante, l'URL versionnée est mise en
+   * cache par le navigateur), PNG sans perte pour les sessions (non gardé).
+   */
   async encode(id: string, format: ImageFormat): Promise<Buffer> {
     const image = this.get(id);
+    if (format === 'jpeg') {
+      const cache = this.encodedOf(image);
+      if (cache.jpeg) return cache.jpeg;
+      const version = image.version;
+      const jpeg = await sharp(Buffer.from(image.rgb.buffer, image.rgb.byteOffset, image.rgb.length), {
+        raw: { width: image.width, height: image.height, channels: 3 },
+      }).jpeg({ quality: 90, chromaSubsampling: '4:4:4', mozjpeg: true }).toBuffer();
+      if (image.version === version) this.encodedOf(image).jpeg = jpeg;
+      return jpeg;
+    }
     const pipeline = sharp(Buffer.from(image.rgb.buffer, image.rgb.byteOffset, image.rgb.length), {
       raw: { width: image.width, height: image.height, channels: 3 },
     });
@@ -170,6 +191,9 @@ export class ImageStoreService {
   /** PNG détouré : photo d'origine avec fond transparent (mêmes dimensions, mêmes coordonnées). */
   async cutout(id: string, crop?: [number, number, number, number]): Promise<Buffer> {
     const image = this.get(id);
+    // Détourage complet déjà encodé pour cette version : renvoyé tel quel (le recadré n'est pas gardé).
+    if (!crop && this.encodedOf(image).cutout) return this.encodedOf(image).cutout!;
+    const version = image.version;
     const seg = this.segmentation(id);
     // Détourage fusionné (trois filtres : IA, texture, palette) : masque de travail agrandi.
     const alpha = await sharp(Buffer.from(alphaMask(seg)), { raw: { width: seg.width, height: seg.height, channels: 1 } })
@@ -184,7 +208,10 @@ export class ImageStoreService {
       .png({ compressionLevel: 6 })
       .toBuffer()
       .then((png) => {
-        if (!crop) return png;
+        if (!crop) {
+          if (image.version === version) this.encodedOf(image).cutout = png;
+          return png;
+        }
         // Recadrage sur la clé, avec une marge de 2 %.
         const m = Math.round(Math.max(image.width, image.height) * 0.02);
         const left = Math.max(0, crop[0] - m);
@@ -260,7 +287,8 @@ export class ImageStoreService {
 
   private bytes(): number {
     let total = 0;
-    for (const img of this.images.values()) total += img.rgb.length + (img.gray?.data.length ?? 0) + (img.alpha?.length ?? 0);
+    for (const img of this.images.values())
+      total += img.rgb.length + (img.gray?.data.length ?? 0) + (img.alpha?.length ?? 0) + (img.encoded?.jpeg?.length ?? 0) + (img.encoded?.cutout?.length ?? 0);
     return total;
   }
 
