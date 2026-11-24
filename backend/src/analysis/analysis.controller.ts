@@ -7,6 +7,7 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Query,
   StreamableFile,
   UploadedFile,
   UseInterceptors,
@@ -65,11 +66,10 @@ export class AnalysisController {
   }
 
   @Get(':id')
-  @Header('Content-Type', 'image/png')
   @Header('Cache-Control', 'private, max-age=3600')
-  async image(@Param('id', ParseUUIDPipe) id: string): Promise<StreamableFile> {
-    const { data } = await this.store.png(id);
-    return new StreamableFile(data);
+  async image(@Param('id', ParseUUIDPipe) id: string, @Query('format') format?: string): Promise<StreamableFile> {
+    const fmt = format === 'png' ? 'png' : 'jpeg';
+    return new StreamableFile(await this.store.encode(id, fmt), { type: `image/${fmt}` });
   }
 
   @Post(':id/rotate')

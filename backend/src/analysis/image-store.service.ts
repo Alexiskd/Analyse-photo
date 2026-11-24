@@ -5,6 +5,12 @@ import { Gray, glareAndDark, laplacianVariance, rgbToGray } from './vision';
 import { GlobalStats } from './analysis.logic';
 import { ImageInfo } from './analysis.types';
 
+// Mémoire limitée (offre Render gratuite : 512 Mo) : pas de cache libvips, un seul thread.
+sharp.cache(false);
+sharp.concurrency(1);
+
+export type ImageFormat = 'jpeg' | 'png';
+
 interface StoredImage {
   id: string;
   rgb: Uint8Array;
@@ -14,7 +20,6 @@ interface StoredImage {
   touched: number;
   gray?: Gray;
   stats?: GlobalStats;
-  png?: Buffer;
 }
 
 /** Stockage en mémoire des photos décodées (RGB brut), limité aux plus récentes. */
@@ -22,6 +27,10 @@ interface StoredImage {
 export class ImageStoreService {
   private readonly images = new Map<string, StoredImage>();
   private readonly maxImages = Number(process.env.MAX_IMAGES ?? 12);
+  /** Côté le plus long conservé : les photos plus grandes sont réduites à l'ouverture. */
+  private readonly maxEdge = Number(process.env.MAX_IMAGE_EDGE ?? 3000);
+  /** Budget mémoire total des photos stockées (RGB + niveaux de gris). */
+  private readonly maxBytes = Number(process.env.MAX_STORE_MB ?? 120) * 1024 * 1024;
 
   async add(buffer: Buffer): Promise<ImageInfo> {
     let decoded: { data: Buffer; info: sharp.OutputInfo };
@@ -29,6 +38,7 @@ export class ImageStoreService {
       // rotate() sans argument applique l'orientation EXIF, comme cv2.imdecode(IMREAD_COLOR).
       decoded = await sharp(buffer, { limitInputPixels: 120_000_000 })
         .rotate()
+        .resize(this.maxEdge, this.maxEdge, { fit: 'inside', withoutEnlargement: true })
         .removeAlpha()
         .toColourspace('srgb')
         .raw()
@@ -76,14 +86,15 @@ export class ImageStoreService {
     return image.stats;
   }
 
-  async png(id: string): Promise<{ data: Buffer; version: number }> {
+  /** Photo encodée à la demande (non mise en cache) : JPEG pour l'affichage, PNG sans perte pour les sessions. */
+  async encode(id: string, format: ImageFormat): Promise<Buffer> {
     const image = this.get(id);
-    image.png ??= await sharp(Buffer.from(image.rgb.buffer, image.rgb.byteOffset, image.rgb.length), {
+    const pipeline = sharp(Buffer.from(image.rgb.buffer, image.rgb.byteOffset, image.rgb.length), {
       raw: { width: image.width, height: image.height, channels: 3 },
-    })
-      .png({ compressionLevel: 3 })
-      .toBuffer();
-    return { data: image.png, version: image.version };
+    });
+    return format === 'png'
+      ? pipeline.png({ compressionLevel: 6 }).toBuffer()
+      : pipeline.jpeg({ quality: 92, chromaSubsampling: '4:4:4' }).toBuffer();
   }
 
   /** Rotation de 90° (sens horaire ou antihoraire), même convention que cv2.rotate. */
@@ -103,12 +114,19 @@ export class ImageStoreService {
       }
     }
     Object.assign(image, { rgb: out, width: h, height: w, version: image.version + 1 });
-    image.gray = image.stats = image.png = undefined;
+    image.gray = image.stats = undefined;
     return this.info(image);
   }
 
+  private bytes(): number {
+    let total = 0;
+    for (const img of this.images.values()) total += img.rgb.length + (img.gray?.data.length ?? 0);
+    return total;
+  }
+
+  /** Retire les photos les moins récemment utilisées (la plus récente est toujours gardée). */
   private evict() {
-    while (this.images.size > this.maxImages) {
+    while (this.images.size > 1 && (this.images.size > this.maxImages || this.bytes() > this.maxBytes)) {
       let oldest: StoredImage | undefined;
       for (const img of this.images.values()) if (!oldest || img.touched < oldest.touched) oldest = img;
       if (!oldest) return;

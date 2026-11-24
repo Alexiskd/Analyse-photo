@@ -21,7 +21,8 @@ const json = (body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 });
 
-export const imageUrl = (img: ImageInfo) => `/api/images/${img.id}?v=${img.version}`;
+export const imageUrl = (img: ImageInfo, format: 'jpeg' | 'png' = 'jpeg') =>
+  `/api/images/${img.id}?v=${img.version}&format=${format}`;
 
 export function uploadImage(file: Blob, name = 'photo.png'): Promise<ImageInfo> {
   const form = new FormData();
