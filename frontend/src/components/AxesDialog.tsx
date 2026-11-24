@@ -7,14 +7,30 @@ interface Props {
   hasAxes: boolean;
   /** Libellé de la longueur saisie (ex. « Longueur de lame : cran de butée → pointe »). */
   lengthLabel?: string;
+  /** Distance cran de butée → pointe en pixels (après les deux appuis) : relie la longueur et l'échelle. */
+  lengthPx?: number | null;
   onApply: (keyLengthMm: number, stepMm: number) => void;
   onRemove: () => void;
   onClose: () => void;
 }
 
-/** Saisie de la dimension de la clé et de l'échelle (pas des graduations) pour les axes X,Y. */
-export function AxesDialog({ keyLengthMm, stepMm, hasAxes, lengthLabel, onApply, onRemove, onClose }: Props) {
+/** Saisie des axes X,Y : longueur cran de butée → pointe (mm) ou échelle (µm/px), liées entre elles, et pas des graduations. */
+export function AxesDialog({ keyLengthMm, stepMm, hasAxes, lengthLabel, lengthPx, onApply, onRemove, onClose }: Props) {
+  const px = lengthPx && lengthPx > 0 ? lengthPx : null;
+  const fmt = (v: number, d: number) => String(+v.toFixed(d)).replace('.', ',');
   const [length, setLength] = useState(keyLengthMm ? String(keyLengthMm) : '');
+  // Échelle saisie en µm/px : longueur (mm) = échelle × distance en px ÷ 1000. Les deux champs se suivent.
+  const [scale, setScale] = useState(keyLengthMm && px ? fmt((keyLengthMm * 1000) / px, 2) : '');
+  const changeLength = (v: string) => {
+    setLength(v);
+    const n = Number(v.replace(',', '.'));
+    if (px) setScale(Number.isFinite(n) && n > 0 ? fmt((n * 1000) / px, 2) : '');
+  };
+  const changeScale = (v: string) => {
+    setScale(v);
+    const n = Number(v.replace(',', '.'));
+    if (px) setLength(Number.isFinite(n) && n > 0 ? fmt((n * px) / 1000, 3) : '');
+  };
   // Pas des graduations saisi en mm.
   const [step, setStep] = useState(String(stepMm));
   const l = Number(length.replace(',', '.'));
@@ -46,14 +62,26 @@ export function AxesDialog({ keyLengthMm, stepMm, hasAxes, lengthLabel, onApply,
           margin="dense"
           label={lengthLabel ?? 'Longueur : cran de butée → pointe'}
           value={length}
-          onChange={(e) => setLength(e.target.value)}
+          onChange={(e) => changeLength(e.target.value)}
           error={length !== '' && !lengthOk}
           slotProps={{ input: { endAdornment: <InputAdornment position="end">mm</InputAdornment> }, htmlInput: { inputMode: 'decimal' } }}
         />
+        {px && (
+          <TextField
+            fullWidth
+            margin="dense"
+            label="Échelle"
+            value={scale}
+            onChange={(e) => changeScale(e.target.value)}
+            error={scale !== '' && !lengthOk}
+            helperText={`Cran → pointe mesuré : ${fmt(px, 1)} px`}
+            slotProps={{ input: { endAdornment: <InputAdornment position="end">µm/px</InputAdornment> }, htmlInput: { inputMode: 'decimal' } }}
+          />
+        )}
         <TextField
           fullWidth
           margin="dense"
-          label="Échelle : pas des graduations"
+          label="Pas des graduations"
           value={step}
           onChange={(e) => setStep(e.target.value)}
           error={!stepOk}

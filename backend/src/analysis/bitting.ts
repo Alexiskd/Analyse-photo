@@ -276,7 +276,7 @@ export function readBitting(seg: Segmentation, opts: BittingOptions = {}, gray?:
   const confidence = Math.round(Math.max(0, Math.min(1, (1 - 2 * meanDev) * countFactor * (stepSource === 'estime' ? 0.8 : 1))) * 100) / 100;
   const code = cuts.some((c) => c.level > 9 || c.level < 0) ? cuts.map((c) => c.level).join('-') : cuts.map((c) => c.level).join('');
   const doubtful = cuts.filter((c) => c.doubtful).length;
-  const stepTxt = mm ? `${Math.round(stepPx * mm * 1000)} µm` : `${stepPx.toFixed(1)} px`;
+  const stepTxt = mm ? `${(stepPx * mm).toFixed(3).replace('.', ',')} mm` : `${stepPx.toFixed(1)} px`;
   const message =
     `${cuts.length} coupe${cuts.length > 1 ? 's' : ''} lue${cuts.length > 1 ? 's' : ''} de l'épaulement vers la pointe ; ` +
     (stepSource === 'estime'
