@@ -12,6 +12,8 @@ export interface CatalogDimensions {
   bladeLengthMm?: number;
   /** Largeur (hauteur) de lame. */
   bladeWidthMm?: number;
+  /** Pas de profondeur entre deux niveaux de taille (code de taille). */
+  depthStepMm?: number;
 }
 
 export interface CatalogResult {
@@ -52,12 +54,14 @@ const NUM = /(\d{1,3}(?:[.,]\d{1,3})?)\s*mm\b/i;
 const LABELS: Array<[keyof CatalogDimensions, RegExp]> = [
   ['bladeLengthMm', /\b(blade length|longueur (?:de )?(?:la )?lame|longitud (?:de )?(?:la )?hoja|lunghezza (?:della )?lama)\b/i],
   ['bladeWidthMm', /\b(blade (?:width|height)|largeur (?:de )?(?:la )?lame|hauteur (?:de )?(?:la )?lame|anchura (?:de )?(?:la )?hoja|altezza (?:della )?lama)\b/i],
+  ['depthStepMm', /\b(depth (?:increment|step)|incr[ée]ment (?:de )?profondeur|pas (?:de )?profondeur|incremento (?:de )?profundidad|incremento (?:di )?profondit[àa])\b/i],
   ['keyLengthMm', /\b(key length|overall length|total length|longueur totale|longueur (?:de )?(?:la )?cl[ée]|longitud total|lunghezza totale)\b/i],
 ];
 
 const toNum = (s: string) => Number(s.replace(',', '.'));
 const plausible = (k: keyof CatalogDimensions, v: number) =>
-  Number.isFinite(v) && (k === 'bladeWidthMm' ? v >= 3 && v <= 20 : k === 'bladeLengthMm' ? v >= 10 && v <= 80 : v >= 30 && v <= 120);
+  Number.isFinite(v) &&
+  (k === 'depthStepMm' ? v >= 0.1 && v <= 1.5 : k === 'bladeWidthMm' ? v >= 3 && v <= 20 : k === 'bladeLengthMm' ? v >= 10 && v <= 80 : v >= 30 && v <= 120);
 
 /** Extrait les cotes d'une page : tableaux (en-tête → colonne) puis paires « libellé valeur ». */
 export function parseDimensions(lines: string[]): CatalogDimensions {
