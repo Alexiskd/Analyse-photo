@@ -75,25 +75,47 @@ export function glareAndDark(rgb: Uint8Array, gray: Gray): { glare: number; dark
 }
 
 /** Coefficients d'une réduction par moyenne de surface (cv2.INTER_AREA) sur un axe. */
-function areaWeights(src: number, dst: number): Array<Array<[number, number]>> {
+/** Poids de la moyenne de surface : pour chaque pixel cible, premier pixel source, nombre de pixels et poids (à plat). */
+function areaWeights(src: number, dst: number): { start: Int32Array; count: Int32Array; offset: Int32Array; k: Float64Array } {
   const ratio = src / dst;
-  const out: Array<Array<[number, number]>> = [];
+  const start = new Int32Array(dst), count = new Int32Array(dst), offset = new Int32Array(dst + 1);
+  const ks: number[] = [];
   for (let d = 0; d < dst; d++) {
     const a = d * ratio;
     const b = Math.min(src, (d + 1) * ratio);
-    const taps: Array<[number, number]> = [];
+    offset[d] = ks.length;
+    let first = -1;
     for (let s = Math.floor(a); s < Math.ceil(b); s++) {
       const cover = Math.min(b, s + 1) - Math.max(a, s);
-      if (cover > 1e-9) taps.push([s, cover / (b - a)]);
+      if (cover > 1e-9) {
+        if (first < 0) first = s;
+        ks.push(cover / (b - a));
+      }
     }
-    out.push(taps);
+    start[d] = first < 0 ? 0 : first;
+    count[d] = ks.length - offset[d];
   }
-  return out;
+  offset[dst] = ks.length;
+  return { start, count, offset, k: Float64Array.from(ks) };
 }
 
 /** Réduction d'échelle par moyenne de surface (scale <= 1). */
 export function resizeArea(g: Gray, scale: number): Gray {
   if (scale >= 1) return { data: g.data.slice(), width: g.width, height: g.height };
+  return resizeAreaStrided(g.data, g.width, g.height, 1, 0, scale);
+}
+
+/**
+ * Moyenne de surface d'un canal lu avec un pas (stride) et un décalage : ex. canal c d'une image RGB entrelacée
+ * (stride 3, offset c), sans copier le canal à pleine taille.
+ */
+export function resizeAreaStrided(src: Uint8Array, width: number, height: number, stride: number, offset: number, scale: number): Gray {
+  if (scale >= 1) {
+    const d = new Uint8Array(width * height);
+    for (let i = 0; i < d.length; i++) d[i] = src[i * stride + offset];
+    return { data: d, width, height };
+  }
+  const g = { width, height };
   const nw = Math.max(1, Math.round(g.width * scale));
   const nh = Math.max(1, Math.round(g.height * scale));
   const wx = areaWeights(g.width, nw);
@@ -103,15 +125,17 @@ export function resizeArea(g: Gray, scale: number): Gray {
     const row = y * g.width;
     for (let x = 0; x < nw; x++) {
       let acc = 0;
-      for (const [s, k] of wx[x]) acc += g.data[row + s] * k;
+      const s0 = row + wx.start[x], o = wx.offset[x], c = wx.count[x];
+      for (let j = 0; j < c; j++) acc += src[(s0 + j) * stride + offset] * wx.k[o + j];
       tmp[y * nw + x] = acc;
     }
   }
   const data = new Uint8Array(nw * nh);
   for (let y = 0; y < nh; y++) {
+    const s0 = wy.start[y], o = wy.offset[y], c = wy.count[y];
     for (let x = 0; x < nw; x++) {
       let acc = 0;
-      for (const [s, k] of wy[y]) acc += tmp[s * nw + x] * k;
+      for (let j = 0; j < c; j++) acc += tmp[(s0 + j) * nw + x] * wy.k[o + j];
       data[y * nw + x] = Math.min(255, Math.max(0, Math.round(acc)));
     }
   }

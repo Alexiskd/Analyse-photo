@@ -291,6 +291,13 @@ Onglet Repères, colonne **Longueur réelle (mm)** : l'utilisateur saisit sa pro
   Une coupe est marquée `doubtful` si son écart dépasse 25 % du pas. Sans échelle, les valeurs sont en pixels.
 - **Interface** : la carte « Code de taille » de l'onglet Repères se relit automatiquement à chaque photo, échelle ou pas. Les coupes douteuses y apparaissent en orange.
 
+### Performances
+
+- Image de travail (réduction, canaux, gomme de fond) calculée **une fois par photo** et réutilisée : échelle, accroche, suppression de texture, ombre ne la recalculent plus. Descripteurs de texture gardés pour la photo en cours.
+- Détourage **préparé dès l'envoi** de la photo (et après l'alignement), juste après la réponse.
+- Le navigateur reçoit un **masque** (`GET /api/images/:id/mask`, PNG de quelques Ko à la taille de travail) et le pose lui-même sur la photo, au lieu d'un PNG détouré de toute la photo (~1 Mo). `GET :id/cutout` reste pour l'export.
+- Morphologie (dilatation / érosion) en O(n) quel que soit le rayon ; réduction d'échelle sans copie des canaux.
+
 ### Mémoire
 
 | Variable | Défaut | Rôle |

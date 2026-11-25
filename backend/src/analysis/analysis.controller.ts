@@ -120,7 +120,11 @@ export class AnalysisController {
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 80 * 1024 * 1024 } }))
   upload(@UploadedFile() file?: Express.Multer.File, @Body() body: { removeShadow?: string } = {}): Promise<ImageInfo> {
     if (!file?.buffer?.length) throw new BadRequestException('Aucune photo reçue');
-    return this.store.add(file.buffer, body?.removeShadow === undefined ? undefined : bool(body.removeShadow));
+    // Détourage préparé juste après la réponse : la requête suivante le trouve prêt.
+    return this.store.add(file.buffer, body?.removeShadow === undefined ? undefined : bool(body.removeShadow)).then((info) => {
+      this.store.warm(info.id);
+      return info;
+    });
   }
 
   /** Palette couleur clé / ombre / fond et booléen « ombre présente ». */
@@ -166,6 +170,17 @@ export class AnalysisController {
   async cutout(@Param('id', ParseUUIDPipe) id: string, @Res({ passthrough: true }) res: Response, @Query('v') v?: string): Promise<StreamableFile> {
     imageCache(res, v);
     return new StreamableFile(await this.store.cutout(id), { type: 'image/png' });
+  }
+
+  /**
+   * Masque du détourage (PNG gris + alpha à la taille de travail, quelques Ko) : le navigateur le pose
+   * sur la photo déjà chargée. Mis à l'échelle de la photo par le navigateur.
+   */
+  @Get(':id/mask')
+  async mask(@Param('id', ParseUUIDPipe) id: string, @Res({ passthrough: true }) res: Response, @Query('v') v?: string): Promise<StreamableFile> {
+    imageCache(res, v);
+    const m = await this.store.mask(id);
+    return new StreamableFile(m.png, { type: 'image/png' });
   }
 
   /** Axes X,Y de la clé (croix latine) : X sur le dos de la lame vers la pointe, Y perpendiculaire. */
@@ -283,7 +298,9 @@ export class AnalysisController {
   /** Alignement : dents au nord, lame horizontale, recadrage autour de la clé. */
   @Post(':id/align')
   align(@Param('id', ParseUUIDPipe) id: string): { image: ImageInfo; angleDeg: number } {
-    return this.store.align(id);
+    const res = this.store.align(id);
+    this.store.warm(id);
+    return res;
   }
 
   @Post(':id/rotate')

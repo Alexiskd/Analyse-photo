@@ -128,10 +128,12 @@ export function textureCut(
   gray: Gray,
   bgAt: (x: number, y: number) => [number, number, number],
   seed: Uint8Array,
+  /** Descripteurs déjà calculés (sinon calculés ici). */
+  getFeatures?: () => TextureFeatures,
 ): TextureCut | null {
   const { width: w, height: h } = gray;
   const n = w * h;
-  const f = textureFeatures(channels, gray, bgAt);
+  const f = getFeatures ? getFeatures() : textureFeatures(channels, gray, bgAt);
   // Métal : cœur du détourage (érodé de 3 px), objets qui ne touchent pas le bord de la photo.
   const core = morph(seed, w, h, 3, false);
   const comp = new Int32Array(n);
@@ -216,9 +218,11 @@ export function textureCutFromSeeds(
   gray: Gray,
   bgAt: (x: number, y: number) => [number, number, number],
   metal: number[],
+  /** Descripteurs déjà calculés pour cette photo (évite de les recalculer à chaque appel). */
+  features?: TextureFeatures,
 ): TextureCut | null {
   const { width: w, height: h } = gray;
-  const f = textureFeatures(channels, gray, bgAt);
+  const f = features ?? textureFeatures(channels, gray, bgAt);
   const isMetal = new Uint8Array(w * h);
   for (const i of metal) isMetal[i] = 1;
   const band = Math.max(4, Math.round(Math.min(w, h) * 0.06));

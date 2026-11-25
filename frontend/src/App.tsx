@@ -56,6 +56,7 @@ import { alongY, dist, extendAlongY, fitPlaced, parallelToY, placeOf, toBottomEd
 import { makeImageToModel } from './lib/perspective';
 import { buildReport, buildSession, download, readSession, renderAnnotated } from './lib/files';
 import { shrinkPhoto } from './lib/photo';
+import { composeCutout } from './lib/cutout';
 import { adjustImage } from './lib/adjust';
 import { viewStore } from './lib/viewStore';
 import { connectDrive, disconnectDrive, downloadDrivePhoto, isDriveConnected, pickDrivePhotos, prepareDrive } from './lib/drive';
@@ -177,12 +178,11 @@ export default function App() {
   // Clé détourée (fond transparent), chargée à la demande.
   useEffect(() => {
     setCutout(null);
-    if (!image || !showCutout) return;
+    if (!image || !showCutout || !bitmap) return;
     let cancelled = false;
     setInfo('Détourage de la clé…');
-    fetch(api.cutoutUrl(image))
-      .then((r) => (r.ok ? r.blob() : Promise.reject(new Error('Détourage impossible'))))
-      .then((b) => createImageBitmap(b))
+    // Masque léger du serveur posé sur la photo déjà chargée (pas de PNG détouré de toute la photo).
+    composeCutout(bitmap, api.maskUrl(image))
       .then((bmp) => {
         if (cancelled) return;
         setCutout(bmp);
@@ -194,7 +194,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [image?.id, image?.version, showCutout]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [image?.id, image?.version, showCutout, bitmap]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Autre face : photo (ou clé détourée) chargée pour l'affichage simultané recto / verso.
   const otherFace: Face = face === 'recto' ? 'verso' : 'recto';
@@ -203,9 +203,10 @@ export default function App() {
     setOtherBitmap(null);
     if (!otherSnap) return;
     let cancelled = false;
-    fetch(showCutout ? api.cutoutUrl(otherSnap.image) : api.imageUrl(otherSnap.image))
+    fetch(api.imageUrl(otherSnap.image))
       .then((r) => (r.ok ? r.blob() : Promise.reject(new Error('Autre face indisponible'))))
       .then((b) => createImageBitmap(b))
+      .then((photo) => (showCutout ? composeCutout(photo, api.maskUrl(otherSnap.image)).finally(() => photo.close()) : photo))
       .then((bmp) => !cancelled && setOtherBitmap(bmp))
       .catch(() => undefined);
     return () => {

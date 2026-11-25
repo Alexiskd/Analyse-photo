@@ -12,7 +12,7 @@
  */
 import { Gray } from './vision';
 import { morph } from './bg-eraser';
-import { TextureCut, textureCut } from './texture';
+import { TextureCut, TextureFeatures, textureCut } from './texture';
 import { kmeans } from './palette';
 
 export interface FilterReport {
@@ -142,6 +142,8 @@ export function fuseFilters(
   ai: Uint8Array | null,
   /** Garder la gomme au voisinage large du métal (suppression d'ombre désactivée : l'ombre reste). */
   keepNear = false,
+  /** Descripteurs de texture déjà calculés pour cette photo (calcul paresseux, partagé). */
+  getFeatures?: () => TextureFeatures,
 ): FusionResult {
   const { width: w, height: h } = gray;
   const n = w * h;
@@ -153,7 +155,7 @@ export function fuseFilters(
     const s2 = metalSeed(ai!, channels, gray).seed;
     seed = s2.some(Boolean) ? s2 : ai!;
   }
-  const tex = seed.some(Boolean) ? textureCut(channels, gray, bgAt, seed) : null;
+  const tex = seed.some(Boolean) ? textureCut(channels, gray, bgAt, seed, getFeatures) : null;
   const objectsMask = new Uint8Array(n);
   for (let i = 0; i < n; i++) objectsMask[i] = eraser[i] || (useAi && ai![i]) ? 1 : 0;
   const pal = seed.some(Boolean) ? paletteFilter(channels, seed, w, h, objectsMask) : null;

@@ -2,10 +2,9 @@ import { BadRequestException, Injectable, NotFoundException, UnprocessableEntity
 import { randomUUID } from 'node:crypto';
 import sharp from 'sharp';
 import { Gray, glareAndDark, laplacianVariance, rgbToGray } from './vision';
-import { Segmentation, alphaMask, alphaToWork, keyFrame, segment, workChannels, workGray } from './segmentation';
+import { Segmentation, Work, alphaMask, alphaToWork, keyFrame, prepareWork, segment } from './segmentation';
 import { alignKey } from './align';
-import { eraseBackground } from './bg-eraser';
-import { textureCutFromSeeds } from './texture';
+import { textureCutFromSeeds, textureFeatures } from './texture';
 import { ScaleEnds, metalAlongLine, scaleFromEnds } from './scale-ends';
 import { Palette, colorPalette } from './palette';
 import { removeBackground, rotateMask } from './background-removal';
@@ -36,6 +35,8 @@ interface StoredImage {
   gray?: Gray;
   stats?: GlobalStats;
   seg?: Segmentation;
+  /** Image de travail et gomme de fond (calculées une fois par version de la photo, réutilisées à chaque clic). */
+  work?: Work;
   /** Masque alpha IA (rembg), aux dimensions de la photo ; absent = détourage local. */
   alpha?: Uint8Array;
   /** Retirer l'ombre portée du détourage si elle est présente (booléen, défaut : true). */
@@ -44,7 +45,7 @@ interface StoredImage {
   removeTextures: Array<[number, number]>;
   palette?: Palette;
   /** Encodages déjà faits pour la version courante (affichage JPEG, détourage PNG) : renvoyés sans réencoder. */
-  encoded?: { version: number; jpeg?: Buffer; cutout?: Buffer };
+  encoded?: { version: number; jpeg?: Buffer; cutout?: Buffer; mask?: Buffer };
 }
 
 /** Stockage en mémoire des photos décodées (RGB brut), limité aux plus récentes. */
@@ -180,12 +181,55 @@ export class ImageStoreService {
       : pipeline.jpeg({ quality: 92, chromaSubsampling: '4:4:4' }).toBuffer();
   }
 
+  /** Image de travail et gomme de fond de la version courante (calculées une fois). */
+  private work(image: StoredImage): Work {
+    image.work ??= prepareWork(image.rgb, image.width, image.height);
+    // Descripteurs de texture (lourds) gardés seulement pour la photo en cours.
+    for (const other of this.images.values()) if (other !== image && other.work) other.work.features = undefined;
+    return image.work;
+  }
+
+  /**
+   * Préchauffage : détourage calculé juste après l'envoi de la réponse (photo ouverte, alignée…), pour que
+   * les requêtes suivantes (détourage, repère, échelle) le trouvent déjà prêt.
+   */
+  warm(id: string): void {
+    setImmediate(() => {
+      try {
+        if (this.images.has(id)) this.segmentation(id);
+      } catch {
+        /* la requête suivante renverra l'erreur */
+      }
+    });
+  }
+
+  /**
+   * Masque du détourage à la taille de travail (PNG gris + alpha, quelques Ko) : le navigateur l'applique
+   * lui-même à la photo, au lieu de recevoir un PNG détouré de toute la photo.
+   */
+  async mask(id: string): Promise<{ png: Buffer; width: number; height: number }> {
+    const image = this.get(id);
+    const seg = this.segmentation(id);
+    const enc = this.encodedOf(image);
+    if (!enc.mask) {
+      const version = image.version;
+      const a = Buffer.from(alphaMask(seg));
+      const png = await sharp(Buffer.alloc(a.length, 255), { raw: { width: seg.width, height: seg.height, channels: 1 } })
+        .joinChannel(a, { raw: { width: seg.width, height: seg.height, channels: 1 } })
+        .png({ compressionLevel: 9, palette: false })
+        .toBuffer();
+      if (image.version === version) this.encodedOf(image).mask = png;
+      return { png, width: seg.width, height: seg.height };
+    }
+    return { png: enc.mask, width: seg.width, height: seg.height };
+  }
+
   /** Détourage de la clé (calculé une fois par photo). */
   segmentation(id: string): Segmentation {
     const image = this.get(id);
     // Masque rembg (s'il existe) = filtre IA des trois filtres (IA, texture, palette).
     const aiMask = image.alpha ? alphaToWork(image.alpha, image.width, image.height) : null;
-    image.seg ??= segment(image.rgb, image.width, image.height, { removeShadow: image.removeShadow, aiMask, removeTextures: image.removeTextures });
+    image.seg ??= segment(image.rgb, image.width, image.height, { removeShadow: image.removeShadow, aiMask, removeTextures: image.removeTextures, work: this.work(image) });
     return image.seg;
   }
 
@@ -203,10 +247,11 @@ export class ImageStoreService {
   scaleEnds(id: string, head: Point, tip: Point, start: 'tete' | 'butee' = 'tete'): ScaleEnds | null {
     const image = this.get(id);
     const seg = this.segmentation(id);
-    const { scale, gray } = workGray(image.rgb, image.width, image.height);
-    const channels = workChannels(image.rgb, image.width, image.height, scale);
-    const er = eraseBackground(channels, gray);
-    const metal = metalAlongLine((seeds) => textureCutFromSeeds(channels, gray, er.bgAt, seeds), gray.width, gray.height, scale, head, tip);
+    const { scale, gray, channels, er } = this.work(image);
+    // Descripteurs de texture calculés une fois pour la photo (gardés pour les clics suivants).
+    const w = this.work(image);
+    const features = (w.features ??= textureFeatures(channels, gray, er.bgAt));
+    const metal = metalAlongLine((seeds) => textureCutFromSeeds(channels, gray, er.bgAt, seeds, features), gray.width, gray.height, scale, head, tip);
     const res = scaleFromEnds(seg, head, tip, metal, start);
     if (res) res.engine = metal ? 'texture' : 'detourage';
     return res;
@@ -288,7 +333,7 @@ export class ImageStoreService {
     if (!frame) throw new UnprocessableEntityException('Alignement impossible : aucune clé détectée sur la photo.');
     const res = alignKey(image.rgb, image.width, image.height, frame, image.alpha);
     Object.assign(image, { rgb: res.rgb, width: res.width, height: res.height, alpha: res.alpha, version: image.version + 1 });
-    image.gray = image.stats = image.seg = image.palette = undefined;
+    image.gray = image.stats = image.seg = image.palette = image.work = undefined;
     image.removeTextures = [];
     return { image: this.info(image), angleDeg: res.angleDeg };
   }
@@ -316,7 +361,7 @@ export class ImageStoreService {
       height,
       version: image.version + 1,
     });
-    image.gray = image.stats = image.seg = image.palette = undefined;
+    image.gray = image.stats = image.seg = image.palette = image.work = undefined;
     image.removeTextures = [];
     return this.info(image);
   }
@@ -339,7 +384,7 @@ export class ImageStoreService {
     }
     const alpha = image.alpha ? rotateMask(image.alpha, w, h, clockwise) : undefined;
     Object.assign(image, { rgb: out, width: h, height: w, version: image.version + 1, alpha });
-    image.gray = image.stats = image.seg = image.palette = undefined;
+    image.gray = image.stats = image.seg = image.palette = image.work = undefined;
     image.removeTextures = [];
     return this.info(image);
   }
@@ -347,7 +392,7 @@ export class ImageStoreService {
   private bytes(): number {
     let total = 0;
     for (const img of this.images.values())
-      total += img.rgb.length + (img.gray?.data.length ?? 0) + (img.alpha?.length ?? 0) + (img.encoded?.jpeg?.length ?? 0) + (img.encoded?.cutout?.length ?? 0);
+      total += img.rgb.length + (img.gray?.data.length ?? 0) + (img.alpha?.length ?? 0) + (img.encoded?.jpeg?.length ?? 0) + (img.encoded?.cutout?.length ?? 0) + (img.work ? img.work.gray.data.length * 7 : 0);
     return total;
   }
 
