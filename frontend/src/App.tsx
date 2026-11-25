@@ -248,6 +248,10 @@ export default function App() {
     if (next.length) setInfo(`${next.length} repère${next.length > 1 ? 's' : ''} de creux tracé${next.length > 1 ? 's' : ''} automatiquement (un par creux, du bas de la clé au fond du creux).`);
   }, [dense, autoCreux]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Repère « 0 · Butée » : sur l'origine de l'échelle (X = 0, cran de butée), de l'axe X au haut de la clé mesuré par le
+  // profil dense au cran ; il est donc aligné avec l'axe Y de l'échelle et avec le premier repère du profil.
+  const buteeFromDense = dense?.lines.length && dense.lines[0].x < 1 ? dense.lines[0].heightPx : undefined;
+
   // Clé détourée (fond transparent), chargée à la demande.
   useEffect(() => {
     setCutout(null);
@@ -475,23 +479,20 @@ export default function App() {
     withBusy(async () => {
       setIdentifyOpen(false);
       setPendingRecto(null);
-      const snap = (f: Face, file: File): FaceSnap => {
+      // Même placement que pour une photo ouverte : cran de butée et pointe automatiques, échelle alignée sur l'image et
+      // collée au bas de la tête ; l'échelle en mm du catalogue (si trouvée) est posée sur ces mêmes axes.
+      const snap = async (f: Face, file: File): Promise<FaceSnap> => {
         const r = res.faces[f];
-        const b = r.blank;
         const mm = r.scale?.mmPerPx;
-        return {
-          image: { ...r.image, fileName: file.name },
-          calib: EMPTY_CALIBRATION,
-          annotations: [],
-          axes:
-            res.found && mm && b?.dimensions.lengthMm
-              ? { frame: toHeadBottom(b.frame), keyLengthMm: Math.round(b.dimensions.lengthMm * 10) / 10, stepMm: 1, mmPerPx: mm, pose: r.pose, unit: 'mm' as const }
-              : null,
-        };
+        const image = { ...r.image, fileName: file.name };
+        const base = await autoAxes(image);
+        const axes: Axes | null =
+          base && res.found && mm
+            ? { ...base, unit: 'mm', mmPerPx: mm, keyLengthMm: Math.round(base.frame.lengthPx * mm * 10) / 10, stepMm: 1, pose: r.pose }
+            : base;
+        return { image, calib: EMPTY_CALIBRATION, annotations: [], axes };
       };
-      const both = { recto: snap('recto', recto), verso: snap('verso', verso) };
-      // Pas d'échelle : repère X,Y dans le plan de l'image, en pixels.
-      for (const f of ['recto', 'verso'] as const) if (!both[f].axes) both[f].axes = await autoAxes(both[f].image);
+      const both = { recto: await snap('recto', recto), verso: await snap('verso', verso) };
       setShowOriginal(false);
       setBrightness(0);
       setContrast(1);
@@ -884,15 +885,11 @@ export default function App() {
   const glueToKey = async (img: LoadedImage, f: KeyFrame): Promise<KeyFrame> => {
     try {
       const { offset } = await api.axisTangent(img.id, f.origin, f.u, f.n);
-      if (!Number.isFinite(offset) || Math.abs(offset) < 0.05) return f;
-      return {
-        ...f,
-        origin: [f.origin[0] + offset * f.n[0], f.origin[1] + offset * f.n[1]],
-        yMin: Math.min(0, f.yMin - offset),
-        yMax: f.yMax - offset,
-      };
+      const o = Number.isFinite(offset) ? offset : 0;
+      // L'axe X est le bas de la clé : Y commence à 0 sur l'axe (origin = 0 de l'échelle = cran de butée).
+      return { ...f, origin: [f.origin[0] + o * f.n[0], f.origin[1] + o * f.n[1]], yMin: 0, yMax: Math.max(1, f.yMax - o) };
     } catch {
-      return f;
+      return { ...f, yMin: 0 };
     }
   };
 
@@ -1273,7 +1270,7 @@ export default function App() {
             annotations={annotations}
             annotationStart={annotationStart}
             axes={axes}
-            butee={mmAxes ? buteeMarker(mmAxes.frame, mmAxes.mmPerPx, mmAxes.buteeHeightPx) : null}
+            butee={axes ? buteeMarker(axes.frame, axes.mmPerPx, axes.buteeHeightPx ?? buteeFromDense) : null}
             factorX={factor.x}
             aiAxis={axes?.frame.u ?? null}
             bitting={SHOW_PROFILE && !showOriginal && !(showDense && dense) ? bitting : null}
@@ -1298,7 +1295,7 @@ export default function App() {
             annotations={otherSnap.annotations}
             annotationStart={null}
             axes={otherSnap.axes}
-            butee={otherSnap.axes && otherSnap.axes.unit !== 'px' ? buteeMarker(otherSnap.axes.frame, otherSnap.axes.mmPerPx, otherSnap.axes.buteeHeightPx) : null}
+            butee={otherSnap.axes ? buteeMarker(otherSnap.axes.frame, otherSnap.axes.mmPerPx, otherSnap.axes.buteeHeightPx) : null}
             factorX={otherFactor.x}
             onImageClick={() => undefined}
             compact={mobile}
