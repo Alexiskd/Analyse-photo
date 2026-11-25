@@ -1,10 +1,15 @@
-import { Table, TableBody, TableCell, TableHead, TableRow, Typography } from '@mui/material';
+import { useEffect, useState } from 'react';
+import { Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
 import type { Annotation, Axes, Point } from '../types';
 import { dist } from '../lib/geometry';
 import { depthMm, mm3, positionMm } from '../lib/depth';
 
 interface Props {
   annotations: Annotation[];
+  /** Longueurs réelles saisies (mm), même indice que annotations. */
+  realMm?: Array<number | null>;
+  /** Saisie (ou effacement : null) de la longueur réelle d'un repère ; l'échelle est recalculée. */
+  onRealMm?: (i: number, mm: number | null) => void;
   selected: Set<number>;
   onSelect: (s: Set<number>) => void;
   /** Échelle en micromètres par pixel (null si aucune échelle). */
@@ -21,7 +26,7 @@ interface Props {
  * Tableau des repères — position X, profondeur (depuis le bas de la clé, le long de Y) et longueur, en mm
  * (3 décimales). Un appui sélectionne / désélectionne une ligne.
  */
-export function MeasureTable({ annotations, selected, onSelect, umPerPx, scaleSource, toMm, axes }: Props) {
+export function MeasureTable({ annotations, realMm, onRealMm, selected, onSelect, umPerPx, scaleSource, toMm, axes }: Props) {
   const lengthUm = (a: Point, b: Point) => (toMm ? dist(toMm(a), toMm(b)) * 1000 : umPerPx ? dist(a, b) * umPerPx : null);
   if (!annotations.length) {
     return (
@@ -45,6 +50,7 @@ export function MeasureTable({ annotations, selected, onSelect, umPerPx, scaleSo
             <TableCell align="center">X (mm)</TableCell>
             <TableCell align="center">Profondeur (mm)</TableCell>
             <TableCell align="center">Longueur (mm)</TableCell>
+            {onRealMm && <TableCell align="center">Longueur réelle (mm)</TableCell>}
           </TableRow>
         </TableHead>
         <TableBody>
@@ -56,6 +62,11 @@ export function MeasureTable({ annotations, selected, onSelect, umPerPx, scaleSo
               <TableCell align="center">
                 {lengthUm(a, b) !== null ? (lengthUm(a, b)! / 1000).toLocaleString('fr-FR', { minimumFractionDigits: 3, maximumFractionDigits: 3 }) : '—'}
               </TableCell>
+              {onRealMm && (
+                <TableCell align="center" onClick={(e) => e.stopPropagation()}>
+                  <RealInput value={realMm?.[i] ?? null} onCommit={(v) => onRealMm(i, v)} />
+                </TableCell>
+              )}
             </TableRow>
           ))}
         </TableBody>
@@ -64,5 +75,37 @@ export function MeasureTable({ annotations, selected, onSelect, umPerPx, scaleSo
         {scaleSource}
       </Typography>
     </>
+  );
+}
+
+/** Saisie d'une longueur en mm (virgule ou point), validée à la sortie du champ ou par Entrée. */
+function RealInput({ value, onCommit }: { value: number | null; onCommit: (v: number | null) => void }) {
+  const fmt = (v: number | null) => (v === null ? '' : v.toLocaleString('fr-FR', { maximumFractionDigits: 3 }));
+  const [text, setText] = useState(fmt(value));
+  useEffect(() => setText(fmt(value)), [value]);
+  const commit = () => {
+    const t = text.trim().replace(',', '.');
+    if (!t) {
+      if (value !== null) onCommit(null);
+      return;
+    }
+    const v = Number(t);
+    if (!Number.isFinite(v) || v <= 0) {
+      setText(fmt(value));
+      return;
+    }
+    if (v !== value) onCommit(Math.round(v * 1000) / 1000);
+  };
+  return (
+    <TextField
+      size="small"
+      variant="standard"
+      placeholder="saisir"
+      value={text}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
+      inputProps={{ inputMode: 'decimal', style: { textAlign: 'center', width: 72 } }}
+    />
   );
 }
