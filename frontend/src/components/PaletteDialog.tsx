@@ -1,4 +1,4 @@
-import { Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, LinearProgress, Stack, Switch, Typography } from '@mui/material';
+import { Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, LinearProgress, Stack, Typography } from '@mui/material';
 import type { Palette, Swatch } from '../types';
 
 interface Props {
@@ -6,8 +6,6 @@ interface Props {
   loading: boolean;
   error: string | null;
   /** Retrait de l'ombre demandé (booléen). */
-  removeShadow: boolean;
-  onRemoveShadow: (remove: boolean) => void;
   onClose: () => void;
 }
 
@@ -37,7 +35,7 @@ function Row({ title, items }: { title: string; items: Swatch[] }) {
 }
 
 /** Palette couleur de la photo (clé, ombre, fond) et suppression de l'ombre (booléen). */
-export function PaletteDialog({ palette, loading, error, removeShadow, onRemoveShadow, onClose }: Props) {
+export function PaletteDialog({ palette, loading, error, onClose }: Props) {
   return (
     <Dialog open onClose={onClose} fullWidth maxWidth="sm">
       <DialogTitle>Palette couleur — clé, ombre, fond</DialogTitle>
@@ -60,12 +58,6 @@ export function PaletteDialog({ palette, loading, error, removeShadow, onRemoveS
             <Row title="Clé" items={palette.cle} />
             <Row title={`Ombre (${palette.ombrePart.toLocaleString('fr-FR')} % de la bande autour de la clé)`} items={palette.ombre} />
             <Row title="Fond" items={palette.fond} />
-            {palette.filtres && (
-              <Typography variant="body2" sx={{ mb: 1 }}>
-                Découpage par filtres : {palette.filtres.used.map((f) => `${f === 'ia' ? 'IA' : f} (${palette.filtres!.agreement[f] ?? 0} %)`).join(' · ')}
-                {palette.filtres.rejectedObjects > 0 && ` — ${palette.filtres.rejectedObjects} autre(s) objet(s) écarté(s)`}
-              </Typography>
-            )}
             <Typography variant="caption" color="text.secondary">
               {palette.message} Part de chaque teinte dans sa zone ; ×1,00 = luminosité du fond.
             </Typography>
@@ -73,10 +65,6 @@ export function PaletteDialog({ palette, loading, error, removeShadow, onRemoveS
         )}
       </DialogContent>
       <DialogActions sx={{ justifyContent: 'space-between', px: 3 }}>
-        <FormControlLabel
-          control={<Switch checked={removeShadow} disabled={loading} onChange={(e) => onRemoveShadow(e.target.checked)} />}
-          label="Supprimer l'ombre si présente"
-        />
         <Button onClick={onClose}>Fermer</Button>
       </DialogActions>
     </Dialog>

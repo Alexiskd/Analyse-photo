@@ -2,12 +2,11 @@ import { BadRequestException, Injectable, NotFoundException, UnprocessableEntity
 import { randomUUID } from 'node:crypto';
 import sharp from 'sharp';
 import { Gray, glareAndDark, laplacianVariance, rgbToGray } from './vision';
-import { Segmentation, Work, alphaMask, alphaToWork, keyFrame, prepareWork, segment } from './segmentation';
+import { Segmentation, alphaMask, keyFrame, segment } from './segmentation';
 import { alignKey } from './align';
-import { textureCutFromSeeds, textureFeatures } from './texture';
 import { encryptJwt } from '../security/jwe';
 import { randomQuadratic } from '../security/quadratic';
-import { ScaleEnds, metalAlongLine, scaleFromEnds } from './scale-ends';
+import { ScaleEnds, scaleFromEnds } from './scale-ends';
 import { Palette, colorPalette } from './palette';
 import { removeBackground, rotateMask } from './background-removal';
 import { GlobalStats } from './analysis.logic';
@@ -37,16 +36,12 @@ interface StoredImage {
   gray?: Gray;
   stats?: GlobalStats;
   seg?: Segmentation;
-  /** Image de travail et gomme de fond (calculées une fois par version de la photo, réutilisées à chaque clic). */
-  work?: Work;
-  /** Masque alpha IA (rembg), aux dimensions de la photo ; absent = détourage local. */
+  /** Masque alpha du Canva Background Remover, aux dimensions de la photo. */
   alpha?: Uint8Array;
-  /** Moteur qui a retiré l'arrière-plan (Canva Background Remover ou rembg). */
-  alphaSource?: 'canva' | 'rembg';
-  /** Retirer l'ombre portée du détourage si elle est présente (booléen, défaut : true). */
-  removeShadow: boolean;
-  /** Textures à supprimer du détourage : points choisis par l'utilisateur (coordonnées de la photo). */
-  removeTextures: Array<[number, number]>;
+  /** Détourage Canva en cours (lancé à l'envoi, sans bloquer l'affichage de la photo). */
+  pending?: Promise<void>;
+  /** Erreur du détourage Canva (affichée à la place du détourage). */
+  bgError?: string;
   palette?: Palette;
   /**
    * Jeton JWT chiffré (JWE) propre à la photo : coefficients a, b, c d'une équation du second degré tirée
@@ -63,7 +58,7 @@ export class ImageStoreService {
   private readonly images = new Map<string, StoredImage>();
   private readonly maxImages = Number(process.env.MAX_IMAGES ?? 12);
   /** Côté le plus long conservé : les photos plus grandes sont réduites à l'ouverture. */
-  private readonly maxEdge = Number(process.env.MAX_IMAGE_EDGE ?? 3000);
+  private readonly maxEdge = Number(process.env.MAX_IMAGE_EDGE ?? 2000);
   /** Budget mémoire total des photos stockées (RGB + niveaux de gris). */
   private readonly maxBytes = Number(process.env.MAX_STORE_MB ?? 120) * 1024 * 1024;
 
@@ -80,7 +75,7 @@ export class ImageStoreService {
       .toBuffer({ resolveWithObject: true });
   }
 
-  async add(buffer: Buffer, removeShadow = process.env.REMOVE_SHADOW !== '0'): Promise<ImageInfo> {
+  async add(buffer: Buffer): Promise<ImageInfo> {
     let decoded: { data: Buffer; info: sharp.OutputInfo } | undefined;
     // HEIC (photo d'iPhone) : sharp précompilé ne lit que l'AVIF dans la famille HEIF ; décodé par heic-decode.
     const brand = buffer.length >= 12 && buffer.toString('ascii', 4, 8) === 'ftyp' ? buffer.toString('ascii', 8, 12) : '';
@@ -114,19 +109,39 @@ export class ImageStoreService {
       height: decoded.info.height,
       version: 1,
       touched: Date.now(),
-      removeShadow,
-      removeTextures: [],
       factorsToken: '',
     };
     // Nouvelle photo : nouvelle équation, chiffrée dans un jeton JWE (24 h).
     image.factorsToken = encryptJwt({ img: image.id, ...randomQuadratic(), iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 86400 });
-    // Arrière-plan retiré automatiquement dès le chargement (Canva Background Remover, sinon rembg).
-    const bg = await removeBackground(image.rgb, image.width, image.height);
-    image.alpha = bg?.alpha;
-    image.alphaSource = bg?.source;
     this.images.set(image.id, image);
+    // Arrière-plan retiré par Canva en arrière-plan : la réponse part tout de suite (photo affichée),
+    // les routes qui ont besoin du détourage attendent ready().
+    this.startBackground(image);
     this.evict();
     return this.info(image);
+  }
+
+  /** Lance le Canva Background Remover sur la version courante de la photo. */
+  private startBackground(image: StoredImage) {
+    const { rgb, width, height } = image;
+    image.bgError = undefined;
+    image.pending = removeBackground(rgb, width, height)
+      .then((alpha) => {
+        if (image.rgb === rgb) image.alpha = alpha;
+      })
+      .catch((e: Error) => {
+        if (image.rgb === rgb) image.bgError = e.message;
+        console.warn(`[canva] détourage impossible : ${e.message}`);
+      })
+      .finally(() => {
+        if (image.rgb === rgb) image.pending = undefined;
+      });
+  }
+
+  /** Attend la fin du détourage Canva de la photo (s'il est en cours). */
+  async ready(id: string): Promise<void> {
+    const image = this.images.get(id);
+    while (image?.pending) await image.pending;
   }
 
   get(id: string): StoredImage {
@@ -142,11 +157,8 @@ export class ImageStoreService {
       width: image.width,
       height: image.height,
       version: image.version,
-      background: image.alpha ? (image.alphaSource === 'canva' ? 'removed-canva' : 'removed-ai') : 'local',
-      removeShadow: image.removeShadow,
-      shadow: image.seg?.shadow ? { present: image.seg.shadow.present, removed: image.seg.shadow.removed } : undefined,
-      filters: image.seg?.filters,
-      removedTextures: image.removeTextures.length,
+      background: image.alpha ? 'removed-canva' : image.pending ? 'pending' : 'error',
+      backgroundError: image.bgError,
       factorsToken: image.factorsToken,
     };
   }
@@ -196,20 +208,9 @@ export class ImageStoreService {
       : pipeline.jpeg({ quality: 92, chromaSubsampling: '4:4:4' }).toBuffer();
   }
 
-  /** Image de travail et gomme de fond de la version courante (calculées une fois). */
-  private work(image: StoredImage): Work {
-    image.work ??= prepareWork(image.rgb, image.width, image.height);
-    // Descripteurs de texture (lourds) gardés seulement pour la photo en cours.
-    for (const other of this.images.values()) if (other !== image && other.work) other.work.features = undefined;
-    return image.work;
-  }
-
-  /**
-   * Préchauffage : détourage calculé juste après l'envoi de la réponse (photo ouverte, alignée…), pour que
-   * les requêtes suivantes (détourage, repère, échelle) le trouvent déjà prêt.
-   */
+  /** Préchauffage : détourage calculé dès que Canva a répondu. */
   warm(id: string): void {
-    setImmediate(() => {
+    void this.ready(id).then(() => {
       try {
         if (this.images.has(id)) this.segmentation(id);
       } catch {
@@ -242,9 +243,12 @@ export class ImageStoreService {
   /** Détourage de la clé (calculé une fois par photo). */
   segmentation(id: string): Segmentation {
     const image = this.get(id);
-    // Masque rembg (s'il existe) = filtre IA des trois filtres (IA, texture, palette).
-    const aiMask = image.alpha ? alphaToWork(image.alpha, image.width, image.height) : null;
-    image.seg ??= segment(image.rgb, image.width, image.height, { removeShadow: image.removeShadow, aiMask, removeTextures: image.removeTextures, work: this.work(image) });
+    if (!image.alpha) {
+      throw new UnprocessableEntityException(
+        image.pending ? 'Détourage Canva en cours : réessayez dans un instant.' : `Détourage Canva impossible : ${image.bgError ?? 'aucun masque'}`,
+      );
+    }
+    image.seg ??= segment(image.alpha, image.width, image.height);
     return image.seg;
   }
 
@@ -255,53 +259,11 @@ export class ImageStoreService {
     return image.palette;
   }
 
-  /**
-   * Échelle tête → pointe : extrémités accrochées à la séparation entre la texture du métal (apprise sur
-   * la ligne cliquée) et celle du fond ; repli sur le détourage si la texture ne sépare pas.
-   */
+  /** Échelle cran de butée (ou tête) → pointe, accrochée au détourage Canva. */
   scaleEnds(id: string, head: Point, tip: Point, start: 'tete' | 'butee' = 'tete'): ScaleEnds | null {
-    const image = this.get(id);
-    const seg = this.segmentation(id);
-    const { scale, gray, channels, er } = this.work(image);
-    // Descripteurs de texture calculés une fois pour la photo (gardés pour les clics suivants).
-    const w = this.work(image);
-    const features = (w.features ??= textureFeatures(channels, gray, er.bgAt));
-    const metal = metalAlongLine((seeds) => textureCutFromSeeds(channels, gray, er.bgAt, seeds, features), gray.width, gray.height, scale, head, tip);
-    const res = scaleFromEnds(seg, head, tip, metal, start);
-    if (res) res.engine = metal ? 'texture' : 'detourage';
+    const res = scaleFromEnds(this.segmentation(id), head, tip, null, start);
+    if (res) res.engine = 'detourage';
     return res;
-  }
-
-  /** Active ou désactive le retrait de l'ombre : le détourage est recalculé. */
-  setRemoveShadow(id: string, remove: boolean): ImageInfo {
-    const image = this.get(id);
-    if (image.removeShadow !== remove) {
-      image.removeShadow = remove;
-      image.seg = image.palette = undefined;
-      // Nouveau détourage : nouvelle version (le PNG détouré et les repères calculés sont relus).
-      image.version++;
-    }
-    this.segmentation(id);
-    return this.info(image);
-  }
-
-  /**
-   * Filtre « supprimer une texture » : la texture au point choisi est retirée du détourage (partout où
-   * elle se retrouve). point = null : tous les filtres de texture sont annulés. Détourage recalculé.
-   */
-  removeTexture(id: string, point: Point | null): ImageInfo & { removedAreaPx: number } {
-    const image = this.get(id);
-    if (point) {
-      if (point[0] < 0 || point[1] < 0 || point[0] >= image.width || point[1] >= image.height) throw new BadRequestException('Point hors de la photo.');
-      image.removeTextures = [...image.removeTextures, [point[0], point[1]]];
-    } else {
-      if (!image.removeTextures.length) return { ...this.info(image), removedAreaPx: 0 };
-      image.removeTextures = [];
-    }
-    image.seg = image.palette = undefined;
-    image.version++;
-    const seg = this.segmentation(id);
-    return { ...this.info(image), removedAreaPx: seg.removedTextures?.areaPx ?? 0 };
   }
 
   /** PNG détouré : photo d'origine avec fond transparent (mêmes dimensions, mêmes coordonnées). */
@@ -311,7 +273,7 @@ export class ImageStoreService {
     if (!crop && this.encodedOf(image).cutout) return this.encodedOf(image).cutout!;
     const version = image.version;
     const seg = this.segmentation(id);
-    // Détourage fusionné (trois filtres : IA, texture, palette) : masque de travail agrandi.
+    // Détourage Canva : masque de travail agrandi.
     const alpha = await sharp(Buffer.from(alphaMask(seg)), { raw: { width: seg.width, height: seg.height, channels: 1 } })
       .resize(image.width, image.height, { fit: 'fill', kernel: 'linear' })
       .extractChannel(0) // sharp renvoie sinon 3 canaux : le masque alpha doit n'en avoir qu'un
@@ -348,8 +310,7 @@ export class ImageStoreService {
     if (!frame) throw new UnprocessableEntityException('Alignement impossible : aucune clé détectée sur la photo.');
     const res = alignKey(image.rgb, image.width, image.height, frame, image.alpha);
     Object.assign(image, { rgb: res.rgb, width: res.width, height: res.height, alpha: res.alpha, version: image.version + 1 });
-    image.gray = image.stats = image.seg = image.palette = image.work = undefined;
-    image.removeTextures = [];
+    image.gray = image.stats = image.seg = image.palette = undefined;
     return { image: this.info(image), angleDeg: res.angleDeg };
   }
 
@@ -376,8 +337,7 @@ export class ImageStoreService {
       height,
       version: image.version + 1,
     });
-    image.gray = image.stats = image.seg = image.palette = image.work = undefined;
-    image.removeTextures = [];
+    image.gray = image.stats = image.seg = image.palette = undefined;
     return this.info(image);
   }
 
@@ -399,15 +359,14 @@ export class ImageStoreService {
     }
     const alpha = image.alpha ? rotateMask(image.alpha, w, h, clockwise) : undefined;
     Object.assign(image, { rgb: out, width: h, height: w, version: image.version + 1, alpha });
-    image.gray = image.stats = image.seg = image.palette = image.work = undefined;
-    image.removeTextures = [];
+    image.gray = image.stats = image.seg = image.palette = undefined;
     return this.info(image);
   }
 
   private bytes(): number {
     let total = 0;
     for (const img of this.images.values())
-      total += img.rgb.length + (img.gray?.data.length ?? 0) + (img.alpha?.length ?? 0) + (img.encoded?.jpeg?.length ?? 0) + (img.encoded?.cutout?.length ?? 0) + (img.work ? img.work.gray.data.length * 7 : 0);
+      total += img.rgb.length + (img.gray?.data.length ?? 0) + (img.alpha?.length ?? 0) + (img.encoded?.jpeg?.length ?? 0) + (img.encoded?.cutout?.length ?? 0) + 0;
     return total;
   }
 

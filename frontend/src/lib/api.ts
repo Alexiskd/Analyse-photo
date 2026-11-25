@@ -76,14 +76,6 @@ export function bitting(img: ImageInfo, p: { mmPerPx?: number | null; depthStepM
 /** Palette couleur clé / ombre / fond et booléen « ombre présente ». */
 export const palette = (img: ImageInfo) => request<Palette>(`/api/images/${img.id}/palette?v=${img.version}`);
 
-/** Retrait de l'ombre portée (booléen) : détourage recalculé, nouvelle version de la photo. */
-export const setRemoveShadow = (id: string, remove: boolean) =>
-  request<{ image: ImageInfo; palette: Palette }>(`/api/images/${id}/shadow`, json({ remove }));
-
-/** Filtre « supprimer une texture » : point [x, y] choisi, ou null pour annuler tous ces filtres. */
-export const removeTexture = (id: string, point: Point | null) =>
-  request<ImageInfo & { removedAreaPx: number }>(`/api/images/${id}/remove-texture`, json({ point }));
-
 /** Facteurs X / Y d'une photo : le serveur déchiffre le jeton (les clés ne sont jamais envoyées en clair). */
 export const resolveFactors = (token: string) => request<{ x: number; y: number }>('/api/factors/resolve', json({ token }));
 

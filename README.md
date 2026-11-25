@@ -37,15 +37,13 @@ niveaux de gris, variance du Laplacien, médian 5×5, réduction INTER_AREA, Can
 | POST | `/api/images/:id/resize` | `{ factor }` : mise à l'échelle (recto et verso à la même échelle) |
 | POST | `/api/images/:id/align` | Tête à l'ouest, pointe à l'est, lame horizontale ; image recadrée autour de la clé |
 | POST | `/api/images/:id/scale-ends` | Axes X,Y : cran de butée (`start: "butee"`) et pointe de la clé → axe X collé au bord bas |
-| GET | `/api/images/:id/palette` | Palette couleur clé / ombre / fond, booléens `ombrePresente`, `ombreSupprimee` |
-| POST | `/api/images/:id/shadow` | `{ remove: boolean }` : retire (ou garde) l'ombre portée ; détourage recalculé |
+| GET | `/api/images/:id/palette` | Palette couleur clé / fond (pour information) |
 | GET | `/api/images/:id/bitting` | Code de taille : profondeur et niveau de chaque coupe (sans IA) |
 
 ### Canva Background Remover (API Canva Connect)
 
 Si un jeton Canva est configuré, l'arrière-plan est retiré en priorité par le **Background Remover de Canva**
-(`POST /v1/asset-uploads` puis `POST /v1/image-transformations` avec `background_removal`), puis rembg en secours,
-puis le détourage local. `ImageInfo.background` vaut alors `removed-canva`.
+(`POST /v1/asset-uploads` puis `POST /v1/image-transformations` avec `background_removal`). C'est le **seul** moteur de détourage.
 
 | Variable | Rôle |
 |---|---|
@@ -53,8 +51,7 @@ puis le détourage local. `ImageInfo.background` vaut alors `removed-canva`.
 | `CANVA_REFRESH_TOKEN` | Obtenu une fois via `GET /api/canva/connect` (la page de retour l'affiche) ; jeton d'accès renouvelé tout seul |
 | `CANVA_ACCESS_TOKEN` | Alternative ponctuelle (valable 4 h) |
 | `CANVA_REDIRECT_URI` | Adresse de retour déclarée sur canva.dev (défaut : `<origine>/api/canva/callback`) |
-| `BG_PROVIDER` | `auto` (défaut : Canva → rembg → local), `canva`, `rembg` ou `local` |
-| `CANVA_MAX_EDGE`, `CANVA_TIMEOUT_MS` | Côté max envoyé (2048 px), délai total (60 s) |
+| `CANVA_MAX_EDGE`, `CANVA_TIMEOUT_MS`, `CANVA_POLL_MS` | Côté max envoyé (1 200 px), délai total (60 s), intervalle d'interrogation (300 ms) |
 
 Limites : compte Canva Pro / Teams (crédits IA consommés à chaque photo), 20 transformations par minute,
 API en aperçu (« preview ») réservée aux intégrations privées. `GET /api/canva/status` indique si Canva est actif.
@@ -67,21 +64,14 @@ apparie les repères par rang le long de X (depuis la butée), affiche la profon
 et signale en orange tout écart au-delà de la tolérance (± 0,10 mm par défaut, modifiable) ou tout repère manquant
 sur une face. Seules les profondeurs sont affichées ; les positions X servent uniquement au tri (`frontend/src/lib/compare.ts`).
 
-### Suppression automatique de l'arrière-plan (rembg)
+### Chargement rapide
 
-Dès qu'une photo est envoyée (`POST /api/images` ou `/api/measure`), l'arrière-plan est retiré
-automatiquement par IA, comme sur remove.bg, avec [rembg](https://github.com/danielgatis/rembg) (licence MIT).
-Le masque obtenu sert au détourage, à l'ébauche, aux repères et au code de taille ; l'interface affiche
-directement la clé détourée. `ImageInfo.background` vaut `removed-ai` (rembg) ou `local` (détourage sans IA,
-utilisé si rembg n'est pas configuré ou ne répond pas). Sans configuration Canva, aucune API externe d'IA n'est appelée : le détourage
-est fait par rembg (open source) ou en local.
-
-**Chargement optimisé** : le navigateur réduit la photo à 3 000 px de côté et la recompresse en JPEG avant l'envoi
-(`frontend/src/lib/photo.ts`), le recto et le verso partent en même temps, et rembg reçoit une copie de 1 024 px.
-
-rembg tourne dans un service séparé (`rembg/Dockerfile`) : sur Render, créer un Web Service Docker avec
-**Root Directory = `rembg`**, puis renseigner `REMBG_URL` sur le service principal.
-Le modèle `isnet-general-use` demande environ 1 Go de RAM : sur l'offre gratuite (512 Mo), utiliser `REMBG_MODEL=u2netp`.
+- Le navigateur réduit la photo à 2 000 px de côté et la recompresse en JPEG (qualité 0,88) avant l'envoi (`frontend/src/lib/photo.ts`) ;
+  le serveur garde la même taille (`MAX_IMAGE_EDGE`, 2 000 par défaut).
+- `POST /api/images` répond **sans attendre Canva** : la photo s'affiche tout de suite ; le détourage Canva tourne en arrière-plan
+  (`ImageInfo.background` vaut `pending`, puis `removed-canva` ou `error` avec `backgroundError`).
+  Les routes `/api/images/:id/...` qui ont besoin du détourage attendent sa fin ; la photo elle-même (`GET /api/images/:id`) non.
+- Canva reçoit une copie de 1 200 px (`CANVA_MAX_EDGE`, la taille de travail du détourage) ; ses jobs sont interrogés toutes les 300 ms.
 
 ### Visionneuse rapide
 
@@ -111,74 +101,17 @@ Les repères, les axes et les mesures restent en pixels de la photo d'origine.
 **Affichage simultané** : le recto est en haut, le verso en bas, avec le **même zoom et le même déplacement**. Zoomer ou glisser l'un déplace l'autre, et le zoom reste fixe quand on change de face.
 Les outils agissent sur la face active (cadre bleu). On change de face avec la pastille Recto / Verso, un double-clic ou les boutons.
 
-### Découpage par trois filtres : IA, texture, palette
+### Contour de la clé et repères accrochés
 
-`backend/src/analysis/filters.ts`. D'autres objets peuvent être sur la photo (stylo, bouchon, carton…).
-0. **Objet de référence** : parmi les objets du masque IA (rembg), sinon de la gomme, on prend celui qui ressemble le plus à du métal : peu saturé, texturé, allongé.
-1. **Filtre texture** : le moteur de texture est appris sur cet objet. Un pixel trop éloigné de la texture du métal (nouveauté) est rejeté.
-2. **Filtre palette** : les couleurs de la clé sont comparées à celles du fond et à celles des **autres objets** (palettes séparées).
-3. **Filtre IA** : le masque IA, s'il existe.
+Le fond est retiré **uniquement par le Canva Background Remover** : aucun filtre local (gomme de fond, texture,
+palette, moteur d'ombre, « supprimer une texture »). Le masque Canva est réduit à la taille de travail (1 200 px) ;
+les objets assez grands qui ne touchent pas le bord de la photo sont gardés, puis l'axe de la lame et son dos
+rectiligne (RANSAC) sont calculés (`backend/src/analysis/segmentation.ts`). Sans Canva (non connecté, quota,
+aucune clé trouvée), l'erreur Canva est affichée à la place du détourage.
 
-**Fusion** : un pixel est gardé si la moyenne des filtres disponibles dépasse 0,5. Le bord exact est celui de la gomme. Le rapport (filtres utilisés, accord en %, objets écartés) s'affiche dans **Affichage → Palette couleur et ombre…**.
-
-### Moteur de reconnaissance de texture
-
-`backend/src/analysis/texture.ts`. Chaque pixel reçoit 6 descripteurs :
-- la luminosité rapportée au fond ;
-- la teinte ;
-- le grain fin (rayon 2) et le grain large (rayon 6) ;
-- la **cohérence** du tenseur de structure : les stries d'usinage et les arêtes du métal sont orientées, alors que le grain du papier, du tissu ou du similicuir est isotrope ;
-- l'énergie du gradient.
-
-Les deux textures sont apprises sur la photo elle-même, chacune modélisée par une gaussienne robuste (médiane, MAD) :
-- le métal sur le cœur du détourage de la gomme ;
-- le fond sur la bande au bord de la photo et loin de la clé.
-
-Chaque pixel reçoit un score métal − fond, lissé sur 5 × 5 px.
-- **Découpe** : la texture décide quelles zones sont du métal (elle écarte un fond texturé gardé à tort et rend le métal lisse oublié). La gomme garde le bord exact : métal = (gomme ∩ texture élargie) ∪ texture rétrécie.
-- **Échelle tête → pointe** : le métal est appris sur la ligne cliquée (60 % central, ± 2 px). Les appuis s'accrochent sur la **séparation entre la texture du métal et celle du fond**, même si la clé et le fond ont la même luminosité. Si la texture ne sépare pas, c'est le détourage qui sert (`engine`).
-
-### Supprimer une texture (filtre)
-
-Bouton **Texture** (ou menu Affichage › « Supprimer une texture ») : un appui sur la photo choisit une texture à retirer du détourage (ombre, support, autre objet…).
-- Les 6 descripteurs de texture (luminosité, teinte, grain fin / large, cohérence, énergie), lissés sur 7 px, sont appris sur une fenêtre de 11 px autour du point ; tous les pixels du détourage à moins de 2,2 écarts-types (moyenne quadratique) sont retirés, partout dans la photo, puis le masque est nettoyé (ouverture).
-- Les filtres s'ajoutent (un par appui) ; « Annuler les textures supprimées » rétablit le détourage. Ils sont remis à zéro si la photo est alignée, tournée ou redimensionnée.
-- Route : `POST /api/images/:id/remove-texture { point: [x, y] }` (ou `{ point: null }` pour tout annuler).
-
-### Contour de la clé et repères accrochés (sans IA)
-
-Le fond est supprimé automatiquement par la **gomme de fond locale** (`backend/src/analysis/bg-eraser.ts`, sans IA) :
-
-1. **Modèle de fond local** : on prend la couleur médiane de chaque tuile (1/24 de l'image).
-   - Les tuiles de fond partent des tuiles de la teinte et de la luminosité médianes, puis s'étendent de voisine en voisine (±12 %). Un reflet ou un dégradé est ainsi suivi, alors que la rupture nette de la clé arrête l'extension.
-   - Les autres tuiles reprennent la valeur de leurs voisines de fond. Les tuiles en partie couvertes par la clé sont recalculées sans les pixels de métal.
-   - La valeur est ensuite interpolée entre les tuiles.
-   - Les seuils de reflet et de texture sont **locaux** : 2 × le grain mesuré sur les tuiles de fond voisines. Le similicuir noir granuleux et brillant est donc traité comme du fond.
-2. **Classement de chaque pixel** par rapport au fond attendu à cet endroit :
-   - une teinte nettement différente (écart > 0,065), un pixel plus clair que le fond au-delà de son grain (au moins ×1,1) ou très sombre sont de la clé ;
-   - un pixel plus sombre ou de teinte légèrement différente n'est de la clé que s'il est plus texturé que le grain du fond local (écart-type > 6 au minimum).
-   L'ombre et le papier, lisses, restent du fond.
-3. **Nettoyage** : fermeture, remplissage des trous, puis ouverture.
-   Les zones lisses du métal sont remplies, mais pas l'ombre coincée entre la clé et le bord flou de cette ombre (une bande « ombre » qui longe le fond).
-   Les zones qui touchent le bord de la photo sont écartées. Le dos rectiligne de la lame est trouvé par RANSAC.
-
-**Moteur d'ombre et palette** : le moteur s'applique aux deux détourages, le local (sans IA) et celui de rembg, qui garde souvent l'ombre avec l'objet.
-Il donne un booléen `ombrePresente`. Si l'ombre est présente et que l'option `removeShadow` est active (par défaut), il la retire du détourage et du PNG détouré.
-L'option se règle à l'envoi (`removeShadow=false` dans le formulaire), avec `POST /api/images/:id/shadow`, ou par défaut avec `REMOVE_SHADOW=0`.
-`GET /api/images/:id/palette` renvoie 6 teintes de clé, 3 d'ombre et 3 de fond (k-moyennes), chacune avec sa part, sa luminosité rapportée au fond et sa chromaticité.
-Dans l'interface : **Affichage → Palette couleur et ombre…**, avec l'interrupteur « Supprimer l'ombre si présente ».
-
-**Ombre douce (pénombre large)** : la luminosité y monte en rampe vers le fond. Son écart-type brut ressemble à de la texture, mais c'est une rampe.
-Quand le gradient pointe vers le fond le plus proche, le moteur d'ombre prend la texture « détendancée » (gris − moyenne locale), qui est nulle pour une rampe. L'ombre est alors classée comme ombre et retirée.
-Quelques pixels d'ombre accumulés dans les angles rentrants (entre la tête et la lame) n'empêchent plus le retrait (2 % tolérés).
+`GET /api/images/:id/palette` renvoie toujours 6 teintes de clé et 3 de fond (k-moyennes) du détourage Canva, pour information.
 
 **Axe X** : il est toujours posé sur le **bord bas de la clé à l'écran**, parallèle à la clé, quel que soit le côté des entailles. Il est dessiné dans le plan de l'image ; la perspective sert aux mesures, plus au tracé.
-
-**Ombre portée à bord net** (flash, lampe ponctuelle) : son contour est franc, elle est donc d'abord rattachée à
-la clé. Elle est ensuite retirée en partant de l'extérieur. Un pixel est classé comme ombre s'il est plus sombre que le fond local (rapport de 0,25 à 0,92),
-de la même teinte que ce fond et lisse (écart-type local < 2,5). Le métal, lui, a des reflets et une texture.
-Une zone n'est retirée que si elle forme une bande mince, à moins de 3 % de l'image du fond, entre le fond et la clé, avec des contacts comparables des deux côtés.
-Une clé lisse et uniforme n'est donc jamais rognée. Les repères et l'échelle s'accrochent au vrai bord du métal.
 
 Avec **Repères → Accrocher les repères au contour de la clé** (actif par défaut), un clic sur la lame en
 mode « Tracer repère » place un repère perpendiculaire au dos de la lame, du bord haut au bord bas du
@@ -321,8 +254,7 @@ Les repères se tracent avec le bouton « Repère », ou se créent dans la fen�
 
 ### Performances
 
-- Image de travail (réduction, canaux, gomme de fond) calculée **une fois par photo** et réutilisée : échelle, accroche, suppression de texture, ombre ne la recalculent plus. Descripteurs de texture gardés pour la photo en cours.
-- Détourage **préparé dès l'envoi** de la photo (et après l'alignement), juste après la réponse.
+- Détourage Canva lancé **dès l'envoi**, sans retarder l'affichage de la photo ; le détourage (objets, axe) est préparé dès que Canva répond.
 - Le navigateur reçoit un **masque** (`GET /api/images/:id/mask`, PNG de quelques Ko à la taille de travail) et le pose lui-même sur la photo, au lieu d'un PNG détouré de toute la photo (~1 Mo). `GET :id/cutout` reste pour l'export.
 - Morphologie (dilatation / érosion) en O(n) quel que soit le rayon ; réduction d'échelle sans copie des canaux.
 
@@ -330,14 +262,9 @@ Les repères se tracent avec le bouton « Repère », ou se créent dans la fen�
 
 | Variable | Défaut | Rôle |
 |---|---|---|
-| `MAX_IMAGE_EDGE` | 3000 | Côté le plus long conservé ; les photos plus grandes sont réduites à l'ouverture |
+| `MAX_IMAGE_EDGE` | 2000 | Côté le plus long conservé ; les photos plus grandes sont réduites à l'ouverture |
 | `MAX_IMAGES` | 12 | Nombre de photos gardées en mémoire |
-| `REMOVE_SHADOW` | 1 | 0 = garder l'ombre portée dans le détourage (sinon retirée si présente) |
 | `MAX_STORE_MB` | 120 | Budget mémoire des photos ; les plus anciennes sont retirées au-delà |
-| `REMBG_URL` | — | Adresse du service rembg (ex. `https://analyse-photo-rembg.onrender.com`) ; vide = détourage local |
-| `REMBG_MODEL` | `isnet-general-use` | Modèle rembg (`u2netp` pour 512 Mo de RAM, `birefnet-general` pour la meilleure qualité) |
-| `REMBG_TIMEOUT_MS` | `60000` | Délai maximal de réponse de rembg |
-| `REMBG_MAX_EDGE` | `1024` | Côté le plus long de la photo envoyée à rembg (le masque est agrandi ensuite) |
 | `MALLOC_ARENA_MAX` | — | À fixer à `2` sur Render (limite la fragmentation mémoire de sharp/libvips) |
 
 ## Lancer

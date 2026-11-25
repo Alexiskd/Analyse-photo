@@ -2,18 +2,18 @@
  * Allègement de la photo dans le navigateur, avant l'envoi au serveur.
  *
  * Une photo de téléphone pèse souvent 4 à 12 Mo (HEIC/JPEG 12–48 Mpx) alors que le serveur la réduit de toute façon
- * à 3 000 px de côté (MAX_IMAGE_EDGE). On la réduit donc ici à la même taille et on la recompresse en JPEG
- * (qualité 0,92) : l'envoi est bien plus court, surtout en 4G, et le décodage côté serveur plus rapide.
+ * à 2 000 px de côté (MAX_IMAGE_EDGE). On la réduit donc ici à la même taille et on la recompresse en JPEG
+ * (qualité 0,88) : l'envoi est bien plus court, surtout en 4G, et le décodage côté serveur plus rapide.
  * L'orientation EXIF est appliquée par createImageBitmap. En cas d'échec (format non décodable par le
  * navigateur), la photo d'origine est envoyée telle quelle.
  */
 
 /** Côté le plus long conservé : le même que le serveur (MAX_IMAGE_EDGE). */
-const MAX_EDGE = 3000;
+const MAX_EDGE = 2000;
 /** En dessous de ce poids, une photo JPEG déjà à la bonne taille est envoyée telle quelle. */
 const SMALL_BYTES = 1.5 * 1024 * 1024;
 /** Qualité JPEG de la photo recompressée. */
-const QUALITY = 0.92;
+const QUALITY = 0.88;
 /** Formats que le serveur (sharp) sait lire : les autres (HEIC d'iPhone…) sont toujours convertis en JPEG. */
 const SERVER_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/tiff', 'image/avif'];
 

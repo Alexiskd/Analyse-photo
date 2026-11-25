@@ -48,8 +48,6 @@ import SaveAltIcon from '@mui/icons-material/SaveAlt';
 import TuneIcon from '@mui/icons-material/Tune';
 import UndoIcon from '@mui/icons-material/Undo';
 import ComputerIcon from '@mui/icons-material/Computer';
-import FormatColorResetIcon from '@mui/icons-material/FormatColorReset';
-import RestartAltIcon from '@mui/icons-material/RestartAlt';
 import * as api from './lib/api';
 import { alongY, buteeHeightPx, buteeMarker, dist, extendAlongY, fitPlaced, markersFromGaps, originAt, parallelToY, placeOf, toBottomEdge, yDir } from './lib/geometry';
 import { buildReport, buildSession, download, readSession, renderAnnotated } from './lib/files';
@@ -195,17 +193,13 @@ export default function App() {
     setCutout(null);
     if (!image || !showCutout || !bitmap) return;
     let cancelled = false;
-    setInfo('Détourage de la clé…');
+    setInfo('Détourage de la clé par Canva…');
     // Masque léger du serveur posé sur la photo déjà chargée (pas de PNG détouré de toute la photo).
     composeCutout(bitmap, api.maskUrl(image))
       .then((bmp) => {
         if (cancelled) return;
         setCutout(bmp);
-        setInfo(image.background === 'removed-canva'
-          ? 'Clé détourée : arrière-plan retiré automatiquement par Canva (Background Remover).'
-          : image.background === 'removed-ai'
-            ? 'Clé détourée : arrière-plan retiré automatiquement par IA (rembg).'
-            : 'Clé détourée : fond supprimé automatiquement (détourage local, Canva et rembg non configurés).');
+        setInfo('Clé détourée : arrière-plan retiré par Canva (Background Remover).');
       })
       .catch((e) => !cancelled && setInfo(errorText(e)));
     return () => {
@@ -306,7 +300,7 @@ export default function App() {
   };
 
   /**
-   * Recto + verso ouverts ensemble : les deux photos sont analysées (détourage par trois filtres,
+   * Recto + verso ouverts ensemble : les deux photos sont analysées (détourage Canva,
    * repère X,Y, rapport) et alignées dents au nord.
    */
   const openPair = (recto: File, verso: File) =>
@@ -542,24 +536,6 @@ export default function App() {
       setInfo(`Origine des axes déplacée de ${(d * axes.mmPerPx).toFixed(2)} mm le long de X.`);
       return;
     }
-    if (mode === 'texture') {
-      void withBusy(async () => {
-        try {
-          const res = await api.removeTexture(image.id, pt);
-          setImage({ ...image, ...res });
-          setShowCutout(true);
-          setMode('pan');
-          setInfo(
-            res.removedAreaPx > 0
-              ? `Texture supprimée du détourage (${res.removedAreaPx.toLocaleString('fr-FR')} px, ${res.removedTextures ?? 1} filtre(s) de texture). « Annuler les textures supprimées » pour revenir en arrière.`
-              : 'Aucun pixel de cette texture dans le détourage : rien à supprimer.',
-          );
-        } catch (e) {
-          setInfo(errorText(e));
-        }
-      });
-      return;
-    }
     if (mode === 'scale') {
       if (!annotationStart) {
         setAnnotationStart(pt);
@@ -710,22 +686,6 @@ export default function App() {
     }
   };
 
-  const toggleRemoveShadow = async (remove: boolean) => {
-    if (!image) return;
-    setPaletteBusy(true);
-    setPaletteError(null);
-    try {
-      const res = await api.setRemoveShadow(image.id, remove);
-      setImage({ ...res.image, fileName: image.fileName });
-      setPalette(res.palette);
-      setInfo(remove ? 'Ombre retirée du détourage si présente.' : 'Ombre conservée dans le détourage.');
-    } catch (e) {
-      setPaletteError(errorText(e));
-    } finally {
-      setPaletteBusy(false);
-    }
-  };
-
   /**
    * Échelle recalculée à partir des écarts réels saisis entre repères : écart mesuré en px entre repères
    * parallèles, perpendiculairement (repère précédent, ou butée pour le premier), mm/px par moindres carrés (Σ mm·px / Σ px²).
@@ -814,27 +774,6 @@ export default function App() {
     const nb = targets.size;
     setInfo(`${nb === 1 ? 'Repère' : `${nb} repères`} ${deltaMm > 0 ? 'allongé' : 'raccourci'}${nb > 1 ? 's' : ''} de ${Math.abs(deltaMm).toLocaleString('fr-FR')} mm vers le ${end}.`);
   };
-
-  /** Filtre « supprimer une texture » : le prochain appui sur la photo choisit la texture à retirer. */
-  const startTextureRemoval = () => {
-    if (!image) return;
-    setMode('texture');
-    setAnnotationStart(null);
-    setShowCutout(true);
-    setInfo('Supprimer une texture : appuyez sur la texture à retirer du détourage (ombre, support, autre objet…). Elle est retirée partout où elle se retrouve. Échap pour annuler.');
-  };
-
-  const clearTextureFilters = () =>
-    image &&
-    withBusy(async () => {
-      try {
-        const res = await api.removeTexture(image.id, null);
-        setImage({ ...image, ...res });
-        setInfo('Textures supprimées annulées : détourage d’origine rétabli.');
-      } catch (e) {
-        setInfo(errorText(e));
-      }
-    });
 
   const startScale = () => {
     if (!image) return;
@@ -1015,8 +954,6 @@ export default function App() {
         { label: 'Afficher original (sans réglages)', checked: showOriginal, onClick: () => setShowOriginal(!showOriginal) },
         { label: 'Afficher la clé détourée', checked: showCutout, onClick: () => setShowCutout(!showCutout) },
         { label: 'Palette couleur et ombre…', icon: <PaletteIcon />, onClick: () => void openPalette() },
-        { label: 'Supprimer une texture (filtre)', icon: <FormatColorResetIcon />, onClick: startTextureRemoval },
-        { label: 'Annuler les textures supprimées', icon: <RestartAltIcon />, onClick: () => void clearTextureFilters() },
         { label: 'Vue 3D de la caméra (three.js)', checked: show3d, onClick: () => setShow3d(!show3d) },
         { label: 'Masquer les résultats', checked: hideResults, onClick: () => setHideResults(!hideResults), hint: 'F8' },
         { label: 'Plein écran', checked: fullscreen, onClick: () => toggleFullscreen(), hint: 'F11' },
@@ -1157,7 +1094,7 @@ export default function App() {
           </ToggleButtonGroup>
         )}
         {mode !== 'pan' && (
-          <Chip size="small" color="warning" label={mode === 'manual' ? 'Calibration' : mode === 'origin' ? 'Origine des axes' : mode === 'texture' ? 'Supprimer une texture' : mode === 'scale' ? (annotationStart ? 'X,Y : pointe' : 'X,Y : cran de butée') : 'Tracé des repères'} onDelete={stopMode} />
+          <Chip size="small" color="warning" label={mode === 'manual' ? 'Calibration' : mode === 'origin' ? 'Origine des axes' : mode === 'scale' ? (annotationStart ? 'X,Y : pointe' : 'X,Y : cran de butée') : 'Tracé des repères'} onDelete={stopMode} />
         )}
       </Box>
 
@@ -1350,8 +1287,6 @@ export default function App() {
           palette={palette}
           loading={paletteBusy}
           error={paletteError}
-          removeShadow={image?.removeShadow !== false}
-          onRemoveShadow={(v) => void toggleRemoveShadow(v)}
           onClose={() => setPaletteOpen(false)}
         />
       )}

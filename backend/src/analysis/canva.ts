@@ -33,7 +33,7 @@ export const canvaConfig = (): CanvaConfig => ({
   accessToken: process.env.CANVA_ACCESS_TOKEN || undefined,
   refreshToken: process.env.CANVA_REFRESH_TOKEN || undefined,
   timeoutMs: Number(process.env.CANVA_TIMEOUT_MS ?? 60_000),
-  pollMs: Number(process.env.CANVA_POLL_MS ?? 800),
+  pollMs: Number(process.env.CANVA_POLL_MS ?? 300),
 });
 
 /** Jetons courants (mémoire du processus) : remplacent ceux des variables d'environnement une fois renouvelés. */

@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { maskOf } from './helpers';
 import { segment } from '../src/analysis/segmentation';
 import { rgbToGray } from '../src/analysis/vision';
 import { readBitting } from '../src/analysis/bitting';
@@ -34,7 +35,7 @@ function keyPhoto(depths: number[]) {
 test('code de taille : pas du fabricant fourni → niveaux absolus', () => {
   const depths = [10, 20, 15, 25, 10];
   const { rgb, w, h, centers } = keyPhoto(depths);
-  const seg = segment(rgb, w, h);
+  const seg = segment(maskOf(rgb, w, h), w, h);
   // 0,02 mm/px : pas de 0,1 mm = 5 px → niveaux 2,4,3,5,2.
   const res = readBitting(seg, { mmPerPx: 0.02, depthStepMm: 0.1, depthStepSource: 'catalogue' }, rgbToGray(rgb, w, h));
   assert.ok(res);
@@ -52,7 +53,7 @@ test('code de taille : pas du fabricant fourni → niveaux absolus', () => {
 
 test('code de taille : sans pas ni échelle → pas estimé, niveaux relatifs en pixels', () => {
   const { rgb, w, h } = keyPhoto([10, 20, 15, 25, 10]);
-  const res = readBitting(segment(rgb, w, h), {}, rgbToGray(rgb, w, h));
+  const res = readBitting(segment(maskOf(rgb, w, h), w, h), {}, rgbToGray(rgb, w, h));
   assert.ok(res);
   assert.equal(res.unit, 'px');
   assert.equal(res.levels, 'relatifs');
@@ -62,7 +63,7 @@ test('code de taille : sans pas ni échelle → pas estimé, niveaux relatifs en
 
 test('code de taille : lame non taillée → aucune coupe', () => {
   const { rgb, w, h } = keyPhoto([]);
-  const res = readBitting(segment(rgb, w, h), { mmPerPx: 0.02 });
+  const res = readBitting(segment(maskOf(rgb, w, h), w, h), { mmPerPx: 0.02 });
   assert.ok(res);
   assert.equal(res.cuts.length, 0);
   assert.equal(res.code, '');
@@ -70,7 +71,7 @@ test('code de taille : lame non taillée → aucune coupe', () => {
 
 test('profil de taille : courbe de hauteur superposable, passant par le fond de chaque coupe', () => {
   const { rgb, w, h } = keyPhoto([10, 20, 15, 25, 10]);
-  const res = readBitting(segment(rgb, w, h), {}, rgbToGray(rgb, w, h));
+  const res = readBitting(segment(maskOf(rgb, w, h), w, h), {}, rgbToGray(rgb, w, h));
   assert.ok(res);
   assert.ok(res.profile.length > 50 && res.profile.length <= 401, `${res.profile.length} points`);
   for (const [x, y] of res.profile) assert.ok(x >= -2 && x <= w + 2 && y >= -2 && y <= h + 2);
