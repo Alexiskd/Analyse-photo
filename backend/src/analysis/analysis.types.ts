@@ -13,6 +13,8 @@ export interface ImageInfo {
   shadow?: { present: boolean; removed: boolean };
   /** Découpage par trois filtres (IA, texture, palette) : filtres utilisés, accord (%), objets écartés. */
   filters?: { used: string[]; agreement: Record<string, number>; rejectedObjects: number; seed: string };
+  /** Nombre de textures supprimées du détourage par l'utilisateur (filtre « supprimer une texture »). */
+  removedTextures?: number;
 }
 
 export interface DetectCoinResult {

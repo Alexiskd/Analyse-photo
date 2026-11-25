@@ -6,6 +6,8 @@ import { Gray, canny, medianBlur5, resizeArea, rgbToGray, sobel } from './vision
 import { Point } from './analysis.types';
 import { eraseBackground } from './bg-eraser';
 import { fuseFilters, FilterReport } from './filters';
+import { textureFeatures } from './texture';
+import { textureRemovalMask } from './texture-filter';
 
 export interface Component {
   id: number;
@@ -36,6 +38,8 @@ export interface Segmentation {
   texture?: { used: boolean; separation: number; discriminants: Array<[string, number]> };
   /** Trois filtres (IA, texture, palette) : filtres utilisés, accord, objets écartés. */
   filters?: FilterReport;
+  /** Textures supprimées par l'utilisateur : nombre de filtres, surface retirée (pixels de la photo). */
+  removedTextures?: { count: number; areaPx: number };
 }
 
 export interface ShadowInfo {
@@ -52,6 +56,8 @@ export interface SegmentOptions {
   removeShadow?: boolean;
   /** Filtre IA : masque (0/1) à la taille de travail (rembg). */
   aiMask?: Uint8Array | null;
+  /** Textures à supprimer : points choisis par l'utilisateur (coordonnées de la photo). */
+  removeTextures?: Array<[number, number]>;
 }
 
 const WORK_EDGE = 1200;
@@ -136,8 +142,17 @@ export function segment(rgb: Uint8Array, width: number, height: number, opts: Se
   // métal de référence ; les autres objets de la photo sont écartés ; bord exact de la gomme.
   const fusion = fuseFilters(channels, grayWork, er.bgAt, er.mask, opts.aiMask ?? null, opts.removeShadow === false);
   const tex = fusion.texture;
-  const mask = fusion.mask;
+  let mask = fusion.mask;
+  // Filtre « supprimer une texture » : pixels de même texture que les points choisis retirés du détourage.
+  let removedTexturePx = 0;
+  if (opts.removeTextures?.length) {
+    const picks = opts.removeTextures.map(([x, y]) => [x * scale, y * scale] as [number, number]);
+    const rm = textureRemovalMask(textureFeatures(channels, grayWork, er.bgAt), grayWork.width, grayWork.height, picks);
+    mask = mask.slice();
+    for (let i = 0; i < mask.length; i++) if (mask[i] && rm[i]) { mask[i] = 0; removedTexturePx++; }
+  }
   const seg = withShadow(mask, rgb, width, height, scale, er.gray, er.edges, opts);
+  if (opts.removeTextures?.length) seg.removedTextures = { count: opts.removeTextures.length, areaPx: Math.round(removedTexturePx / (scale * scale)) };
   seg.texture = tex ? { used: true, separation: tex.separation, discriminants: tex.discriminants } : { used: false, separation: 0, discriminants: [] };
   seg.filters = fusion.report;
   return seg;

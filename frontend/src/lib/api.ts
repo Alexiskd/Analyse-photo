@@ -65,6 +65,10 @@ export const palette = (img: ImageInfo) => request<Palette>(`/api/images/${img.i
 export const setRemoveShadow = (id: string, remove: boolean) =>
   request<{ image: ImageInfo; palette: Palette }>(`/api/images/${id}/shadow`, json({ remove }));
 
+/** Filtre « supprimer une texture » : point [x, y] choisi, ou null pour annuler tous ces filtres. */
+export const removeTexture = (id: string, point: Point | null) =>
+  request<ImageInfo & { removedAreaPx: number }>(`/api/images/${id}/remove-texture`, json({ point }));
+
 export const blankPngUrl = (img: ImageInfo) => `/api/images/${img.id}/blank/png?v=${img.version}`;
 
 /** Identification recto / verso + calibrage automatique par les cotes catalogue de l'ébauche. */

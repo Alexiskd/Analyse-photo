@@ -48,6 +48,8 @@ import TuneIcon from '@mui/icons-material/Tune';
 import UndoIcon from '@mui/icons-material/Undo';
 import AddToDriveIcon from '@mui/icons-material/AddToDrive';
 import ComputerIcon from '@mui/icons-material/Computer';
+import FormatColorResetIcon from '@mui/icons-material/FormatColorReset';
+import RestartAltIcon from '@mui/icons-material/RestartAlt';
 import * as api from './lib/api';
 import { dist, fitPlaced, placeOf, toBottomEdge } from './lib/geometry';
 import { makeImageToModel } from './lib/perspective';
@@ -527,6 +529,24 @@ export default function App() {
       setInfo(`Origine des axes déplacée de ${(d * axes.mmPerPx).toFixed(2)} mm le long de X.`);
       return;
     }
+    if (mode === 'texture') {
+      void withBusy(async () => {
+        try {
+          const res = await api.removeTexture(image.id, pt);
+          setImage({ ...image, ...res });
+          setShowCutout(true);
+          setMode('pan');
+          setInfo(
+            res.removedAreaPx > 0
+              ? `Texture supprimée du détourage (${res.removedAreaPx.toLocaleString('fr-FR')} px, ${res.removedTextures ?? 1} filtre(s) de texture). « Annuler les textures supprimées » pour revenir en arrière.`
+              : 'Aucun pixel de cette texture dans le détourage : rien à supprimer.',
+          );
+        } catch (e) {
+          setInfo(errorText(e));
+        }
+      });
+      return;
+    }
     if (mode === 'scale') {
       if (!annotationStart) {
         setAnnotationStart(pt);
@@ -675,6 +695,27 @@ export default function App() {
     }
   };
 
+  /** Filtre « supprimer une texture » : le prochain appui sur la photo choisit la texture à retirer. */
+  const startTextureRemoval = () => {
+    if (!image) return;
+    setMode('texture');
+    setAnnotationStart(null);
+    setShowCutout(true);
+    setInfo('Supprimer une texture : appuyez sur la texture à retirer du détourage (ombre, support, autre objet…). Elle est retirée partout où elle se retrouve. Échap pour annuler.');
+  };
+
+  const clearTextureFilters = () =>
+    image &&
+    withBusy(async () => {
+      try {
+        const res = await api.removeTexture(image.id, null);
+        setImage({ ...image, ...res });
+        setInfo('Textures supprimées annulées : détourage d’origine rétabli.');
+      } catch (e) {
+        setInfo(errorText(e));
+      }
+    });
+
   const startScale = () => {
     if (!image) return;
     setMode('scale');
@@ -822,6 +863,7 @@ export default function App() {
     { label: 'Identifier (recto / verso)', short: 'Identifier', icon: <KeyIcon />, onClick: () => setIdentifyOpen(true), primary: true, always: true },
     { label: 'Tracer repère', short: 'Repère', icon: <LinearScaleIcon />, onClick: startAnnotation, primary: true },
     { label: 'X,Y : cran de butée → pointe', short: 'X,Y', icon: <AddIcon />, onClick: startScale, primary: true },
+    { label: 'Supprimer une texture', short: 'Texture', icon: <FormatColorResetIcon />, onClick: startTextureRemoval, primary: true },
     { label: 'Annuler repère', short: 'Annuler', icon: <UndoIcon />, onClick: undoAnnotation },
     { label: 'Effacer repères', short: 'Effacer', icon: <DeleteSweepIcon />, onClick: clearAnnotations },
     { label: 'Enregistrer image', short: 'Image', icon: <SaveIcon />, onClick: saveAnnotated },
@@ -855,6 +897,8 @@ export default function App() {
         { label: 'Afficher original (sans réglages)', checked: showOriginal, onClick: () => setShowOriginal(!showOriginal) },
         { label: 'Afficher la clé détourée', checked: showCutout, onClick: () => setShowCutout(!showCutout) },
         { label: 'Palette couleur et ombre…', icon: <PaletteIcon />, onClick: () => void openPalette() },
+        { label: 'Supprimer une texture (filtre)', icon: <FormatColorResetIcon />, onClick: startTextureRemoval },
+        { label: 'Annuler les textures supprimées', icon: <RestartAltIcon />, onClick: () => void clearTextureFilters() },
         { label: 'Vue 3D de la caméra (three.js)', checked: show3d, onClick: () => setShow3d(!show3d) },
         { label: 'Masquer les résultats', checked: hideResults, onClick: () => setHideResults(!hideResults), hint: 'F8' },
         { label: 'Plein écran', checked: fullscreen, onClick: () => toggleFullscreen(), hint: 'F11' },
@@ -994,7 +1038,7 @@ export default function App() {
           </ToggleButtonGroup>
         )}
         {mode !== 'pan' && (
-          <Chip size="small" color="warning" label={mode === 'manual' ? 'Calibration' : mode === 'origin' ? 'Origine des axes' : mode === 'scale' ? (annotationStart ? 'X,Y : pointe' : 'X,Y : cran de butée') : 'Tracé des repères'} onDelete={stopMode} />
+          <Chip size="small" color="warning" label={mode === 'manual' ? 'Calibration' : mode === 'origin' ? 'Origine des axes' : mode === 'texture' ? 'Supprimer une texture' : mode === 'scale' ? (annotationStart ? 'X,Y : pointe' : 'X,Y : cran de butée') : 'Tracé des repères'} onDelete={stopMode} />
         )}
       </Box>
 

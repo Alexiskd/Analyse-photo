@@ -40,7 +40,7 @@ export interface TextureCut {
 const NAMES = ['luminosité', 'teinte', 'grain fin', 'grain large', 'cohérence', 'énergie'];
 
 /** Somme sur une fenêtre carrée (images intégrales). */
-function boxMean(src: Float32Array, w: number, h: number, r: number): Float32Array {
+export function boxMean(src: Float32Array, w: number, h: number, r: number): Float32Array {
   const I = new Float64Array((w + 1) * (h + 1));
   for (let y = 0; y < h; y++) {
     let row = 0;
@@ -102,7 +102,7 @@ export function textureFeatures(
 }
 
 /** Gaussienne diagonale robuste (médiane, MAD) d'un échantillon de pixels. */
-function fitClass(f: TextureFeatures, idx: number[]): { mu: number[]; sd: number[] } {
+export function fitClass(f: TextureFeatures, idx: number[]): { mu: number[]; sd: number[] } {
   const { dims, data } = f;
   const step = Math.max(1, Math.floor(idx.length / 20000));
   const mu: number[] = [], sd: number[] = [];
