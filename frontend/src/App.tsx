@@ -195,6 +195,26 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [yKey]);
 
+  // Clé repositionnée sur les axes : l'affichage est tourné pour que l'axe X de la clé soit exactement horizontal
+  // et l'axe Y exactement vertical à l'écran (dents au nord). L'échelle posée sur la clé est ainsi perpendiculaire
+  // à celle de l'image et à la clé repositionnée.
+  const squareKey = axes ? `${axes.frame.n[0].toFixed(6)},${axes.frame.n[1].toFixed(6)}` : '';
+  useEffect(() => {
+    if (!image || !axes) return;
+    const [nx, ny] = axes.frame.n;
+    if (!Number.isFinite(nx) || !Number.isFinite(ny) || (nx === 0 && ny === 0)) return;
+    // R(angle)·n = (0, −1) : Y vers le haut de l'écran.
+    const angle = -Math.PI / 2 - Math.atan2(ny, nx);
+    const pl = placeOf(image);
+    const d = Math.atan2(Math.sin(angle - pl.angle), Math.cos(angle - pl.angle));
+    if (Math.abs(d) < 1e-4) return;
+    // Centre de l'affichage : milieu de la clé sur l'axe X (cran de butée → pointe).
+    const f = axes.frame;
+    const mid = (f.xMin + f.xMax) / 2;
+    const center: Point = [f.origin[0] + mid * f.u[0], f.origin[1] + mid * f.u[1]];
+    setImage({ ...image, place: { ...pl, angle, center } });
+  }, [image?.id, squareKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Profil dense : dès que les axes X,Y (cran de butée → pointe) existent ou changent, à l'échelle de l'image.
   const denseKey = axes ? [axes.frame.origin[0], axes.frame.origin[1], axes.frame.u[0], axes.frame.u[1], axes.frame.xMax, axes.unit ?? 'mm', axes.mmPerPx].map(String).join(',') : '';
   useEffect(() => {
@@ -475,13 +495,55 @@ export default function App() {
       const id = res.identification;
       setLastRef({ reference: res.catalog?.reference ?? id.references[0], brand: id.brand ?? id.fabricants[0] });
       const name = id.name ? `Clé ${id.brand ? id.brand + ' ' : ''}${id.name}` : 'Clé non identifiée';
-      setInfo(`${name} — ${res.message}`);
+      const rec = res.recognition;
+      const recTxt = rec?.learned
+        ? ` Ébauche ${rec.learned.reference} apprise par la base locale (${rec.learned.samples} signature${rec.learned.samples > 1 ? 's' : ''}).`
+        : rec?.recognized
+          ? ` Base locale : ${rec.recognized.reference} (ressemblance ${rec.recognized.score} %).`
+          : '';
+      setInfo(`${name} — ${res.message}${recTxt}`);
       if (!res.found) {
         // Ébauche introuvable en API et en recherche DOM : l'utilisateur saisit l'échelle (appliquée aux deux faces).
         setLastAxesInput((prev) => ({ ...prev, keyLengthMm: null }));
         startScale();
       }
     });
+
+  /** Reconnaissance de l'ébauche par la base locale (signatures apprises), sans API. */
+  const recognizeBlank = () =>
+    image &&
+    withBusy(async () => {
+      try {
+        const r = await api.matchBlank(image);
+        if (!r.matches.length) return setInfo('Base locale vide : identifiez une clé (référence lue ou saisie) ou « Apprendre l’ébauche » pour la remplir.');
+        const list = r.matches.slice(0, 3).map((m) => `${m.reference}${m.brand ? ` (${m.brand})` : ''} ${m.score} %`).join(' · ');
+        setInfo(
+          r.recognized
+            ? `Ébauche reconnue : ${r.recognized.reference}${r.recognized.brand ? ` (${r.recognized.brand})` : ''}, ressemblance ${r.recognized.score} %. Autres : ${list}.`
+            : `Aucune ébauche au-dessus de ${r.minScore} % de ressemblance. Plus proches : ${list}.`,
+        );
+        if (r.recognized) setLastRef({ reference: r.recognized.reference, brand: r.recognized.brand ?? undefined });
+      } catch (e) {
+        setInfo(errorText(e));
+      }
+    });
+
+  /** Ajoute la signature de cette clé à la base locale, sous la référence saisie. */
+  const learnThisBlank = () => {
+    if (!image) return;
+    const reference = window.prompt('Référence de l’ébauche (ex. AB12) :', lastRef.reference ?? '')?.trim();
+    if (!reference) return;
+    const brand = window.prompt('Marque (facultatif) :', lastRef.brand ?? '')?.trim() || undefined;
+    return withBusy(async () => {
+      try {
+        const r = await api.learnBlank(image, reference, brand, faces ? face : 'recto');
+        setLastRef({ reference, brand });
+        setInfo(`Ébauche ${r.reference} apprise (${r.samples} signature${r.samples > 1 ? 's' : ''}).`);
+      } catch (e) {
+        setInfo(errorText(e));
+      }
+    });
+  };
 
   const exportBlank = () =>
     image &&
@@ -1000,6 +1062,8 @@ export default function App() {
         { label: 'Exporter clé détourée (PNG)', icon: <ContentCutIcon />, onClick: exportCutout },
         { label: 'Récupérer l’ébauche (JSON : dimensions, contour)', icon: <KeyIcon />, onClick: exportBlank },
         { label: 'Ébauche détourée recadrée (PNG)', icon: <KeyIcon />, onClick: exportBlankPng },
+        { label: 'Reconnaître l’ébauche (base locale)', icon: <KeyIcon />, onClick: recognizeBlank },
+        { label: 'Apprendre l’ébauche de cette clé…', icon: <KeyIcon />, onClick: learnThisBlank },
       ],
     },
     {

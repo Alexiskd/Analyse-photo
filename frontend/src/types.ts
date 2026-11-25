@@ -207,8 +207,19 @@ export interface IdentifyResult {
     sources: Array<{ url: string; title?: string }>;
     message: string;
   } | null;
+  /** Base locale d'ébauches (signature de forme) : ressemblances, ébauche reconnue, signatures apprises. */
+  recognition?: { matches: BlankMatch[]; recognized: BlankMatch | null; learned: { reference: string; samples: number } | null };
   faces: { recto: FaceResult; verso: FaceResult };
   message: string;
+}
+
+/** Ébauche de la base locale ressemblant à la clé (ressemblance 0 → 100 %). */
+export interface BlankMatch {
+  reference: string;
+  brand: string | null;
+  distance: number;
+  score: number;
+  samples: number;
 }
 
 /** Une coupe du code de taille (de l'épaulement vers la pointe). */
