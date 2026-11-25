@@ -92,6 +92,16 @@ export function identifyKey(recto: File, verso: File, reference?: string): Promi
 
 /** Axes X,Y : extrémités (cran de butée, pointe) accrochées à la clé, axe X collé au bord bas. */
 /** Échelle : 1er appui = tête ('tete') ou cran de butée ('butee'), 2e appui = pointe. */
+/** Cran de butée et pointe placés automatiquement, avec les axes X,Y (comme deux appuis manuels). */
+export const autoKeyEnds = (img: ImageInfo) =>
+  request<{
+    ends: KeyFrame & { head: Point; tip: Point; snapped: [boolean, boolean]; engine?: 'texture' | 'detourage' };
+    butee: Point;
+    tip: Point;
+    shoulderFound: boolean;
+    confidence: number;
+  }>(`/api/images/${img.id}/key-ends?v=${img.version}`);
+
 export const scaleEnds = (id: string, head: Point, tip: Point, start: 'tete' | 'butee' = 'butee') =>
   request<KeyFrame & { head: Point; tip: Point; snapped: [boolean, boolean]; engine?: 'texture' | 'detourage' }>(`/api/images/${id}/scale-ends`, json({ head, tip, start }));
 

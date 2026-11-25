@@ -7,6 +7,7 @@ import { alignKey } from './align';
 import { encryptJwt } from '../security/jwe';
 import { randomQuadratic } from '../security/quadratic';
 import { ScaleEnds, scaleFromEnds } from './scale-ends';
+import { KeyEnds, autoKeyEnds } from './key-ends';
 import { Palette, colorPalette } from './palette';
 import { removeBackground, rotateMask } from './background-removal';
 import { GlobalStats } from './analysis.logic';
@@ -260,6 +261,13 @@ export class ImageStoreService {
     const image = this.get(id);
     image.palette ??= colorPalette(image.rgb, image.width, image.height, this.segmentation(id));
     return image.palette;
+  }
+
+  /** Cran de butée et pointe placés automatiquement, puis axes X,Y (comme deux appuis manuels). */
+  autoEnds(id: string): KeyEnds {
+    const res = autoKeyEnds(this.segmentation(id));
+    if (!res) throw new UnprocessableEntityException('Cran de butée et pointe introuvables : aucune clé détectée sur la photo.');
+    return res;
   }
 
   /** Échelle cran de butée (ou tête) → pointe, accrochée au détourage. */

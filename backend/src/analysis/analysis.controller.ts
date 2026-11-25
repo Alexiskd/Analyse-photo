@@ -31,6 +31,7 @@ import { AutoScale, MeasureOptions, autoScale, measure } from './measure';
 import { Pose, estimatePose } from './pose';
 import { KeyFrame, keyFrame, snapMarker } from './segmentation';
 import { ScaleEnds } from './scale-ends';
+import { KeyEnds } from './key-ends';
 import { Palette } from './palette';
 import { AnalyzeRequest, AnalyzeResult, DetectCoinResult, ImageInfo, Point } from './analysis.types';
 
@@ -132,6 +133,12 @@ export class AnalysisController {
   @Get(':id/palette')
   palette(@Param('id', ParseUUIDPipe) id: string): Palette {
     return this.store.palette(id);
+  }
+
+  /** Cran de butée et pointe placés automatiquement, avec les axes X,Y correspondants. */
+  @Get(':id/key-ends')
+  keyEnds(@Param('id', ParseUUIDPipe) id: string): KeyEnds {
+    return this.store.autoEnds(id);
   }
 
   @Get(':id')

@@ -1,0 +1,69 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { maskOf } from './helpers';
+import { segment } from '../src/analysis/segmentation';
+import { autoKeyEnds } from '../src/analysis/key-ends';
+
+/** Clé tournée de `deg` : tête x ∈ [0, 320), épaulement en x = 320, lame jusqu'à x = 1120, entailles côté y = 0. */
+function rotatedKey(deg: number, opts: { headDrop?: number; flip?: boolean } = {}) {
+  const [w, h] = [1600, 1200];
+  const [cx, cy] = [800, 600];
+  const a = (deg * Math.PI) / 180;
+  const c = Math.cos(a), s = Math.sin(a);
+  const toKey = (x: number, y: number): [number, number] => {
+    const X = x - cx, Y = y - cy;
+    const kx = X * c + Y * s + 560;
+    return [opts.flip ? 1120 - kx : kx, -X * s + Y * c + 50];
+  };
+  const toImg = (kx: number, ky: number): [number, number] => {
+    const X = (opts.flip ? 1120 - kx : kx) - 560, Y = ky - 50;
+    return [X * c - Y * s + cx, X * s + Y * c + cy];
+  };
+  const notch = (kx: number) => (kx > 420 && kx < 1060 ? Math.max(0, 18 - Math.abs(((kx - 420) % 80) - 40) * 0.9) : 0);
+  // Pointe en biseau (les 40 derniers px), comme une vraie clé.
+  const tipCut = (kx: number) => (kx > 1080 ? (kx - 1080) * 1.2 : 0);
+  const inKey = (kx: number, ky: number) =>
+    (kx >= 0 && kx < 320 && ky >= -180 && ky < 100 + (opts.headDrop ?? 0)) || (kx >= 320 && kx < 1120 && ky >= notch(kx) + tipCut(kx) && ky < 100);
+  const rgb = new Uint8Array(w * h * 3);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const [kx, ky] = toKey(x, y);
+    const v = inKey(kx, ky) ? 92 + 25 * Math.sin(kx / 11) : 205 - (x + y) * 0.02;
+    const i = (y * w + x) * 3;
+    rgb[i] = rgb[i + 1] = rgb[i + 2] = Math.round(v);
+  }
+  return { rgb, w, h, toImg };
+}
+
+const near = (p: [number, number], q: [number, number]) => Math.hypot(p[0] - q[0], p[1] - q[1]);
+
+for (const [deg, flip] of [[0, false], [30, false], [-75, true], [160, false]] as Array<[number, boolean]>) {
+  test(`butée et pointe automatiques : clé à ${deg}°${flip ? ', tête de l’autre côté' : ''}`, () => {
+    const { rgb, w, h, toImg } = rotatedKey(deg, { flip });
+    const seg = segment(maskOf(rgb, w, h), w, h);
+    const res = autoKeyEnds(seg);
+    assert.ok(res, 'aucun résultat');
+    assert.ok(res.shoulderFound, 'épaulement non trouvé');
+    assert.ok(res.confidence >= 0.9, `confiance ${res.confidence}`);
+    // Cran de butée à l'épaulement (x = 320), pointe au bout (x = 1120) ; longueur de lame 800 px.
+    assert.ok(Math.abs(res.ends.lengthPx - 800) < 8, `longueur ${res.ends.lengthPx.toFixed(1)} (800 attendu)`);
+    const sAlong = (p: [number, number]) => {
+      const a0 = toImg(0, 100), a1 = toImg(1000, 100);
+      const ux = (a1[0] - a0[0]) / 1000, uy = (a1[1] - a0[1]) / 1000;
+      return (p[0] - a0[0]) * ux + (p[1] - a0[1]) * uy;
+    };
+    assert.ok(Math.abs(sAlong(res.butee) - 320) < 6, `butée à x=${sAlong(res.butee).toFixed(1)} (320)`);
+    assert.ok(Math.abs(sAlong(res.tip) - 1120) < 4, `pointe à x=${sAlong(res.tip).toFixed(1)} (1120)`);
+    assert.ok(near(res.ends.tip, toImg(1120, 100)) < 6, 'pointe ramenée sur l’axe X (bord bas)');
+  });
+}
+
+test('sans épaulement net : butée estimée, confiance basse', () => {
+  const [w, h] = [1200, 600];
+  const rgb = new Uint8Array(w * h * 3).fill(205);
+  for (let y = 250; y < 350; y++) for (let x = 100; x < 1100; x++) rgb.fill(90, (y * w + x) * 3, (y * w + x) * 3 + 3);
+  const res = autoKeyEnds(segment(maskOf(rgb, w, h), w, h));
+  if (res) {
+    assert.equal(res.shoulderFound, false);
+    assert.ok(res.confidence < 0.5);
+  }
+});
