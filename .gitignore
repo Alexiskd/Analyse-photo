@@ -6,3 +6,5 @@ dist/
 *.mbsession
 data/
 __pycache__/
+backend/data/
+data/

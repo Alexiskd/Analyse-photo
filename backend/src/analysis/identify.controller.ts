@@ -8,6 +8,7 @@ import { KeyIdentification } from './identify';
 import { readFace } from './ocr';
 import { OcrWord, assembleIdentification } from './ocr-text';
 import { CatalogResult, lookupBlank } from './catalog-lookup';
+import { BlankMatch, RECOGNITION_MIN_SCORE, blankBase, blankSignature } from './blank-signature';
 
 const clean = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 60) : undefined);
 
@@ -86,6 +87,22 @@ export class IdentifyController {
       identification = assembleIdentification(words);
     }
 
+    // 2 bis) Reconnaissance par la base locale (signature de forme du recto) : sans référence lue,
+    //       l'ébauche la plus ressemblante est proposée si sa ressemblance dépasse le seuil.
+    const signatures = faces.map((f) => blankSignature(f.seg, this.store.gray(f.image.id)));
+    const matches: BlankMatch[] = signatures[0] ? await blankBase.match(signatures[0]) : [];
+    const recognized = matches[0] && matches[0].score >= RECOGNITION_MIN_SCORE ? matches[0] : null;
+    if (!identification.references.length && recognized) {
+      identification = {
+        ...identification,
+        references: [recognized.reference],
+        name: recognized.reference,
+        brand: identification.brand ?? recognized.brand,
+        fabricants: identification.fabricants.length ? identification.fabricants : recognized.brand ? [recognized.brand] : [],
+        note: `Ébauche reconnue par la base locale (ressemblance ${recognized.score} %).`,
+      };
+    }
+
     // 3) Cotes de l'ébauche par le module catalogue (DOM puis API), référence par référence.
     let catalog: CatalogResult | null = null;
     for (const ref of identification.references.slice(0, 3)) {
@@ -122,11 +139,22 @@ export class IdentifyController {
       };
     });
 
+    // Apprentissage : ébauche connue (cotes trouvées ou référence saisie) → signatures recto et verso ajoutées à la base.
+    const learnRef = found ? catalog!.reference : givenRef;
+    let learned = 0;
+    if (learnRef) {
+      for (const [idx, sig] of signatures.entries()) {
+        if (sig) learned = await blankBase.learn(learnRef, identification.brand ?? identification.fabricants[0] ?? null, sig, idx === 0 ? 'recto' : 'verso');
+      }
+    }
+
     return {
       /** true si les cotes de l'ébauche ont été trouvées (API ou DOM) ; sinon l'échelle doit être saisie. */
       found,
       identification,
       catalog,
+      /** Base locale d'ébauches : ressemblances, ébauche reconnue, signatures apprises. */
+      recognition: { matches, recognized, learned: learnRef ? { reference: learnRef, samples: learned } : null },
       faces: { recto: out[0], verso: out[1] },
       message: found
         ? `Ébauche ${catalog!.reference} trouvée (${catalog!.method === 'dom' ? 'pages publiques' : 'API'}) : repères X,Y posés sur le recto et le verso.`

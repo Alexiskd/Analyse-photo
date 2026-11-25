@@ -46,6 +46,21 @@ Le fond est retiré par la **gomme de fond locale** (`backend/src/analysis/bg-er
 modèle couleur du fond par tuiles, teinte, reflets et texture du métal ; l'ombre portée lisse reste du fond.
 Le masque (taille de travail, 1 200 px) est agrandi à la taille de la photo.
 
+### Reconnaissance d'ébauche par base locale (sans API)
+
+Aucune API publique de reconnaissance d'ébauches n'existe (Silca, JMA, Keyline, Ilco la réservent à leurs machines) :
+l'app apprend elle-même (`backend/src/analysis/blank-signature.ts`).
+- **Signature de forme**, indépendante de l'échelle et de l'orientation (tout est divisé par la hauteur de lame) :
+  proportions tête / lame, contour de la tête (haut et bas), biseau de la pointe, rainures (profil de gris en travers de la
+  lame, centré-réduit). Les entailles (taille propre à chaque clé) ne comptent pas.
+- **Apprentissage** : à chaque identification réussie (cotes catalogue trouvées ou référence saisie), les signatures du recto
+  et du verso sont ajoutées à l'ébauche (20 au plus par ébauche). Menu Session › « Apprendre l'ébauche de cette clé… ».
+- **Reconnaissance** : distance pondérée aux signatures connues → ressemblance 0 → 100 %. Sans référence lue par l'OCR,
+  l'ébauche la plus proche est retenue si elle dépasse `BLANK_MIN_SCORE` (80 %) ; menu Session › « Reconnaître l'ébauche ».
+- Routes : `GET /api/blanks`, `GET /api/blanks/match/:imageId`, `POST /api/blanks/learn { imageId, reference, brand?, face? }`,
+  `DELETE /api/blanks/:reference`. Base : fichier JSON `BLANKS_DB` (défaut `data/blanks.json`). Sur l'offre gratuite de Render,
+  le disque est effacé à chaque déploiement : un disque persistant (ou une base Postgres) garde la base.
+
 ### Comparaison recto / verso
 
 Une clé plate a des entailles symétriques : la n-ième coupe a la même profondeur sur les deux faces.

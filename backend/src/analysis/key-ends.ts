@@ -141,7 +141,7 @@ export function headBottomOffset(seg: Segmentation, f = keyFrame(seg)): number |
 }
 
 /** Indice de colonne de l'épaulement (haut de la clé nettement au-dessus du haut de la lame), ou −1. */
-function shoulderIndex(hi: Float64Array, lo: Float64Array, nb: number): number {
+export function shoulderIndex(hi: Float64Array, lo: Float64Array, nb: number): number {
   const bladeHi: number[] = [], bladeLo: number[] = [];
   for (let k = Math.floor(0.5 * nb); k < Math.floor(0.88 * nb); k++) {
     if (!Number.isFinite(hi[k])) continue;
