@@ -79,7 +79,7 @@ export function filterSurface(mask: Uint8Array, w: number, h: number): SurfaceFi
   }
   report.islandsRemoved = fg.areas.filter((a, l) => l > 0 && a < islandMax).length;
   // 3) Dé-crénelage du contour.
-  let f = Float32Array.from(mask);
+  let f: Float32Array = Float32Array.from(mask);
   for (let k = 0; k < 3; k++) f = blur3(f, w, h);
   for (let i = 0; i < mask.length; i++) {
     const v = f[i] >= 0.5 ? 1 : 0;
