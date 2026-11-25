@@ -238,6 +238,13 @@ automatiques, échelle alignée sur l'inclinaison de l'image et collée au bas d
 toujours tracé sur l'origine de l'échelle (X = 0), en pixels comme en mm, jusqu'au haut de la clé mesuré par le profil
 dense au cran : il est aligné avec l'axe Y et avec le premier repère du profil.
 
+### Repères « Dent la plus haute » et « Côté plat »
+
+Deux repères verts en pointillé, à angle droit du repère « 0 · Butée » (parallèles à l'axe X), tracés du cran à la
+pointe dès que le profil dense existe, sur n'importe quelle photo : l'un tangent au haut de la dent la plus haute
+(hauteur maximale du contour des entailles, lissée par médiane pour écarter un pixel isolé), l'autre sur le dos de la
+lame côté plat (bord bas du découpage). Le libellé du premier donne la hauteur de lame entre les deux (mm ou px).
+
 ### Profil dense : repères du cran de butée à la pointe, creux et statistiques
 
 `backend/src/analysis/dense-profile.ts` — `POST /api/images/:id/dense-profile` `{ origin, u, n, lengthPx, stepPx?, mmPerPx?, mmPerPxY? }`.

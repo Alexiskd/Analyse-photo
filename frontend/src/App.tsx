@@ -48,7 +48,7 @@ import SaveAltIcon from '@mui/icons-material/SaveAlt';
 import TuneIcon from '@mui/icons-material/Tune';
 import ComputerIcon from '@mui/icons-material/Computer';
 import * as api from './lib/api';
-import { alignFrameToDisplay, alongY, bottomOnXAxis, buteeHeightPx, buteeMarker, dist, extendAlongY, fitPlaced, markersFromGaps, originAt, parallelToY, placeOf, toHeadBottom, yDir } from './lib/geometry';
+import { alignFrameToDisplay, alongY, teethAndFlatGuides, bottomOnXAxis, buteeHeightPx, buteeMarker, dist, extendAlongY, fitPlaced, markersFromGaps, originAt, parallelToY, placeOf, toHeadBottom, yDir } from './lib/geometry';
 import { buildReport, buildSession, download, readSession, renderAnnotated } from './lib/files';
 import { shrinkPhoto } from './lib/photo';
 import { composeCutout } from './lib/cutout';
@@ -1275,6 +1275,7 @@ export default function App() {
             aiAxis={axes?.frame.u ?? null}
             bitting={SHOW_PROFILE && !showOriginal && !(showDense && dense) ? bitting : null}
             dense={showDense && !showOriginal ? dense : null}
+            guides={axes && dense && !showOriginal ? teethAndFlatGuides(axes.frame, dense.lines, axes.unit === 'px' ? null : axes.mmPerPxY ?? axes.mmPerPx) : null}
             onImageClick={onImageClick}
             compact={mobile}
           />
