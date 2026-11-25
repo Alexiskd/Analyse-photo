@@ -50,7 +50,7 @@ import TuneIcon from '@mui/icons-material/Tune';
 import UndoIcon from '@mui/icons-material/Undo';
 import ComputerIcon from '@mui/icons-material/Computer';
 import * as api from './lib/api';
-import { alongY, bottomOnXAxis, buteeHeightPx, buteeMarker, dist, extendAlongY, fitPlaced, markersFromGaps, originAt, parallelToY, placeOf, toHeadBottom, yDir } from './lib/geometry';
+import { alignFrameToDisplay, alongY, bottomOnXAxis, buteeHeightPx, buteeMarker, dist, extendAlongY, fitPlaced, markersFromGaps, originAt, parallelToY, placeOf, toHeadBottom, yDir } from './lib/geometry';
 import { buildReport, buildSession, download, readSession, renderAnnotated } from './lib/files';
 import { shrinkPhoto } from './lib/photo';
 import { composeCutout } from './lib/cutout';
@@ -407,7 +407,7 @@ export default function App() {
   /** Repère X,Y dans le plan de l'image, gradué en pixels (pas d'échelle) : posé dès l'ouverture d'une photo. */
   const pixelAxes = async (img: LoadedImage): Promise<Axes | null> => {
     try {
-      const frame = toHeadBottom(await api.keyFrame(img));
+      const frame = alignFrameToDisplay(toHeadBottom(await api.keyFrame(img)), placeOf(img).angle);
       return { frame, keyLengthMm: Math.round(frame.lengthPx), stepMm: 10, mmPerPx: 1, unit: 'px', pose: null };
     } catch {
       return null;
@@ -679,6 +679,8 @@ export default function App() {
     const pl = placeOf(image);
     const img = { ...image, place: { ...pl, angle: pl.angle + (clockwise ? Math.PI / 2 : -Math.PI / 2) } };
     setImage(img);
+    // Échelle en pixels : réalignée sur la nouvelle inclinaison de l'affichage.
+    if (axes && axes.unit === 'px') setAxes({ ...axes, frame: alignFrameToDisplay(axes.frame, img.place.angle) });
     fit(img);
     setInfo('Affichage tourné de 90°. Photo, repères et axes inchangés.');
   };
@@ -850,7 +852,11 @@ export default function App() {
   };
 
   /** Axes X,Y en pixels de l'image (aucune dimension saisie) sur un repère cran de butée → pointe. */
-  const pxAxesOf = (frame: KeyFrame): Axes => ({ frame, keyLengthMm: Math.round(frame.lengthPx), stepMm: 10, mmPerPx: 1, unit: 'px', pose: null });
+  const pxAxesOf = (frame: KeyFrame, img: LoadedImage | null = image): Axes => {
+    // Échelle alignée sur l'inclinaison de l'image affichée (X horizontal, Y vertical à l'écran) ; la photo ne tourne pas.
+    const f = img ? alignFrameToDisplay(frame, placeOf(img).angle) : frame;
+    return { frame: f, keyLengthMm: Math.round(f.lengthPx), stepMm: 10, mmPerPx: 1, unit: 'px', pose: null };
+  };
 
   /**
    * Cran de butée et pointe placés automatiquement (moteur key-ends) : axes X,Y à l'échelle de l'image (px),
@@ -864,7 +870,7 @@ export default function App() {
       setMode('pan');
       setAnnotationStart(null);
       setScaleFrame(null);
-      setAxes(pxAxesOf(res));
+      setAxes(pxAxesOf(res, img));
       setInfo(
         `Cran de butée et pointe placés automatiquement : ${res.lengthPx.toFixed(1)} px (échelle de l'image)` +
           (r.shoulderFound ? `, confiance ${Math.round(r.confidence * 100)} %.` : ' — épaulement peu net, cran de butée estimé : vérifiez ou utilisez « X,Y » manuel.'),

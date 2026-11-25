@@ -201,6 +201,12 @@ Dans le repère de la clé, la silhouette est découpée en colonnes de 1 px le 
 - Les deux points passent ensuite par le moteur d'axes X,Y (mode butée) : mêmes accroches et même axe X qu'à la main ;
   il reste à saisir la longueur cran de butée → pointe en mm. Réponse : `{ ends, butee, tip, shoulderFound, confidence }`.
 
+### Échelle alignée sur l'inclinaison de l'image
+
+La photo n'est jamais tournée pour suivre l'échelle : c'est l'échelle (axes X,Y en pixels) qui est alignée sur l'inclinaison
+de l'image affichée (`alignFrameToDisplay`, `lib/geometry.ts`) — X horizontal et Y vertical à l'écran, origine gardée au cran
+de butée sur le bas de la tête, longueur = projection de la pointe sur X. Réalignée après une rotation de 90° de l'affichage.
+
 ### Profil dense : repères du cran de butée à la pointe, creux et statistiques
 
 `backend/src/analysis/dense-profile.ts` — `POST /api/images/:id/dense-profile` `{ origin, u, n, lengthPx, stepPx?, mmPerPx?, mmPerPxY? }`.
