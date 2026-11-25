@@ -7,7 +7,7 @@ import sharp from 'sharp';
 import { eraseBackground } from './bg-eraser';
 import { resizeArea, rgbToGray } from './vision';
 import { workChannels } from './segmentation';
-import { filterSurface } from './surface-filter';
+import { filterSurface, refineMaskEdges } from './surface-filter';
 
 const WORK_EDGE = 1200;
 
@@ -18,7 +18,9 @@ export async function removeBackground(rgb: Uint8Array, width: number, height: n
   const scale = Math.min(1, WORK_EDGE / Math.max(width, height));
   const gray = resizeArea(rgbToGray(rgb, width, height), scale);
   const { mask } = eraseBackground(workChannels(rgb, width, height, scale), gray);
-  // Filtre de surface : trous bouchés, îlots retirés, contour dé-crénelé (surface de la tête mieux détectée).
+  // Bord affiné au mi-niveau métal / fond (même méthode que les repères), puis filtre de surface : trous bouchés,
+  // îlots retirés, contour dé-crénelé (surface de la tête mieux détectée).
+  refineMaskEdges(mask, gray, gray.width, gray.height);
   filterSurface(mask, gray.width, gray.height);
   const small = Buffer.alloc(mask.length);
   for (let i = 0; i < mask.length; i++) small[i] = mask[i] ? 255 : 0;
