@@ -1,5 +1,5 @@
 import { BadRequestException, Body, Controller, Get, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
-import { learning, Verdict } from './learning-store';
+import { learning, ScanForm, Verdict } from './learning-store';
 
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 
@@ -36,6 +36,30 @@ export class LearningController {
     const v = body?.verdict;
     if (v !== 'ok' && v !== 'ombre' && v !== 'rogne') throw new BadRequestException("verdict attendu : 'ok', 'ombre' ou 'rogne'.");
     return learning.feedback(imageId, v as Verdict);
+  }
+
+  /** Questionnaire rempli après un scan : body { reponses, stats? } ; enregistré (scan_feedback) et appliqué au modèle. */
+  @Post(':imageId/form')
+  form(@Param('imageId', ParseUUIDPipe) imageId: string, @Body() body: { reponses?: Record<string, unknown>; stats?: Record<string, unknown> }) {
+    const r = body?.reponses ?? {};
+    const pick = <T extends string>(v: unknown, ok: readonly T[]) => (ok.includes(v as T) ? (v as T) : undefined);
+    const int = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 99 ? Math.round(v) : null);
+    const form: ScanForm = {
+      cleTypeReel: pick(r.cleTypeReel, ['taillee', 'ebauche', 'inconnu'] as const),
+      creuxReel: int(r.creuxReel),
+      creuxDetectes: int(r.creuxDetectes),
+      ombre: pick(r.ombre, ['ok', 'ombre', 'rogne', 'sans'] as const),
+      butee: pick(r.butee, ['ok', 'trop-tete', 'trop-pointe'] as const),
+      pointe: pick(r.pointe, ['ok', 'mal'] as const),
+      reperes: pick(r.reperes, ['ok', 'faux', 'manquants'] as const),
+      detourage: pick(r.detourage, ['ok', 'mauvais'] as const),
+      qualite: pick(r.qualite, ['bonne', 'floue', 'sombre', 'reflets'] as const),
+      priorites: Array.isArray(r.priorites) ? r.priorites.filter((x): x is string => typeof x === 'string').map((x) => x.slice(0, 40)).slice(0, 10) : [],
+      commentaire: typeof r.commentaire === 'string' ? r.commentaire.slice(0, 1000) : undefined,
+    };
+    const st = body?.stats;
+    const k = st ? { creux: num(st.creux), depthMax: num(st.depthMax), depthStd: num(st.depthStd), nominal: num(st.nominal), removedPercent: num(st.removedPercent) } : undefined;
+    return learning.form(imageId, form, k);
   }
 
   /** Clé taillée ou ébauche (au moins 2 creux ?) : body = statistiques du profil dense ; enregistré et appris. */

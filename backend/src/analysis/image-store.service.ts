@@ -282,7 +282,8 @@ export class ImageStoreService {
 
   /** Profil dense : un repère par pas du cran de butée à la pointe, creux et statistiques. */
   dense(id: string, req: DenseRequest): DenseProfile {
-    const res = denseProfile(this.segmentation(id), this.gray(id), req);
+    // Sensibilité des creux réglée par les questionnaires des scans (cleservia).
+    const res = denseProfile(this.segmentation(id), this.gray(id), { ...req, creuxSensitivity: learning.creuxSensitivity() });
     if (!res) throw new UnprocessableEntityException('Profil dense impossible : clé ou axes X,Y introuvables.');
     return res;
   }

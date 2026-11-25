@@ -23,6 +23,28 @@ export const KIND_PRIOR = [-3, 20, 6, 0.2, 2];
  */
 export const MIN_CREUX_TAILLEE = 2;
 
+/** Réponses du questionnaire rempli par l'utilisateur après un scan. */
+export interface ScanForm {
+  /** Type réel de la clé (vérité terrain pour le perceptron « taille »). */
+  cleTypeReel?: KeyKind | 'inconnu';
+  /** Nombre réel de creux (règle la sensibilité de détection des creux). */
+  creuxReel?: number | null;
+  /** Creux détectés par l'app au moment du scan. */
+  creuxDetectes?: number | null;
+  ombre?: Verdict | 'sans';
+  butee?: 'ok' | 'trop-tete' | 'trop-pointe';
+  pointe?: 'ok' | 'mal';
+  reperes?: 'ok' | 'faux' | 'manquants';
+  detourage?: 'ok' | 'mauvais';
+  qualite?: 'bonne' | 'floue' | 'sombre' | 'reflets';
+  /** Éléments à optimiser en priorité (cases cochées). */
+  priorites?: string[];
+  commentaire?: string;
+}
+
+/** Réglages appris du questionnaire : sensibilité de détection des creux (× seuil de proéminence). */
+export const REGLAGES_PRIOR = [1];
+
 export interface KindInput {
   creux: number;
   depthMax: number;
@@ -69,7 +91,26 @@ CREATE TABLE IF NOT EXISTS photos (
   feedback text
 );
 ALTER TABLE photos ADD COLUMN IF NOT EXISTS cle_type text;
-ALTER TABLE photos ADD COLUMN IF NOT EXISTS creux integer;`;
+ALTER TABLE photos ADD COLUMN IF NOT EXISTS creux integer;
+CREATE TABLE IF NOT EXISTS scan_feedback (
+  id bigserial PRIMARY KEY,
+  photo_id uuid NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  cle_type_reel text,
+  creux_reel integer,
+  creux_detectes integer,
+  ombre text,
+  butee text,
+  pointe text,
+  reperes text,
+  detourage text,
+  qualite text,
+  priorites text[],
+  commentaire text,
+  reponses jsonb,
+  effets jsonb
+);
+CREATE INDEX IF NOT EXISTS scan_feedback_photo ON scan_feedback (photo_id);`;
 
 /** Pas d'apprentissage d'un avis utilisateur sur le biais (seuil de coupe). */
 const FEEDBACK_STEP = 0.15;
@@ -78,8 +119,10 @@ const MAX_FILE_PHOTOS = 500;
 class LearningStore {
   private model: Model = { weights: [...SHADOW_PRIOR], updates: 0 };
   private kindModel: Model = { weights: [...KIND_PRIOR], updates: 0 };
+  private reglages: Model = { weights: [...REGLAGES_PRIOR], updates: 0 };
+  private forms: Array<{ photoId: string; createdAt: string; reponses: ScanForm; effets: string[] }> = [];
   private pg: PgClient | null = null;
-  private file: { model: Model; kindModel?: Model; photos: PhotoRecord[] } | null = null;
+  private file: { model: Model; kindModel?: Model; reglages?: Model; forms?: LearningStore['forms']; photos: PhotoRecord[] } | null = null;
   private loading: Promise<void> | null = null;
   private saving = Promise.resolve();
   backend: 'postgres' | 'fichier' | 'mémoire' = 'mémoire';
@@ -106,6 +149,8 @@ class LearningStore {
       if (rows[0]) this.model = sanitize({ weights: rows[0].weights as number[], updates: Number(rows[0].updates) });
       const kind = await this.pg.query('SELECT weights, updates FROM shadow_model WHERE name = $1', ['taille']);
       if (kind.rows[0]) this.kindModel = sanitize({ weights: kind.rows[0].weights as number[], updates: Number(kind.rows[0].updates) }, KIND_PRIOR);
+      const reg = await this.pg.query('SELECT weights, updates FROM shadow_model WHERE name = $1', ['reglages']);
+      if (reg.rows[0]) this.reglages = sanitizeReglages({ weights: reg.rows[0].weights as number[], updates: Number(reg.rows[0].updates) });
       this.backend = 'postgres';
     } else {
       const path = filePath();
@@ -113,6 +158,8 @@ class LearningStore {
         this.file = JSON.parse(await fs.readFile(path, 'utf8'));
         if (this.file?.model) this.model = sanitize(this.file.model);
         if (this.file?.kindModel) this.kindModel = sanitize(this.file.kindModel, KIND_PRIOR);
+        if (this.file?.reglages) this.reglages = sanitizeReglages(this.file.reglages);
+        this.forms = this.file?.forms ?? [];
       } catch {
         this.file = { model: this.model, photos: [] };
       }
@@ -126,7 +173,72 @@ class LearningStore {
   }
 
   info() {
-    return { backend: this.backend, updates: this.model.updates, weights: this.weights(), taille: { updates: this.kindModel.updates, weights: [...this.kindModel.weights] } };
+    return {
+      backend: this.backend,
+      updates: this.model.updates,
+      weights: this.weights(),
+      taille: { updates: this.kindModel.updates, weights: [...this.kindModel.weights] },
+      reglages: { updates: this.reglages.updates, creuxSensibilite: this.creuxSensitivity() },
+    };
+  }
+
+  /** Facteur appliqué au seuil de proéminence des creux (> 1 : moins de creux détectés ; < 1 : plus). */
+  creuxSensitivity(): number {
+    return this.reglages.weights[0];
+  }
+
+  /**
+   * Questionnaire d'un scan : enregistré dans la table scan_feedback, puis chaque réponse règle le modèle :
+   * - type réel → apprentissage SUPERVISÉ du perceptron « taille » (pas 0,3, plus fort que la règle des 2 creux) ;
+   * - creux réels vs détectés → sensibilité de détection des creux (×1,06 si trop de creux, ×0,94 si pas assez) ;
+   * - ombre restée / clé rognée → seuil du perceptron d'ombre (comme l'avis du menu).
+   * Les autres réponses (butée, pointe, repères, détourage, qualité, priorités, commentaire) sont gardées pour
+   * l'analyse et les prochains réglages.
+   */
+  async form(id: string, r: ScanForm, k?: KindInput) {
+    await this.load();
+    const effets: string[] = [];
+    if ((r.cleTypeReel === 'taillee' || r.cleTypeReel === 'ebauche') && k) {
+      const f = kindFeatures(k);
+      const y = r.cleTypeReel === 'taillee' ? 1 : 0;
+      const p = 1 / (1 + Math.exp(-f.reduce((s, x, i) => s + x * this.kindModel.weights[i], 0)));
+      this.kindModel.weights = this.kindModel.weights.map((w, i) => clamp(w + 0.3 * (y - p) * f[i], 20));
+      this.kindModel.updates++;
+      effets.push(`perceptron « taille » corrigé vers « ${r.cleTypeReel === 'taillee' ? 'clé taillée' : 'ébauche'} » (prédiction ${Math.round(p * 100)} % taillée)`);
+    }
+    const real = r.creuxReel, det = r.creuxDetectes;
+    if (typeof real === 'number' && typeof det === 'number' && real >= 0 && det >= 0 && real !== det) {
+      const before = this.creuxSensitivity();
+      const after = Math.max(0.5, Math.min(2, before * (det > real ? 1.06 : 0.94)));
+      this.reglages.weights = [Math.round(after * 1000) / 1000];
+      this.reglages.updates++;
+      effets.push(`sensibilité des creux ${before.toFixed(3)} → ${after.toFixed(3)} (${det} détectés, ${real} réels)`);
+    }
+    if (r.ombre === 'ombre' || r.ombre === 'rogne') {
+      this.model.weights[0] = clamp(this.model.weights[0] + (r.ombre === 'ombre' ? FEEDBACK_STEP : -FEEDBACK_STEP));
+      this.model.updates++;
+      effets.push(r.ombre === 'ombre' ? 'retrait d’ombre plus franc' : 'retrait d’ombre plus prudent');
+    }
+    if (!effets.length) effets.push('réponses enregistrées (aucun réglage à corriger)');
+    const createdAt = new Date().toISOString();
+    this.saving = this.saving.then(async () => {
+      if (this.pg) {
+        await this.pg.query(
+          `INSERT INTO scan_feedback (photo_id, cle_type_reel, creux_reel, creux_detectes, ombre, butee, pointe, reperes, detourage, qualite, priorites, commentaire, reponses, effets)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+          [id, r.cleTypeReel ?? null, real ?? null, det ?? null, r.ombre ?? null, r.butee ?? null, r.pointe ?? null, r.reperes ?? null, r.detourage ?? null, r.qualite ?? null, r.priorites ?? [], r.commentaire ?? null, JSON.stringify(r), JSON.stringify(effets)],
+        );
+        if (r.ombre && r.ombre !== 'sans') await this.pg.query('UPDATE photos SET feedback = $2 WHERE id = $1', [id, r.ombre]);
+        await this.saveModel();
+      } else if (this.file) {
+        this.forms = [...this.forms, { photoId: id, createdAt, reponses: r, effets }].slice(-MAX_FILE_PHOTOS);
+        const p = this.file.photos.find((x) => x.id === id);
+        if (p && r.ombre && r.ombre !== 'sans') p.feedback = r.ombre;
+        await this.saveFile();
+      }
+    }).catch((e: Error) => console.warn(`[cleservia] questionnaire non enregistré : ${e.message}`));
+    await this.saving;
+    return { effets, ...this.info() };
   }
 
   /**
@@ -136,8 +248,7 @@ class LearningStore {
    */
   async kind(id: string, k: KindInput, info: Record<string, unknown> = {}) {
     await this.load();
-    const h = k.nominal > 0 ? k.nominal : 1;
-    const f = [1, Math.min(10, Math.max(0, k.creux)) / 10, Math.min(1, Math.max(0, k.depthMax / h)), Math.min(100, Math.max(0, k.removedPercent)) / 100, Math.min(1, Math.max(0, k.depthStd / h))];
+    const f = kindFeatures(k);
     const kind: KeyKind = k.creux >= MIN_CREUX_TAILLEE ? 'taillee' : 'ebauche';
     const p = 1 / (1 + Math.exp(-f.reduce((s, x, i) => s + x * this.kindModel.weights[i], 0)));
     const y = kind === 'taillee' ? 1 : 0;
@@ -244,15 +355,32 @@ class LearningStore {
        ON CONFLICT (name) DO UPDATE SET weights = $1, updates = $2, updated_at = now()`,
       [JSON.stringify(this.kindModel.weights), this.kindModel.updates],
     );
+    await this.pg!.query(
+      `INSERT INTO shadow_model (name, weights, updates, updated_at) VALUES ('reglages', $1, $2, now())
+       ON CONFLICT (name) DO UPDATE SET weights = $1, updates = $2, updated_at = now()`,
+      [JSON.stringify(this.reglages.weights), this.reglages.updates],
+    );
   }
 
   private async saveFile() {
     this.file!.model = this.model;
     this.file!.kindModel = this.kindModel;
+    this.file!.reglages = this.reglages;
+    this.file!.forms = this.forms;
     const path = filePath();
     await fs.mkdir(dirname(path), { recursive: true });
     await fs.writeFile(path, JSON.stringify(this.file));
   }
+}
+
+/** Caractéristiques du perceptron « taille » (voir KIND_FEATURES). */
+function kindFeatures(k: KindInput): number[] {
+  const h = k.nominal > 0 ? k.nominal : 1;
+  return [1, Math.min(10, Math.max(0, k.creux)) / 10, Math.min(1, Math.max(0, k.depthMax / h)), Math.min(100, Math.max(0, k.removedPercent)) / 100, Math.min(1, Math.max(0, k.depthStd / h))];
+}
+function sanitizeReglages(m: Model): Model {
+  const v = Array.isArray(m.weights) ? Number(m.weights[0]) : NaN;
+  return { weights: [Number.isFinite(v) ? Math.max(0.5, Math.min(2, v)) : 1], updates: Number.isFinite(m.updates) ? m.updates : 0 };
 }
 
 const filePath = () => process.env.CLESERVIA_FILE || join(process.cwd(), 'data', 'cleservia.json');
