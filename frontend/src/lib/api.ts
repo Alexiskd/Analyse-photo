@@ -1,12 +1,80 @@
 import type { AnalyzeResult, Bitting, Blank, Palette, BlankMatch, Calibration, DenseProfile, IdentifyResult, KeyFrame, Point, Pose, DetectCoinResult, ImageInfo } from '../types';
 import { decryptJwe, resetSession, session } from './secure';
 
+// ---------- Photos rechargées automatiquement ----------
+// Le serveur garde les photos en mémoire : un redéploiement ou une mise en veille (offre gratuite de Render) les efface,
+// et toute requête sur la photo répondait « Photo inconnue ou expirée » (404). Le navigateur garde le fichier envoyé :
+// sur un 404, il renvoie la photo une fois, note le nouvel identifiant et rejoue la requête.
+
+const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+/** Fichier d'origine de chaque photo envoyée (identifiant d'origine → fichier). */
+const sources = new Map<string, { blob: Blob; name: string }>();
+/** Identifiant d'origine → identifiant actuel sur le serveur (après rechargement). */
+const alias = new Map<string, string>();
+const reviving = new Map<string, Promise<string | null>>();
+
+/** Mémorise le fichier d'une photo envoyée, pour pouvoir la renvoyer si le serveur l'a perdue. */
+export function rememberSource(id: string, blob: Blob, name: string) {
+  sources.set(id, { blob, name });
+}
+
+/** Remplace les identifiants de photo d'une URL (ou d'un corps JSON) par leur identifiant actuel. */
+const current = (text: string) => text.replace(UUID, (id) => alias.get(id) ?? id);
+const originalOf = (id: string) => {
+  for (const [orig, cur] of alias) if (cur === id) return orig;
+  return id;
+};
+
+/** Renvoie la photo au serveur (une seule fois en parallèle) ; nouvel identifiant, ou null si impossible. */
+function revive(id: string): Promise<string | null> {
+  const orig = originalOf(id);
+  const src = sources.get(orig);
+  if (!src) return Promise.resolve(null);
+  let p = reviving.get(orig);
+  if (!p) {
+    p = (async () => {
+      try {
+        const form = new FormData();
+        form.append('file', src.blob, src.name);
+        const info = await request<ImageInfo>('/api/images', { method: 'POST', body: form }, true);
+        alias.set(orig, info.id);
+        window.dispatchEvent(new CustomEvent('ap-photo-revived', { detail: { id: orig, newId: info.id } }));
+        return info.id;
+      } catch {
+        return null;
+      } finally {
+        reviving.delete(orig);
+      }
+    })();
+    reviving.set(orig, p);
+  }
+  return p;
+}
+
+/** fetch d'une ressource de photo (image, masque, PNG) : identifiant à jour, photo renvoyée sur un 404. */
+export async function fetchImage(url: string, init?: RequestInit): Promise<Response> {
+  const u = current(url);
+  const res = await fetch(u, init);
+  if (res.status === 404) {
+    const id = u.match(UUID)?.[0];
+    if (id && (await revive(id))) return fetch(current(url), init);
+  }
+  return res;
+}
+
 /** Requête JSON : réponses chiffrées (JWE) si une session sécurisée est ouverte, déchiffrées ici. */
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
+async function request<T>(url: string, init?: RequestInit, retried = false): Promise<T> {
   const sec = await session();
   const headers = new Headers(init?.headers);
   if (sec) headers.set('x-ap-session', sec.id);
-  const res = await fetch(url, { ...init, headers });
+  const u = current(url);
+  const body = typeof init?.body === 'string' ? current(init.body) : init?.body;
+  const res = await fetch(u, { ...init, body, headers });
+  // Photo perdue par le serveur (redémarrage, veille) : renvoyée puis requête rejouée une fois.
+  if (res.status === 404 && !retried) {
+    const id = u.match(UUID)?.[0] ?? (typeof body === 'string' ? body.match(UUID)?.[0] : undefined);
+    if (id && (await revive(id))) return request<T>(url, init, true);
+  }
   if (res.ok && sec) {
     if (res.headers.get('x-ap-encrypted') === 'jwe') {
       const body = (await res.json()) as { jwe: string };
@@ -40,7 +108,10 @@ export const imageUrl = (img: ImageInfo, format: 'jpeg' | 'png' = 'jpeg') =>
 export function uploadImage(file: Blob, name = 'photo.png'): Promise<ImageInfo> {
   const form = new FormData();
   form.append('file', file, name);
-  return request<ImageInfo>('/api/images', { method: 'POST', body: form });
+  return request<ImageInfo>('/api/images', { method: 'POST', body: form }).then((info) => {
+    rememberSource(info.id, file, name);
+    return info;
+  });
 }
 
 /** Mise à l'échelle (recto et verso à la même échelle à l'écran). */
@@ -87,7 +158,11 @@ export function identifyKey(recto: File, verso: File, reference?: string): Promi
   form.append('recto', recto, recto.name);
   form.append('verso', verso, verso.name);
   if (reference?.trim()) form.append('reference', reference.trim());
-  return request<IdentifyResult>('/api/identify', { method: 'POST', body: form });
+  return request<IdentifyResult>('/api/identify', { method: 'POST', body: form }).then((res) => {
+    rememberSource(res.faces.recto.image.id, recto, recto.name);
+    rememberSource(res.faces.verso.image.id, verso, verso.name);
+    return res;
+  });
 }
 
 /** Axes X,Y : extrémités (cran de butée, pointe) accrochées à la clé, axe X collé au bord bas. */

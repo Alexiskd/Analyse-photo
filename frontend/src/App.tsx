@@ -175,7 +175,7 @@ export default function App() {
   useEffect(() => {
     if (!image) return setBitmap(null);
     let cancelled = false;
-    fetch(api.imageUrl(image))
+    api.fetchImage(api.imageUrl(image))
       .then((r) => (r.ok ? r.blob() : Promise.reject(new Error('Photo indisponible'))))
       .then((b) => createImageBitmap(b))
       .then((bmp) => !cancelled && setBitmap(bmp))
@@ -218,6 +218,13 @@ export default function App() {
     };
   }, [image?.id, image?.version, denseKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Photo renvoyée automatiquement au serveur (redémarrage ou mise en veille) : on le signale.
+  useEffect(() => {
+    const onRevived = () => setInfo('Le serveur avait perdu la photo (redémarrage ou mise en veille) : elle a été renvoyée automatiquement.');
+    window.addEventListener('ap-photo-revived', onRevived);
+    return () => window.removeEventListener('ap-photo-revived', onRevived);
+  }, []);
+
   // Clé détourée (fond transparent), chargée à la demande.
   useEffect(() => {
     setCutout(null);
@@ -256,7 +263,7 @@ export default function App() {
     setOtherBitmap(null);
     if (!otherSnap) return;
     let cancelled = false;
-    fetch(api.imageUrl(otherSnap.image))
+    api.fetchImage(api.imageUrl(otherSnap.image))
       .then((r) => (r.ok ? r.blob() : Promise.reject(new Error('Autre face indisponible'))))
       .then((b) => createImageBitmap(b))
       .then((photo) => (showCutout ? composeCutout(photo, api.maskUrl(otherSnap.image)).finally(() => photo.close()) : photo))
@@ -546,7 +553,7 @@ export default function App() {
     image &&
     withBusy(async () => {
       try {
-        const res = await fetch(api.blankPngUrl(image));
+        const res = await api.fetchImage(api.blankPngUrl(image));
         if (!res.ok) throw new Error('Aucune clé détectée sur la photo.');
         download(await res.blob(), 'ebauche_cle.png');
         setInfo('Ébauche détourée enregistrée (PNG recadré, fond transparent).');
@@ -924,7 +931,7 @@ export default function App() {
     image &&
     withBusy(async () => {
       try {
-        const res = await fetch(api.cutoutUrl(image));
+        const res = await api.fetchImage(api.cutoutUrl(image));
         if (!res.ok) throw new Error('Détourage impossible');
         download(await res.blob(), 'cle_detouree.png');
         setInfo('Clé détourée enregistrée (PNG, fond transparent).');
@@ -948,7 +955,7 @@ export default function App() {
     image &&
     withBusy(async () => {
       try {
-        const png = await (await fetch(api.imageUrl(image, 'png'))).blob();
+        const png = await (await api.fetchImage(api.imageUrl(image, 'png'))).blob();
         download(await buildSession(png, { calib, annotations, brightness, contrast, axes }), 'session.mbsession');
         setInfo('Session enregistrée.');
       } catch (e) {
