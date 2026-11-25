@@ -1,3 +1,8 @@
+/* Tailwind (thème + utilitaires, sans « preflight » : la remise à zéro reste celle de MUI / CssBaseline). */
+@layer theme, base, utilities;
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tailwindcss/utilities.css' layer(utilities);
+
 html,
 body,
 #root {
@@ -70,5 +75,33 @@ nav::-webkit-scrollbar {
   [data-anti-ocr],
   .viewer {
     visibility: hidden !important;
+  }
+}
+
+/* Flash du scanner de clé. */
+@keyframes scan-flash {
+  from {
+    opacity: 0.85;
+  }
+  to {
+    opacity: 0;
+  }
+}
+/* Boutons du scanner, de l'accueil et de la barre mobile : sans style navigateur (couche « base », sous les
+   utilitaires Tailwind ; les boutons MUI gardent leurs propres styles). */
+@layer base {
+  button {
+    font: inherit;
+    color: inherit;
+    border: 0;
+    background: none;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+@media (max-width: 899.95px) {
+  .viewer {
+    margin: 4px;
+    border-radius: 16px;
   }
 }

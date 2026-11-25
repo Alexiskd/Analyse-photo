@@ -15,6 +15,7 @@ import {
   ListItemText,
   ListSubheader,
   Paper,
+  SwipeableDrawer,
   Tab,
   Tabs,
   ToggleButton,
@@ -74,6 +75,8 @@ import { CatalogDialog } from './components/CatalogDialog';
 import { AntiOcrShield } from './components/AntiOcr';
 import { Pose3DView } from './components/Pose3DView';
 import { DenseProfileCard } from './components/DenseProfileCard';
+import { KeyScanner } from './components/KeyScanner';
+import { MobileBar } from './components/MobileBar';
 import {
   EMPTY_CALIBRATION,
   type Annotation,
@@ -168,6 +171,9 @@ export default function App() {
   const [pendingRecto, setPendingRecto] = useState<File | null>(null);
   const cameraInput = useRef<HTMLInputElement>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  // Scanner de clé intégré (caméra de l'app) et feuilles du bas sur smartphone (outils, résultats).
+  const [scanner, setScanner] = useState<'recto' | 'verso' | null>(null);
+  const [sheet, setSheet] = useState<'outils' | 'resultats' | null>(null);
   const [tab, setTab] = useState(0);
   const theme = useTheme();
   const mobile = useMediaQuery(theme.breakpoints.down('md'));
@@ -401,6 +407,20 @@ export default function App() {
       const deg = (a: number | null) => (a === null ? 'clé introuvable, affichée telle quelle' : `affichée tournée de ${a}°`);
       setInfo(`Recto (${recto.name}, ${deg(r.angle)}) et verso (${verso.name}, ${deg(v.angle)}) analysés : photos complètes, dents au nord, même échelle et zoom commun aux deux faces.${scaleNote}`);
     });
+
+  /** Photo prise par le scanner : recto seul, ou verso apparié au recto en attente. */
+  const onScan = (file: File) => {
+    const f = scanner;
+    setScanner(null);
+    if (f === 'verso' && pendingRecto) void openPair(pendingRecto, file);
+    else void openPhoto(file);
+  };
+  /** Le scanner propose l'appareil photo du système quand la caméra intégrée est indisponible. */
+  const scanFallback = () => {
+    const f = scanner;
+    setScanner(null);
+    (f === 'verso' ? versoInput : cameraInput).current?.click();
+  };
 
   const openPhoto = (file: File) =>
     withBusy(async () => {
@@ -1097,7 +1117,8 @@ export default function App() {
       title: 'Session',
       items: [
         { label: 'Ouvrir depuis l’ordinateur', icon: <ComputerIcon />, onClick: () => photoInput.current?.click() },
-        { label: 'Prendre une photo', icon: <CameraAltIcon />, onClick: () => cameraInput.current?.click() },
+        { label: 'Scanner une clé (caméra)', icon: <CameraAltIcon />, onClick: () => setScanner('recto') },
+        { label: 'Appareil photo du téléphone', icon: <CameraAltIcon />, onClick: () => cameraInput.current?.click() },
         { label: 'Identifier la clé (recto / verso)', icon: <KeyIcon />, onClick: () => setIdentifyOpen(true) },
         { label: 'Catalogues d’ébauches (Silca, JMA…)', icon: <KeyIcon />, onClick: () => setCatalogOpen(true), hint: 'Extension navigateur, OCR, proxy' },
         { label: 'Sauver session', icon: <SaveAltIcon />, onClick: saveSession, hint: 'Ctrl+S' },
@@ -1195,18 +1216,69 @@ export default function App() {
   }, [image?.id, image?.version, mmAxes?.mmPerPx, depthStep.mm]);
 
 
+  // Rapport et repères : panneau du bas sur ordinateur, feuille glissante (« Résultats ») sur smartphone.
+  const resultsPanel = (
+    <>
+      <Tabs value={tab} onChange={(_, v) => setTab(v)} variant="fullWidth" sx={{ minHeight: 40, '& .MuiTab-root': { minHeight: 40 } }}>
+        <Tab label="Rapport" />
+        <Tab label={`Repères (${annotations.length})`} />
+      </Tabs>
+      <Box sx={{ overflow: 'auto', flex: 1 }}>
+        {tab === 0 ? (
+          <>
+          {dense && <DenseProfileCard dense={dense} />}
+          <Box component="pre" sx={{ m: 0, p: 1.5, fontFamily: 'Consolas, "Roboto Mono", monospace', fontSize: { xs: 11, sm: 13 }, whiteSpace: 'pre-wrap' }}>
+            {results}
+          </Box>
+          </>
+        ) : (
+          <>
+            {image && SHOW_BITTING && (
+              <BittingCard
+                bitting={bitting}
+                loading={bittingBusy}
+                error={bittingError}
+                stepMm={depthStep.mm}
+                stepFromCatalog={depthStep.fromCatalog}
+                onStep={(mm) => setDepthStep({ mm, fromCatalog: false })}
+                onRead={() => void readBitting()}
+              />
+            )}
+            {annotations.length > 0 && (
+              <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, px: 1.5, pt: 1 }}>
+                <Typography variant="caption" color="text.secondary">
+                  {selected.size ? `${selected.size} repère(s) sélectionné(s)` : 'Dernier repère'} — longueur le long de Y :
+                </Typography>
+                <ButtonGroup size="small" variant="outlined" disabled={!mmAxes}>
+                  <Button title="Allonger de 1 mm vers le haut" onClick={() => extendMarkers('haut', 1)}>↑ +1 mm</Button>
+                  <Button title="Raccourcir de 1 mm par le haut" onClick={() => extendMarkers('haut', -1)}>↑ −1 mm</Button>
+                </ButtonGroup>
+                <ButtonGroup size="small" variant="outlined" disabled={!mmAxes}>
+                  <Button title="Allonger de 1 mm vers le bas" onClick={() => extendMarkers('bas', 1)}>↓ +1 mm</Button>
+                  <Button title="Raccourcir de 1 mm par le bas" onClick={() => extendMarkers('bas', -1)}>↓ −1 mm</Button>
+                </ButtonGroup>
+              </Box>
+            )}
+            <MeasureTable annotations={annotations} realMm={markerMm} onRealMm={setMarkerLength} buteeReal={buteeReal} onButeeReal={changeButeeReal} onButeeAdjust={adjustButee} selected={selected} onSelect={setSelected} umPerPx={umPerPx} scaleSource={scaleSource} axes={mmAxes} />
+            {faceCompare && <FaceCompareCard compare={faceCompare} tolMm={faceTolMm} onTol={setFaceTolMm} />}
+          </>
+        )}
+      </Box>
+    </>
+  );
+
   return (
     <Box sx={{ height: '100dvh', display: 'flex', flexDirection: 'column', bgcolor: 'background.default' }}>
-      <AppBar position="static" elevation={1}>
+      <AppBar position="static" elevation={mobile ? 0 : 1} sx={mobile ? { background: 'linear-gradient(135deg, #0f2238 0%, #1f3a5f 60%, #1b5e8c 100%)', pt: 'env(safe-area-inset-top)' } : undefined}>
         <Toolbar variant="dense" sx={{ gap: 1 }}>
           <IconButton edge="start" color="inherit" aria-label="Menu" onClick={() => setDrawerOpen(true)}>
             <MenuIcon />
           </IconButton>
           <Typography variant="h6" noWrap sx={{ flex: 1, fontSize: { xs: 16, sm: 20 }, fontWeight: 700, letterSpacing: 0.5 }}>
-            Analyse Photo clé plate
+            {mobile ? 'Analyse clé' : 'Analyse Photo clé plate'}
           </Typography>
-          <Tooltip title="Prendre une photo">
-            <IconButton color="inherit" onClick={() => cameraInput.current?.click()}>
+          <Tooltip title="Scanner une clé">
+            <IconButton color="inherit" onClick={() => setScanner('recto')}>
               <CameraAltIcon />
             </IconButton>
           </Tooltip>
@@ -1225,7 +1297,7 @@ export default function App() {
       <Box
         component="nav"
         sx={{
-          display: 'flex',
+          display: { xs: 'none', md: 'flex' },
           gap: 1,
           px: 1,
           py: 1,
@@ -1254,8 +1326,8 @@ export default function App() {
 
       <Box sx={{ px: 1, pt: 1, display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
         {pendingRecto && !faces && (
-          <Button size="small" variant="contained" color="warning" startIcon={<AddPhotoAlternateIcon />} onClick={() => versoInput.current?.click()} disabled={busy}>
-            Ajouter le verso
+          <Button size="small" variant="contained" color="warning" startIcon={mobile ? <CameraAltIcon /> : <AddPhotoAlternateIcon />} onClick={() => (mobile ? setScanner('verso') : versoInput.current?.click())} disabled={busy} sx={{ borderRadius: 5, textTransform: 'none' }}>
+            {mobile ? 'Scanner le verso' : 'Ajouter le verso'}
           </Button>
         )}
         {faces && (
@@ -1347,61 +1419,81 @@ export default function App() {
         );
       })()}
         {show3d && mmAxes?.pose && <Pose3DView pose={mmAxes.pose} onClose={() => setShow3d(false)} />}
+        {!image && !busy && (
+          // Accueil : scanner directement depuis l'app, ou importer une photo.
+          <div className="pointer-events-none absolute inset-0 z-[3] flex items-center justify-center p-5">
+            <div className="pointer-events-auto w-full max-w-sm rounded-3xl bg-white/95 p-6 text-center shadow-2xl ring-1 ring-black/5 backdrop-blur">
+              <div className="mx-auto mb-3 grid h-14 w-14 place-items-center rounded-2xl bg-gradient-to-br from-sky-400 to-blue-700 text-white shadow-lg">
+                <KeyIcon />
+              </div>
+              <h2 className="mb-1 text-lg font-bold text-slate-900">Scanner une clé</h2>
+              <p className="mb-5 text-sm text-slate-500">Clé à plat sur un fond uni : détourage, butée, pointe et creux sont trouvés automatiquement.</p>
+              <button onClick={() => setScanner('recto')} className="mb-2 flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-sky-500 to-blue-700 py-3.5 text-base font-semibold text-white shadow-lg shadow-sky-500/30 active:scale-[0.98]">
+                <CameraAltIcon fontSize="small" /> Scanner la clé
+              </button>
+              <button onClick={openPhotos} className="w-full rounded-2xl bg-slate-100 py-3 text-sm font-semibold text-slate-700 active:scale-[0.98]">
+                Importer une photo (recto + verso)
+              </button>
+            </div>
+          </div>
+        )}
       </Box>
 
-      <Typography variant="body2" color="text.secondary" sx={{ px: 1.5, py: 0.5, minHeight: 28 }}>
+      <Typography variant="body2" color="text.secondary" sx={{ px: 1.5, py: 0.5, minHeight: 28, ...(mobile && { fontSize: 12, minHeight: 0, maxHeight: 54, overflow: 'auto' }) }}>
         {info}
       </Typography>
 
-      {!hideResults && (
+      {!hideResults && !mobile && (
         <Paper square elevation={2} sx={{ display: 'flex', flexDirection: 'column', maxHeight: { xs: '32dvh', md: 300 } }}>
-          <Tabs value={tab} onChange={(_, v) => setTab(v)} variant="fullWidth" sx={{ minHeight: 40, '& .MuiTab-root': { minHeight: 40 } }}>
-            <Tab label="Rapport" />
-            <Tab label={`Repères (${annotations.length})`} />
-          </Tabs>
-          <Box sx={{ overflow: 'auto', flex: 1 }}>
-            {tab === 0 ? (
-              <>
-              {dense && <DenseProfileCard dense={dense} />}
-              <Box component="pre" sx={{ m: 0, p: 1.5, fontFamily: 'Consolas, "Roboto Mono", monospace', fontSize: { xs: 11, sm: 13 }, whiteSpace: 'pre-wrap' }}>
-                {results}
-              </Box>
-              </>
-            ) : (
-              <>
-                {image && SHOW_BITTING && (
-                  <BittingCard
-                    bitting={bitting}
-                    loading={bittingBusy}
-                    error={bittingError}
-                    stepMm={depthStep.mm}
-                    stepFromCatalog={depthStep.fromCatalog}
-                    onStep={(mm) => setDepthStep({ mm, fromCatalog: false })}
-                    onRead={() => void readBitting()}
-                  />
-                )}
-                {annotations.length > 0 && (
-                  <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, px: 1.5, pt: 1 }}>
-                    <Typography variant="caption" color="text.secondary">
-                      {selected.size ? `${selected.size} repère(s) sélectionné(s)` : 'Dernier repère'} — longueur le long de Y :
-                    </Typography>
-                    <ButtonGroup size="small" variant="outlined" disabled={!mmAxes}>
-                      <Button title="Allonger de 1 mm vers le haut" onClick={() => extendMarkers('haut', 1)}>↑ +1 mm</Button>
-                      <Button title="Raccourcir de 1 mm par le haut" onClick={() => extendMarkers('haut', -1)}>↑ −1 mm</Button>
-                    </ButtonGroup>
-                    <ButtonGroup size="small" variant="outlined" disabled={!mmAxes}>
-                      <Button title="Allonger de 1 mm vers le bas" onClick={() => extendMarkers('bas', 1)}>↓ +1 mm</Button>
-                      <Button title="Raccourcir de 1 mm par le bas" onClick={() => extendMarkers('bas', -1)}>↓ −1 mm</Button>
-                    </ButtonGroup>
-                  </Box>
-                )}
-                <MeasureTable annotations={annotations} realMm={markerMm} onRealMm={setMarkerLength} buteeReal={buteeReal} onButeeReal={changeButeeReal} onButeeAdjust={adjustButee} selected={selected} onSelect={setSelected} umPerPx={umPerPx} scaleSource={scaleSource} axes={mmAxes} />
-                {faceCompare && <FaceCompareCard compare={faceCompare} tolMm={faceTolMm} onTol={setFaceTolMm} />}
-              </>
-            )}
-          </Box>
+          {resultsPanel}
         </Paper>
       )}
+
+      {mobile && (
+        <>
+          <MobileBar
+            hasImage={!!image}
+            busy={busy}
+            results={annotations.length + (dense?.creux.length ?? 0)}
+            onMenu={() => setDrawerOpen(true)}
+            onTools={() => setSheet('outils')}
+            onScan={() => setScanner(pendingRecto && !faces ? 'verso' : 'recto')}
+            onResults={() => setSheet('resultats')}
+            onFit={() => fit()}
+          />
+          <SwipeableDrawer
+            anchor="bottom"
+            open={sheet !== null}
+            onOpen={() => undefined}
+            onClose={() => setSheet(null)}
+            disableSwipeToOpen
+            slotProps={{ paper: { sx: { borderTopLeftRadius: 24, borderTopRightRadius: 24, maxHeight: '78dvh', pb: 'env(safe-area-inset-bottom)' } } }}
+          >
+            <div className="mx-auto mb-1 mt-2.5 h-1.5 w-10 rounded-full bg-slate-300" />
+            {sheet === 'outils' ? (
+              <div className="grid grid-cols-3 gap-2.5 p-4">
+                {actions.map((a) => (
+                  <button
+                    key={a.label}
+                    disabled={(busy || !image) && !a.always}
+                    onClick={() => {
+                      setSheet(null);
+                      void a.onClick();
+                    }}
+                    className={`flex flex-col items-center gap-1.5 rounded-2xl px-2 py-3.5 text-xs font-semibold active:scale-95 disabled:opacity-40 ${a.primary ? 'bg-blue-50 text-blue-900' : 'bg-slate-100 text-slate-700'}`}
+                  >
+                    <span className="text-[22px] leading-none">{a.icon}</span>
+                    {a.short}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <Box sx={{ display: 'flex', flexDirection: 'column', minHeight: '40dvh', maxHeight: '74dvh' }}>{resultsPanel}</Box>
+            )}
+          </SwipeableDrawer>
+        </>
+      )}
+      {scanner && <KeyScanner face={scanner} onCapture={onScan} onGallery={scanFallback} onClose={() => setScanner(null)} />}
 
       <Drawer anchor="left" open={drawerOpen} onClose={() => setDrawerOpen(false)}>
         <Box sx={{ width: 300 }} role="presentation">
