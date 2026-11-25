@@ -230,6 +230,14 @@ L'axe X est ensuite **collé à la clé** : décalé le long de Y jusqu'à être
 côté tête du cran de butée ; l'ombre sous la lame n'entre pas en compte) — `POST /api/images/:id/axis-tangent { origin, u, n }`
 → `{ offset }` (`bottomTangent`, `key-ends.ts`).
 
+### Échelle et repère « 0 · Butée » alignés
+
+Un seul placement pour toutes les photos (photo seule, recto + verso, identification) : cran de butée et pointe
+automatiques, échelle alignée sur l'inclinaison de l'image et collée au bas de la tête ; l'échelle en mm du catalogue
+(si trouvée) est posée sur ces mêmes axes. L'axe X est le bas de la clé (Y = 0 sur l'axe) et le repère « 0 · Butée » est
+toujours tracé sur l'origine de l'échelle (X = 0), en pixels comme en mm, jusqu'au haut de la clé mesuré par le profil
+dense au cran : il est aligné avec l'axe Y et avec le premier repère du profil.
+
 ### Profil dense : repères du cran de butée à la pointe, creux et statistiques
 
 `backend/src/analysis/dense-profile.ts` — `POST /api/images/:id/dense-profile` `{ origin, u, n, lengthPx, stepPx?, mmPerPx?, mmPerPxY? }`.
