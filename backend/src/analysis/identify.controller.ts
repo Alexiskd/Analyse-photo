@@ -48,7 +48,9 @@ export class IdentifyController {
 
     // 1) Recto et verso enregistrés, détourés et mesurés (en pixels).
     const faces = await Promise.all([recto, verso].map(async (file) => {
-      const image = await this.store.add(file.buffer);
+      const added = await this.store.add(file.buffer);
+      await this.store.ready(added.id);
+      const image = this.store.info(this.store.get(added.id));
       const seg = this.store.segmentation(image.id);
       return { image, seg, measured: extractBlank(seg, { mmPerPx: null, source: null, coinDiameterPx: null }) };
     }));

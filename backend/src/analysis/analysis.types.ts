@@ -5,16 +5,10 @@ export interface ImageInfo {
   width: number;
   height: number;
   version: number;
-  /** Arrière-plan : retiré dès le chargement par Canva (removed-canva) ou rembg (removed-ai), sinon détourage local. */
-  background?: 'removed-canva' | 'removed-ai' | 'local';
-  /** Retrait de l'ombre portée demandé (booléen). */
-  removeShadow?: boolean;
-  /** Ombre portée à bord net : présente, retirée (connu une fois le détourage calculé). */
-  shadow?: { present: boolean; removed: boolean };
-  /** Découpage par trois filtres (IA, texture, palette) : filtres utilisés, accord (%), objets écartés. */
-  filters?: { used: string[]; agreement: Record<string, number>; rejectedObjects: number; seed: string };
-  /** Nombre de textures supprimées du détourage par l'utilisateur (filtre « supprimer une texture »). */
-  removedTextures?: number;
+  /** Arrière-plan retiré par Canva : fait (removed-canva), en cours (pending) ou en échec (error). */
+  background?: 'removed-canva' | 'pending' | 'error';
+  /** Message d'erreur du détourage Canva. */
+  backgroundError?: string;
   /** Jeton JWT chiffré (JWE) des facteurs d'échelle X / Y de la photo (équation du second degré). */
   factorsToken?: string;
 }

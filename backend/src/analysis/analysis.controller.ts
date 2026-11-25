@@ -46,7 +46,6 @@ function options(mmPerPx?: unknown, keyLengthMm?: unknown): MeasureOptions {
   return { mmPerPx: num(mmPerPx), keyLengthMm: num(keyLengthMm) };
 }
 
-const bool = (v: string) => !/^(false|0|non|no|off)$/i.test(v.trim());
 
 const isPoint = (p: unknown): p is Point => Array.isArray(p) && p.length === 2 && isNum(p[0]) && isNum(p[1]);
 
@@ -85,7 +84,9 @@ export class MeasureController {
     @Body() body: { mmPerPx?: string; keyLengthMm?: string; depthStepMm?: string } = {},
   ) {
     if (!file?.buffer?.length) throw new BadRequestException('Aucune photo reçue (champ « file »).');
-    const image = await this.store.add(file.buffer);
+    const added = await this.store.add(file.buffer);
+    await this.store.ready(added.id);
+    const image = this.store.info(this.store.get(added.id));
     const res = measure(this.store.gray(image.id), this.store.segmentation(image.id), options(body?.mmPerPx, body?.keyLengthMm));
     if (!res.blank) throw new UnprocessableEntityException('Aucune clé détectée sur la photo.');
     const base = `/api/images/${image.id}`;
@@ -118,10 +119,10 @@ export class AnalysisController {
 
   @Post()
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 80 * 1024 * 1024 } }))
-  upload(@UploadedFile() file?: Express.Multer.File, @Body() body: { removeShadow?: string } = {}): Promise<ImageInfo> {
+  upload(@UploadedFile() file?: Express.Multer.File): Promise<ImageInfo> {
     if (!file?.buffer?.length) throw new BadRequestException('Aucune photo reçue');
-    // Détourage préparé juste après la réponse : la requête suivante le trouve prêt.
-    return this.store.add(file.buffer, body?.removeShadow === undefined ? undefined : bool(body.removeShadow)).then((info) => {
+    // Réponse immédiate (photo affichée) ; détourage Canva puis préparé en arrière-plan.
+    return this.store.add(file.buffer).then((info) => {
       this.store.warm(info.id);
       return info;
     });
@@ -131,27 +132,6 @@ export class AnalysisController {
   @Get(':id/palette')
   palette(@Param('id', ParseUUIDPipe) id: string): Palette {
     return this.store.palette(id);
-  }
-
-  /** Retrait de l'ombre portée (booléen) : le détourage est recalculé ; renvoie la nouvelle palette. */
-  @Post(':id/shadow')
-  shadow(@Param('id', ParseUUIDPipe) id: string, @Body() body: { remove?: unknown }): { image: ImageInfo; palette: Palette } {
-    if (typeof body?.remove !== 'boolean') throw new BadRequestException('remove (booléen) attendu.');
-    const image = this.store.setRemoveShadow(id, body.remove);
-    return { image, palette: this.store.palette(id) };
-  }
-
-  /**
-   * Filtre « supprimer une texture » : body { point: [x, y] } ajoute la texture au point choisi aux textures
-   * retirées du détourage ; body { point: null } annule tous ces filtres. Renvoie la photo (nouvelle version).
-   */
-  @Post(':id/remove-texture')
-  removeTexture(@Param('id', ParseUUIDPipe) id: string, @Body() body: { point?: unknown }): ImageInfo & { removedAreaPx: number } {
-    const p = body?.point;
-    if (p === null) return this.store.removeTexture(id, null);
-    if (!Array.isArray(p) || p.length !== 2 || !p.every((v) => typeof v === 'number' && Number.isFinite(v)))
-      throw new BadRequestException('point [x, y] (ou null pour tout annuler) attendu.');
-    return this.store.removeTexture(id, [p[0], p[1]]);
   }
 
   @Get(':id')

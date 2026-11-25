@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { maskOf, fakeCanvaFetch } from './helpers';
 import { segment, keyFrame } from '../src/analysis/segmentation';
 import { alignKey } from '../src/analysis/align';
 
@@ -27,9 +28,9 @@ function photo(deg: number, headRight: boolean) {
 for (const [deg, headRight] of [[35, false], [-120, true], [90, false], [170, true]] as Array<[number, boolean]>) {
   test(`alignement : clé à ${deg}°, tête ${headRight ? 'à droite' : 'à gauche'} → dents au nord, horizontale`, () => {
     const { rgb, w, h } = photo(deg, headRight);
-    const f = keyFrame(segment(rgb, w, h))!;
+    const f = keyFrame(segment(maskOf(rgb, w, h, 180), w, h))!;
     const res = alignKey(rgb, w, h, f);
-    const f2 = keyFrame(segment(res.rgb, res.width, res.height))!;
+    const f2 = keyFrame(segment(maskOf(res.rgb, res.width, res.height, 180), res.width, res.height))!;
     assert.ok(f2, 'clé perdue après alignement');
     assert.ok(Math.abs(f2.u[0]) > 0.999, `X après alignement ${f2.u.map((v) => v.toFixed(3))} (lame horizontale)`);
     assert.ok(f2.n[1] < -0.999, `Y après alignement ${f2.n.map((v) => v.toFixed(3))} (dents au nord)`);
@@ -42,6 +43,7 @@ for (const [deg, headRight] of [[35, false], [-120, true], [90, false], [170, tr
 test('recto / verso : alignement puis mise à la même échelle (même longueur de clé en pixels)', async () => {
   const sharp = (await import('sharp')).default;
   const { ImageStoreService } = await import('../src/analysis/image-store.service');
+  const restore = await fakeCanvaFetch(180);
   const store = new ImageStoreService();
   const png = async (deg: number, headRight: boolean, k: number) => {
     const { rgb, w, h } = photo(deg, headRight);
@@ -49,6 +51,10 @@ test('recto / verso : alignement puis mise à la même échelle (même longueur 
   };
   const recto = await store.add(await png(20, false, 1));
   const verso = await store.add(await png(-150, true, 0.8)); // photo prise de plus loin
+  assert.equal(recto.background, 'pending'); // réponse immédiate, détourage Canva en arrière-plan
+  await store.ready(recto.id);
+  await store.ready(verso.id);
+  assert.equal(store.info(store.get(recto.id)).background, 'removed-canva');
   store.align(recto.id);
   store.align(verso.id);
   const lr = keyFrame(store.segmentation(recto.id))!.lengthPx;
@@ -58,4 +64,5 @@ test('recto / verso : alignement puis mise à la même échelle (même longueur 
   const fv = keyFrame(store.segmentation(verso.id))!;
   assert.ok(Math.abs(fv.lengthPx - lr) < 10, `verso ${fv.lengthPx.toFixed(1)} / recto ${lr.toFixed(1)}`);
   assert.ok(fv.n[1] < -0.999, 'verso : dents au nord');
+  restore();
 });

@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { maskOf } from './helpers';
 import { segment } from '../src/analysis/segmentation';
 import { scaleFromEnds } from '../src/analysis/scale-ends';
 
@@ -39,7 +40,7 @@ function rotatedKey(deg: number, headDrop = 0) {
 
 test('échelle tête → pointe : accrochée aux extrémités, alignée, collée au bord bas (clé à 30°)', () => {
   const { rgb, w, h, toImg } = rotatedKey(30);
-  const seg = segment(rgb, w, h);
+  const seg = segment(maskOf(rgb, w, h), w, h);
   // Appuis approximatifs : 25 px à l'intérieur de chaque extrémité.
   const head = toImg(25, 50);
   const tip = toImg(1095, 50);
@@ -64,7 +65,7 @@ test('échelle tête → pointe : accrochée aux extrémités, alignée, collée
 
 test('échelle tête → pointe : appuis hors de la clé → points saisis conservés', () => {
   const { rgb, w, h } = rotatedKey(0);
-  const seg = segment(rgb, w, h);
+  const seg = segment(maskOf(rgb, w, h), w, h);
   const res = scaleFromEnds(seg, [20, 20], [400, 20]);
   assert.ok(res);
   assert.deepEqual(res.snapped, [false, false]);
@@ -73,7 +74,7 @@ test('échelle tête → pointe : appuis hors de la clé → points saisis conse
 
 test('échelle cran de butée → pointe : accrochée à l’épaulement (longueur de lame)', () => {
   const { rgb, w, h, toImg } = rotatedKey(30);
-  const seg = segment(rgb, w, h);
+  const seg = segment(maskOf(rgb, w, h), w, h);
   // Appui près du cran de butée (épaulement en x = 320 du repère clé), un peu à côté.
   const res = scaleFromEnds(seg, toImg(335, 50), toImg(1095, 50), null, 'butee');
   assert.ok(res);
@@ -83,7 +84,7 @@ test('échelle cran de butée → pointe : accrochée à l’épaulement (longue
 
 test('axes X,Y : axe X parallèle au bas de la clé même si les appuis sont de travers', () => {
   const { rgb, w, h, toImg } = rotatedKey(30);
-  const seg = segment(rgb, w, h);
+  const seg = segment(maskOf(rgb, w, h), w, h);
   // Appuis de travers : cran près du bas, pointe près du haut (≈ 4° d'écart avec la lame).
   const res = scaleFromEnds(seg, toImg(335, 85), toImg(1095, 30), null, 'butee');
   assert.ok(res);
@@ -99,7 +100,7 @@ test('axes X,Y : axe X parallèle au bas de la clé même si les appuis sont de 
 
 test('axes X,Y : axe X collé au bas de la TÊTE (tête plus basse que la lame), parallèle à la lame', () => {
   const { rgb, w, h, toImg } = rotatedKey(30, 30);
-  const seg = segment(rgb, w, h);
+  const seg = segment(maskOf(rgb, w, h), w, h);
   const res = scaleFromEnds(seg, toImg(335, 50), toImg(1095, 50), null, 'butee');
   assert.ok(res);
   const ang = (Math.atan2(res.u[1], res.u[0]) * 180) / Math.PI;

@@ -1,13 +1,9 @@
 /**
- * Détourage de la clé (suppression du fond) et accrochage des repères au contour, sans IA.
- * Le fond (papier, table) est modélisé localement ; tout ce qui s'en écarte nettement est du métal.
+ * Détourage de la clé à partir du masque du Canva Background Remover (canva.ts) : objets du masque,
+ * axe de la lame, dos rectiligne, accrochage des repères. Aucun filtre local (texture, palette, ombre).
  */
-import { Gray, canny, medianBlur5, resizeArea, resizeAreaStrided, rgbToGray, sobel } from './vision';
+import { Gray, resizeArea, resizeAreaStrided } from './vision';
 import { Point } from './analysis.types';
-import { EraserResult, eraseBackground, morph } from './bg-eraser';
-import { fuseFilters, FilterReport } from './filters';
-import { TextureFeatures, textureFeatures } from './texture';
-import { textureRemovalMask } from './texture-filter';
 
 export interface Component {
   id: number;
@@ -34,56 +30,18 @@ export interface Segmentation {
   shadow?: ShadowInfo;
   /** Pixels d'ombre (taille de travail) détectés dans le détourage ; retirés si shadow.removed. */
   shadowMask?: Uint8Array;
-  /** Moteur de texture : utilisé ou non, séparation métal / fond, descripteurs discriminants. */
-  texture?: { used: boolean; separation: number; discriminants: Array<[string, number]> };
-  /** Trois filtres (IA, texture, palette) : filtres utilisés, accord, objets écartés. */
-  filters?: FilterReport;
-  /** Textures supprimées par l'utilisateur : nombre de filtres, surface retirée (pixels de la photo). */
-  removedTextures?: { count: number; areaPx: number };
 }
 
 export interface ShadowInfo {
   /** Ombre à bord net trouvée dans le détourage. */
   present: boolean;
-  /** Ombre retirée du détourage (option removeShadow, vraie par défaut). */
+  /** Ombre retirée du détourage . */
   removed: boolean;
   /** Surface de l'ombre trouvée, en pixels de la photo originale. */
   areaPx: number;
 }
 
-export interface SegmentOptions {
-  /** Retirer l'ombre portée si elle est présente (défaut : true). */
-  removeShadow?: boolean;
-  /** Filtre IA : masque (0/1) à la taille de travail (rembg). */
-  aiMask?: Uint8Array | null;
-  /** Textures à supprimer : points choisis par l'utilisateur (coordonnées de la photo). */
-  removeTextures?: Array<[number, number]>;
-  /** Calculs de travail déjà faits pour cette photo (réutilisés : pas de nouveau calcul du fond). */
-  work?: Work;
-}
-
-/** Image de travail : échelle, niveaux de gris, canaux R, G, B et gomme de fond (calculés une fois par photo). */
-export interface Work {
-  scale: number;
-  gray: Gray;
-  channels: [Uint8Array, Uint8Array, Uint8Array];
-  er: EraserResult;
-  /** Descripteurs de texture (calcul paresseux ; gardés seulement pour la photo en cours, ~17 Mo). */
-  features?: TextureFeatures;
-}
-
-/** Calculs de travail d'une photo : réduction à WORK_EDGE, canaux et gomme de fond. */
-export function prepareWork(rgb: Uint8Array, width: number, height: number): Work {
-  const scale = Math.min(1, WORK_EDGE / Math.max(width, height));
-  const gray = resizeArea(grayOf(rgb, width, height), scale);
-  const channels = workChannels(rgb, width, height, scale);
-  return { scale, gray, channels, er: eraseBackground(channels, gray) };
-}
-
 const WORK_EDGE = 1200;
-const EDGE_LOW = 40;
-const EDGE_HIGH = 100;
-const grayOf = rgbToGray;
 
 /** Étiquetage des composantes connexes (8-connexité) des pixels où mask === value. */
 function label(mask: Uint8Array, w: number, h: number, value: number, eight: boolean): { labels: Int32Array; areas: number[]; touchesBorder: boolean[] } {
@@ -123,264 +81,16 @@ function label(mask: Uint8Array, w: number, h: number, value: number, eight: boo
   return { labels, areas, touchesBorder };
 }
 
-export function segment(rgb: Uint8Array, width: number, height: number, opts: SegmentOptions = {}): Segmentation {
-  const work = opts.work ?? prepareWork(rgb, width, height);
-  const { scale, gray: grayWork, channels } = work;
-  // Copie du masque de la gomme : les étapes suivantes peuvent le modifier, la gomme mise en cache reste intacte.
-  const er = { ...work.er, mask: work.er.mask.slice() };
-  const getFeatures = () => (work.features ??= textureFeatures(channels, grayWork, work.er.bgAt));
-  // Gomme de fond locale (bg-eraser.ts) : modèle couleur du fond + teinte, reflets et texture du métal ;
-  // l'ombre portée lisse est classée en fond. Le moteur d'ombre retire ensuite une ombre à bord net restante.
-  // Trois filtres (filters.ts) : IA (si un masque IA est fourni), texture et palette, appris sur l'objet
-  // métal de référence ; les autres objets de la photo sont écartés ; bord exact de la gomme.
-  const fusion = fuseFilters(channels, grayWork, er.bgAt, er.mask, opts.aiMask ?? null, opts.removeShadow === false, getFeatures);
-  const tex = fusion.texture;
-  let mask = fusion.mask;
-  // Filtre « supprimer une texture » : pixels de même texture que les points choisis retirés du détourage.
-  let removedTexturePx = 0;
-  if (opts.removeTextures?.length) {
-    const picks = opts.removeTextures.map(([x, y]) => [x * scale, y * scale] as [number, number]);
-    const rm = textureRemovalMask(getFeatures(), grayWork.width, grayWork.height, picks);
-    mask = mask.slice();
-    for (let i = 0; i < mask.length; i++) if (mask[i] && rm[i]) { mask[i] = 0; removedTexturePx++; }
-  }
-  const seg = withShadow(mask, rgb, width, height, scale, er.gray, er.edges, opts);
-  if (opts.removeTextures?.length) seg.removedTextures = { count: opts.removeTextures.length, areaPx: Math.round(removedTexturePx / (scale * scale)) };
-  seg.texture = tex ? { used: true, separation: tex.separation, discriminants: tex.discriminants } : { used: false, separation: 0, discriminants: [] };
-  seg.filters = fusion.report;
-  return seg;
-}
-
 /**
- * Détourage à partir d'un masque déjà calculé à la taille de travail (ex. masque rembg) :
- * mêmes étapes que segment() ensuite (moteur d'ombre, objets, axe de la lame).
+ * Détourage : masque alpha du Canva Background Remover (taille photo, 0-255) réduit à la taille de travail,
+ * puis objets, axe de la lame et dos rectiligne.
  */
-export function segmentFromWorkMask(mask: Uint8Array, rgb: Uint8Array, width: number, height: number, gray: Gray, edges: Uint8Array, opts: SegmentOptions = {}): Segmentation {
-  const scale = Math.min(1, WORK_EDGE / Math.max(width, height));
-  return withShadow(mask, rgb, width, height, scale, gray, edges, opts);
-}
-
-/** Masque alpha (taille photo, 0-255) → masque 0/1 à la taille de travail (filtre IA). */
-export function alphaToWork(alpha: Uint8Array, width: number, height: number): Uint8Array {
+export function segment(alpha: Uint8Array, width: number, height: number): Segmentation {
   const scale = Math.min(1, WORK_EDGE / Math.max(width, height));
   const small = resizeArea({ data: alpha, width, height }, scale);
-  const m = new Uint8Array(small.data.length);
-  for (let i = 0; i < m.length; i++) m[i] = small.data[i] >= 128 ? 1 : 0;
-  return m;
-}
-
-/** Taille de travail : rapport et image en niveaux de gris réduite. */
-export function workGray(rgb: Uint8Array, width: number, height: number): { scale: number; gray: Gray } {
-  const scale = Math.min(1, WORK_EDGE / Math.max(width, height));
-  return { scale, gray: resizeArea(grayOf(rgb, width, height), scale) };
-}
-
-/** Ombre portée : détection (toujours), retrait du masque si demandé, puis objets du masque. */
-function withShadow(mask: Uint8Array, rgb: Uint8Array, width: number, height: number, scale: number, gray: Gray, edges: Uint8Array, opts: SegmentOptions): Segmentation {
-  const { width: w, height: h } = gray;
-  const removedPx = peelCastShadow(mask, rgb, width, height, scale, gray, edges);
-  const remove = opts.removeShadow !== false;
-  let area = 0;
-  if (removedPx) for (let i = 0; i < removedPx.length; i++) area += removedPx[i];
-  let m = mask;
-  if (removedPx && remove) {
-    m = new Uint8Array(mask.length);
-    for (let i = 0; i < m.length; i++) m[i] = mask[i] && !removedPx[i] ? 1 : 0;
-    m = morph(morph(m, w, h, 1, false), w, h, 1, true);
-  }
-  let seg = fromMask(m, w, h, scale);
-  let shadowPx = removedPx;
-  // Ombre restée sous la clé (côté sud, opposé aux entailles), surtout sous la tête : le contact y est
-  // très sombre et le détourage IA la garde avec l'objet. Elle abaissait le bas de la tête, donc l'axe X.
-  const south = peelSouthShadow(m, seg, rgb, width, height, gray, edges);
-  if (south) {
-    for (let i = 0; i < south.length; i++) area += south[i];
-    if (remove) {
-      const m2 = new Uint8Array(m.length);
-      for (let i = 0; i < m2.length; i++) m2[i] = m[i] && !south[i] ? 1 : 0;
-      seg = fromMask(m2, w, h, scale);
-    }
-    shadowPx = shadowPx ? shadowPx.map((v, i) => v | south[i]) : south;
-  }
-  seg.shadow = { present: area > 0, removed: area > 0 && remove, areaPx: Math.round(area / (scale * scale)) };
-  if (shadowPx) seg.shadowMask = shadowPx;
-  return seg;
-}
-
-/**
- * Ombre portée SOUS la clé (côté opposé aux entailles, « sud » quand la clé est dents au nord).
- * Colonne par colonne le long de la clé, on remonte depuis le bas du masque tant que le pixel ressemble
- * à une ombre (plus sombre que le fond local, même teinte, peu texturé) et n'est pas un contour net ;
- * l'ombre n'est retirée que si la remontée s'arrête sur un contour (bord réel du métal) avant la
- * profondeur maximale (18 % de la hauteur de la clé). Les coupes sont lissées (médiane sur 9 colonnes) :
- * une colonne isolée ne creuse jamais la clé.
- */
-function peelSouthShadow(mask: Uint8Array, seg: Segmentation, rgb: Uint8Array, width: number, height: number, gray: Gray, edges: Uint8Array): Uint8Array | null {
-  const f = keyFrame(seg);
-  if (!f) return null;
-  const { width: w, height: h, data: g } = gray;
-  const n = w * h;
-  const { labels, scale } = seg;
-  const [ux, uy] = f.u;
-  const [nx, ny] = f.n;
-  const ox = f.origin[0] * scale, oy = f.origin[1] * scale;
-  // Étendue de la clé (travail) dans le repère (s le long de X, t vers les entailles).
-  let sMin = Infinity, sMax = -Infinity, tMin = Infinity, tMax = -Infinity;
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    if (labels[y * w + x] !== f.componentId) continue;
-    const s = (x - ox) * ux + (y - oy) * uy, t = (x - ox) * nx + (y - oy) * ny;
-    if (s < sMin) sMin = s;
-    if (s > sMax) sMax = s;
-    if (t < tMin) tMin = t;
-    if (t > tMax) tMax = t;
-  }
-  if (!Number.isFinite(sMin) || sMax - sMin < 20) return null;
-  const nb = Math.ceil(sMax - sMin) + 1;
-  const bottom = new Float64Array(nb).fill(Infinity);
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    if (labels[y * w + x] !== f.componentId) continue;
-    const s = (x - ox) * ux + (y - oy) * uy, t = (x - ox) * nx + (y - oy) * ny;
-    const k = Math.round(s - sMin);
-    if (t < bottom[k]) bottom[k] = t;
-  }
-  // Fond local (moyenne hors masque, large fenêtre) et texture (écart-type local, rayon 2).
-  const [R, G, B] = workChannels(rgb, width, height, scale);
-  const rb = Math.max(8, Math.round(Math.min(w, h) * 0.06));
-  const out = new Float64Array(n), gv = new Float64Array(n), rv = new Float64Array(n), grv = new Float64Array(n), bv = new Float64Array(n);
-  const one = new Float64Array(n), v1 = new Float64Array(n);
-  for (let i = 0; i < n; i++) {
-    one[i] = 1;
-    v1[i] = g[i];
-    if (mask[i]) continue;
-    out[i] = 1;
-    gv[i] = g[i];
-    rv[i] = R[i];
-    grv[i] = G[i];
-    bv[i] = B[i];
-  }
-  const cnt = boxSum(out, w, h, rb), bgG = boxSum(gv, w, h, rb), bgR = boxSum(rv, w, h, rb), bgGr = boxSum(grv, w, h, rb), bgB = boxSum(bv, w, h, rb);
-  const c2 = boxSum(one, w, h, 2), s1 = boxSum(v1, w, h, 2);
-  // Texture « détendancée » (gris − moyenne locale) : la rampe d'une ombre de contact (sombre au pied de
-  // la clé, plus claire vers le fond) n'y compte pas, les stries et reflets du métal si.
-  const hp = new Float64Array(n);
-  for (let i = 0; i < n; i++) {
-    const d = g[i] - s1[i] / c2[i];
-    hp[i] = d * d;
-  }
-  const sh = boxSum(hp, w, h, 2);
-  const sd = (i: number) => Math.sqrt(sh[i] / c2[i]);
-  const bgSd: number[] = [];
-  for (let i = 0; i < n; i += 7) if (!mask[i]) bgSd.push(sd(i));
-  bgSd.sort((a, b) => a - b);
-  // Texture : l'ombre a au plus le grain du fond (×3) ; le vrai tri se fait sur le bord net et la
-  // luminosité (le métal au-dessus de l'ombre est nettement plus clair qu'elle, ou d'une autre teinte).
-  const sdMax = Math.max(12, 3 * (bgSd[bgSd.length >> 1] ?? 0));
-  /** Teinte d'ombre : plus sombre que le fond local, même chromaticité (sans critère de texture). */
-  const shadowTone = (i: number) => {
-    if (cnt[i] < 20) return false;
-    const k = cnt[i];
-    const ratio = g[i] / Math.max(1, bgG[i] / k);
-    if (ratio < 0.08 || ratio > 0.95) return false;
-    const sum = R[i] + G[i] + B[i] + 1;
-    const bsum = (bgR[i] + bgGr[i] + bgB[i]) / k + 1;
-    const dc = Math.abs(R[i] / sum - bgR[i] / k / bsum) + Math.abs(G[i] / sum - bgGr[i] / k / bsum) + Math.abs(B[i] / sum - bgB[i] / k / bsum);
-    return dc <= 0.08;
-  };
-  const SKIP = 3;
-  const maxDepth = Math.max(SKIP + 4, Math.round((tMax - tMin) * 0.18));
-  const cut = new Float64Array(nb);
-  for (let k = 0; k < nb; k++) {
-    if (!Number.isFinite(bottom[k])) continue;
-    const s = sMin + k;
-    let r = 0;
-    let stopped = false;
-    let runSum = 0, runN = 0;
-    let stopAt = -1;
-    for (let d = 0; d <= maxDepth; d++) {
-      const t = bottom[k] + d;
-      const x = Math.round(ox + s * ux + t * nx), y = Math.round(oy + s * uy + t * ny);
-      if (x < 0 || y < 0 || x >= w || y >= h) break;
-      const i = y * w + x;
-      if (!mask[i]) continue; // trou du masque : on poursuit
-      // Bordure ombre / fond (SKIP premiers pixels) : ni contour ni texture n'y sont fiables, seule la teinte compte.
-      if (d < SKIP) {
-        if (!shadowTone(i)) break;
-        r = d + 1;
-        continue;
-      }
-      // Fin de l'ombre : teinte qui n'est plus celle d'une ombre, ou contour net / texture du métal sur un
-      // pixel nettement plus clair que l'ombre déjà parcourue (un contour DANS l'ombre, plus sombre, n'arrête pas).
-      const brighter = runN > 0 && g[i] > 1.15 * (runSum / runN);
-      if (!shadowTone(i) || ((edges[i] || sd(i) >= sdMax) && brighter)) {
-        stopped = true;
-        stopAt = d;
-        break;
-      }
-      runSum += g[i];
-      runN++;
-      r = d + 1;
-    }
-    // Au moins 2 pixels d'ombre au-delà de la bordure : une clé sans ombre n'est jamais rognée.
-    if (!stopped || r < SKIP + 2 || !runN) continue;
-    // Au-dessus de l'ombre, le métal : plus clair que l'ombre (×1,15), ou d'une autre teinte.
-    // Sinon (gravure, tête sombre en plastique), on ne coupe pas.
-    let mSum = 0, mN = 0, otherTone = false;
-    for (let d = stopAt; d < stopAt + 3; d++) {
-      const t = bottom[k] + d;
-      const x = Math.round(ox + s * ux + t * nx), y = Math.round(oy + s * uy + t * ny);
-      if (x < 0 || y < 0 || x >= w || y >= h) break;
-      const i = y * w + x;
-      if (!mask[i]) continue;
-      mSum += g[i];
-      mN++;
-      if (!shadowTone(i)) otherTone = true;
-    }
-    if (mN && (otherTone || mSum / mN > 1.15 * (runSum / runN))) cut[k] = r;
-  }
-  // Lissage : médiane sur 9 colonnes (une coupe doit être portée par ses voisines).
-  const smooth = new Float64Array(nb);
-  let any = false;
-  for (let k = 0; k < nb; k++) {
-    const win: number[] = [];
-    for (let j = Math.max(0, k - 4); j <= Math.min(nb - 1, k + 4); j++) win.push(cut[j]);
-    win.sort((a, b) => a - b);
-    smooth[k] = Math.min(cut[k] || win[win.length >> 1], win[win.length >> 1]);
-    if (smooth[k] >= SKIP + 2) any = true;
-  }
-  if (!any) return null;
-  const res = new Uint8Array(n);
-  let count = 0;
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    const i = y * w + x;
-    if (labels[i] !== f.componentId) continue;
-    const s = (x - ox) * ux + (y - oy) * uy, t = (x - ox) * nx + (y - oy) * ny;
-    const k = Math.round(s - sMin);
-    if (smooth[k] >= SKIP + 2 && t < bottom[k] + smooth[k]) {
-      res[i] = 1;
-      count++;
-    }
-  }
-  return count >= 20 ? res : null;
-}
-
-/**
- * Détourage à partir d'un masque alpha calculé par IA (rembg, voir background-removal.ts),
- * aux dimensions de la photo. Même résultat que segment() : composantes, axe de la lame, dos rectiligne.
- */
-export function segmentFromAlpha(alpha: Uint8Array, width: number, height: number, rgb?: Uint8Array, opts: SegmentOptions = {}): Segmentation {
-  const scale = Math.min(1, WORK_EDGE / Math.max(width, height));
-  const small = resizeArea({ data: alpha, width, height }, scale);
-  const w = small.width;
-  const h = small.height;
-  let mask: Uint8Array = new Uint8Array(w * h);
+  const mask = new Uint8Array(small.data.length);
   for (let i = 0; i < mask.length; i++) mask[i] = small.data[i] >= 128 ? 1 : 0;
-  // Ouverture : retire les pixels isolés laissés par le modèle.
-  mask = morph(morph(mask, w, h, 1, false), w, h, 1, true);
-  if (!rgb) return fromMask(mask, w, h, scale);
-  // Le modèle IA garde souvent l'ombre portée avec l'objet : même moteur d'ombre que le détourage local.
-  const gray = medianBlur5(resizeArea(grayOf(rgb, width, height), scale));
-  const edges = canny(gray, EDGE_LOW, EDGE_HIGH, sobel(gray));
-  return withShadow(mask, rgb, width, height, scale, gray, edges, opts);
+  return fromMask(mask, small.width, small.height, scale);
 }
 
 /** Objets du masque (taille de travail) : composantes assez grandes, axe principal, dos de la lame. */
@@ -458,161 +168,6 @@ export function boxSum(src: Float64Array, w: number, h: number, r: number): Floa
     }
   }
   return out;
-}
-
-/**
- * Retire du masque l'ombre portée de la clé. Un pixel d'ombre est :
- * - plus sombre que le fond local (rapport 0,25 à 0,92), de même teinte (chromaticité proche de celle du fond) ;
- * - lisse (écart-type local faible), alors que le métal a des reflets et une texture.
- * L'ombre est retirée par propagation depuis le bord extérieur du masque, à travers des pixels d'ombre
- * qui ne sont pas des contours nets, sur une profondeur limitée : la clé elle-même n'est jamais atteinte.
- */
-function peelCastShadow(mask: Uint8Array, rgb: Uint8Array, width: number, height: number, scale: number, gray: Gray, edges: Uint8Array): Uint8Array | null {
-  const { width: w, height: h, data: g } = gray;
-  const n = w * h;
-  if (!mask.some(Boolean)) return null;
-  const [R, G, B] = workChannels(rgb, width, height, scale);
-  // Fond local (moyenne des pixels hors masque dans une large fenêtre), par canal et en gris.
-  const rb = Math.max(8, Math.round(Math.min(w, h) * 0.06));
-  const out = new Float64Array(n), gv = new Float64Array(n), rv = new Float64Array(n), grv = new Float64Array(n), bv = new Float64Array(n);
-  for (let i = 0; i < n; i++) {
-    if (mask[i]) continue;
-    out[i] = 1;
-    gv[i] = g[i];
-    rv[i] = R[i];
-    grv[i] = G[i];
-    bv[i] = B[i];
-  }
-  const cnt = boxSum(out, w, h, rb);
-  const bgG = boxSum(gv, w, h, rb), bgR = boxSum(rv, w, h, rb), bgGr = boxSum(grv, w, h, rb), bgB = boxSum(bv, w, h, rb);
-  const nb = [-1, 1, -w, w];
-  const notMask = new Uint8Array(n);
-  for (let i = 0; i < n; i++) notMask[i] = mask[i] ? 0 : 1;
-  // Distance (4-connexité) de chaque pixel du masque au fond.
-  const dist = new Int32Array(n).fill(-1);
-  const dq: number[] = [];
-  for (let i = 0; i < n; i++) if (!mask[i]) { dist[i] = 0; dq.push(i); }
-  for (let q = 0; q < dq.length; q++) {
-    const i = dq[q];
-    const x = i % w;
-    for (const o of nb) {
-      const j = i + o;
-      if (j < 0 || j >= n || dist[j] >= 0 || Math.abs((j % w) - x) > 1) continue;
-      dist[j] = dist[i] + 1;
-      dq.push(j);
-    }
-  }
-  // Texture : écart-type local (rayon 2) du gris.
-  const one = new Float64Array(n), sq = new Float64Array(n), val = new Float64Array(n);
-  for (let i = 0; i < n; i++) { one[i] = 1; val[i] = g[i]; sq[i] = g[i] * g[i]; }
-  const c2 = boxSum(one, w, h, 2), s1 = boxSum(val, w, h, 2), s2 = boxSum(sq, w, h, 2);
-  // Résidu « détendancé » (gris − moyenne locale) : une rampe linéaire y disparaît.
-  const hp2 = new Float64Array(n);
-  for (let i = 0; i < n; i++) { const d = g[i] - s1[i] / c2[i]; hp2[i] = d * d; }
-  const sh2 = boxSum(hp2, w, h, 2);
-  const { dx: gx, dy: gy } = sobel(gray);
-  const rawSd = (i: number) => {
-    const m = s1[i] / c2[i];
-    return Math.sqrt(Math.max(0, s2[i] / c2[i] - m * m));
-  };
-  /**
-   * Texture d'un pixel. Ombre douce (pénombre) : la luminosité monte en rampe vers le fond ; son
-   * écart-type brut est fort mais c'est une rampe. Si le gradient pointe vers l'extérieur (vers le fond
-   * le plus proche) et que le résidu détendancé est faible, on prend le résidu (texture d'une rampe = 0).
-   * Les stries du métal, elles, courent le long du bord, pas vers le fond.
-   */
-  const sdAt = (i: number) => {
-    const raw = rawSd(i);
-    const det = Math.sqrt(sh2[i] / c2[i]);
-    if (det >= raw * 0.5) return raw;
-    const x = i % w, y = (i - x) / w;
-    if (x < 1 || y < 1 || x >= w - 1 || y >= h - 1 || dist[i] < 0) return raw;
-    // Direction vers le fond : décroissance de la distance au fond.
-    const ox = dist[i - 1] - dist[i + 1], oy = dist[i - w] - dist[i + w];
-    const gl = Math.hypot(gx[i], gy[i]), ol = Math.hypot(ox, oy);
-    if (gl < 1 || ol < 1e-6) return raw;
-    // Luminosité croissante vers le fond clair, ou décroissante vers un fond sombre : |cos| élevé.
-    const cos = (gx[i] * ox + gy[i] * oy) / (gl * ol);
-    return Math.abs(cos) > 0.8 ? det : raw;
-  };
-  // Grain du fond (médiane de l'écart-type local hors masque) : sur un fond granuleux (similicuir),
-  // l'ombre a le grain du fond, assombri ; elle reste « lisse » par rapport au métal.
-  const bgSd: number[] = [];
-  for (let i = 0; i < n; i += 7) if (!mask[i]) bgSd.push(sdAt(i));
-  bgSd.sort((a, b) => a - b);
-  const sdMax = Math.max(2.5, 1.5 * (bgSd[bgSd.length >> 1] ?? 0));
-
-  const shadowLike = (i: number) => {
-    if (!mask[i] || cnt[i] < 20) return false;
-    const k = cnt[i];
-    const bg = bgG[i] / k;
-    const ratio = g[i] / Math.max(1, bg);
-    if (ratio < 0.25 || ratio > 0.92) return false;
-    const sum = R[i] + G[i] + B[i] + 1;
-    const bsum = (bgR[i] + bgGr[i] + bgB[i]) / k + 1;
-    const dc = Math.abs(R[i] / sum - bgR[i] / k / bsum) + Math.abs(G[i] / sum - bgGr[i] / k / bsum) + Math.abs(B[i] / sum - bgB[i] / k / bsum);
-    // 0,05 : sur photo réelle, l'ombre collée au nickel prend un reflet chaud (écart ≈ 0,045).
-    if (dc > 0.05) return false;
-    return sdAt(i) < sdMax;
-  };
-
-  // Une ombre est une bande mince entre le fond et la clé.
-  const maxDepth = Math.max(4, Math.round(Math.min(w, h) * 0.03));
-  // Graines : pixels d'ombre à 3 px au plus du fond (la bordure même, à cheval sur l'ombre et le fond, n'est pas lisse).
-  const seed = new Uint8Array(n);
-  for (let i = 0; i < n; i++) if (mask[i] && dist[i] <= 3 && shadowLike(i)) seed[i] = 1;
-
-  // Propagation par zone : une zone n'est retirée que si elle reste mince (jamais au-delà de maxDepth
-  // du fond) et forme une bande entre le fond et la clé.
-  const removed = new Uint8Array(n);
-  const zone = new Int32Array(n);
-  let zid = 0;
-  for (let s0 = 0; s0 < n; s0++) {
-    if (!seed[s0] || zone[s0]) continue;
-    zid++;
-    const members = [s0];
-    zone[s0] = zid;
-    let deep = 0;
-    for (let q = 0; q < members.length; q++) {
-      const i = members[q];
-      if (dist[i] > maxDepth) deep++;
-      const x = i % w;
-      for (const o of nb) {
-        const j = i + o;
-        if (j < 0 || j >= n || zone[j] || !mask[j] || Math.abs((j % w) - x) > 1) continue;
-        if (!seed[j] && (edges[j] || !shadowLike(j))) continue;
-        zone[j] = zid;
-        members.push(j);
-      }
-    }
-    // Mince : quelques pixels profonds tolérés (2 %) — l'ombre s'accumule dans les angles rentrants
-    // (entre la tête et la lame), loin du fond ; une clé uniforme, elle, serait profonde partout.
-    const thin = deep <= Math.max(10, members.length * 0.02);
-    if (!thin || members.length < 20) continue;
-    let onKey = 0;
-    let onBg = 0;
-    for (const i of members) {
-      const x = i % w;
-      for (const o of nb) {
-        const j = i + o;
-        if (j < 0 || j >= n || Math.abs((j % w) - x) > 1) continue;
-        if (zone[j] === zid) continue;
-        // Côté fond : le fond lui-même ou le liseré (≤ 3 px du fond) ; côté clé : le reste du masque.
-        if (dist[j] <= 3) onBg++;
-        else onKey++;
-      }
-    }
-    // Bande d'ombre : longée d'un côté par le fond, de l'autre par la clé (contacts comparables).
-    // Une zone lisse qui ne touche presque que le fond (clé uniforme) ou que la clé (reflet, rayure) est gardée.
-    if (onKey < 0.4 * onBg || onBg < 0.4 * onKey) continue;
-    for (const i of members) removed[i] = 1;
-  }
-  if (!removed.some(Boolean)) return null;
-  // Liseré restant entre l'ombre retirée et le fond (bord de l'ombre) : retiré aussi.
-  const nearRemoved = morph(removed, w, h, 3, true);
-  const res = new Uint8Array(n);
-  for (let i = 0; i < n; i++) res[i] = mask[i] && (removed[i] || (dist[i] <= 3 && nearRemoved[i])) ? 1 : 0;
-  return res;
 }
 
 /** Canaux R, G, B de la photo à la taille de travail. */

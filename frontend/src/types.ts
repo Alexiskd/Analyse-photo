@@ -6,13 +6,10 @@ export interface ImageInfo {
   width: number;
   height: number;
   version: number;
-  /** Arrière-plan : retiré par IA (rembg) dès le chargement, ou détourage local sans IA. */
-  background?: 'removed-canva' | 'removed-ai' | 'local';
-  /** Retrait de l'ombre portée demandé (booléen). */
-  removeShadow?: boolean;
-  shadow?: { present: boolean; removed: boolean };
-  /** Nombre de textures supprimées du détourage (filtre « supprimer une texture »). */
-  removedTextures?: number;
+  /** Arrière-plan retiré par Canva : fait (removed-canva), en cours (pending) ou en échec (error). */
+  background?: 'removed-canva' | 'pending' | 'error';
+  /** Message d'erreur du détourage Canva. */
+  backgroundError?: string;
   /** Jeton JWT chiffré (JWE) des clés de la photo : équation du second degré dont les racines sont les facteurs X / Y. */
   factorsToken?: string;
 }
@@ -64,7 +61,7 @@ export interface AnalyzeResult {
 }
 
 /** 'scale' : échelle posée comme un repère (appui sur la tête, puis sur la pointe de la clé). */
-export type Mode = 'pan' | 'manual' | 'annotate' | 'origin' | 'scale' | 'texture';
+export type Mode = 'pan' | 'manual' | 'annotate' | 'origin' | 'scale';
 
 /** Repère X,Y de la clé (croix latine), en pixels de la photo originale. */
 export interface KeyFrame {
@@ -261,5 +258,4 @@ export interface Palette {
   ombreSupprimee: boolean;
   ombrePart: number;
   message: string;
-  filtres?: { used: string[]; agreement: Record<string, number>; rejectedObjects: number; seed: string };
 }
