@@ -61,6 +61,14 @@ l'app apprend elle-même (`backend/src/analysis/blank-signature.ts`).
   `DELETE /api/blanks/:reference`. Base : fichier JSON `BLANKS_DB` (défaut `data/blanks.json`). Sur l'offre gratuite de Render,
   le disque est effacé à chaque déploiement : un disque persistant (ou une base Postgres) garde la base.
 
+### Filtre de surface (dé-crénelage et débruitage du détourage)
+
+`backend/src/analysis/surface-filter.ts`, appliqué au masque de la gomme locale avant tout le reste :
+1. trous intérieurs bouchés (reflets, gravures classés en fond) jusqu'à 2 % de la surface de la clé — le trou d'anneau reste ;
+2. îlots isolés retirés (moins de 0,5 % de la surface) ;
+3. contour dé-crénelé : flou gaussien du masque (3 × moyenne 3×3) puis seuil à 0,5 — les marches d'un pixel disparaissent,
+   les vrais angles (épaulement, pointe) restent. La surface de la tête est ainsi détectée sans trous ni dents.
+
 ### Comparaison recto / verso
 
 Une clé plate a des entailles symétriques : la n-ième coupe a la même profondeur sur les deux faces.
@@ -217,7 +225,10 @@ Calculé automatiquement dès que les axes X,Y existent (placement automatique �
 aucune dimension cran → pointe n'est demandée (mm seulement si des axes en mm ont été posés). L'axe X reste fixé sur le bas
 de la tête de la clé.
 - Un repère tous les `stepPx` (1 px par défaut) entre le cran de butée et la pointe, **perpendiculaire à la clé** (normale
-  exacte de l'axe X), de l'axe X au contour des entailles (affiné au gradient) : toute la surface de la lame est couverte.
+  exacte de l'axe X), du **bas du découpage** de la clé au contour des entailles : toute la surface de la lame est couverte.
+  Les deux bouts sont affinés sur la photo en analysant le pixel derrière le bord (gradient de gris) ; en bas, une ombre
+  ou un halo gardés dans le découpage sont traversés (`refineEdgeBehind` : pic de gradient le plus intérieur dont la bande
+  jusqu'au découpage est lisse ; une rainure du métal ne trompe pas). Les hauteurs (creux) restent mesurées depuis l'axe X.
 - Creux : suites de repères sous la hauteur nominale (90e centile) − max(2 px, 4 %), fermées des deux côtés ; fond = minimum.
 - Statistiques : nombre de creux, profondeur moyenne / médiane / min / max / écart-type, largeur moyenne, espacement moyen,
   hauteur de lame, hauteur moyenne, surface retirée (et % de la lame).
