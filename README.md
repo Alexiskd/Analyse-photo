@@ -238,6 +238,22 @@ automatiques, échelle alignée sur l'inclinaison de l'image et collée au bas d
 toujours tracé sur l'origine de l'échelle (X = 0), en pixels comme en mm, jusqu'au haut de la clé mesuré par le profil
 dense au cran : il est aligné avec l'axe Y et avec le premier repère du profil.
 
+### Ombre portée retirée + apprentissage (base Render « cleservia »)
+
+L'ombre due à l'inclinaison de la caméra, gardée collée à la clé par la gomme de fond, est retirée après le
+détourage (`backend/src/analysis/shadow-cut.ts`) : le long de l'axe principal de la clé, chaque colonne cherche, depuis
+le bord extérieur du découpage, une bande **lisse** séparée du métal par un **bord net** ; un perceptron note chaque
+coupe possible sur 7 caractéristiques (texture bande/métal, bord net, uniformité, écart de gris, épaisseur relative,
+proximité du fond, biais). Un côté n'est coupé que si la majorité des colonnes y trouvent une bande régulière
+(≥ 3 px et 6 % de l'épaisseur) : l'ombre est une copie décalée de la clé, les dents irrégulières ne passent pas.
+
+Apprentissage à chaque photo (`learning-store.ts`) : la coupe retenue par le consensus sert d'étiquette aux colonnes
+et corrige les poids (perceptron structuré auto-supervisé). Pour chaque photo, les paramètres (taille, poids,
+caractéristiques) et le rendu (bandes retirées, vignette du détourage, avis) sont enregistrés dans la base Postgres
+Render **cleservia** (`DATABASE_URL`, tables `shadow_model` et `photos`) ; sans `DATABASE_URL`, dans
+`data/cleservia.json`. Menu **Ombre (apprentissage)** : « Ombre bien retirée », « Ombre restée sous la clé » (coupe
+plus franche), « Clé rognée » (coupe plus prudente). API : `GET /api/learning`, `POST /api/learning/:imageId/feedback`.
+
 ### Repères « Dent la plus haute » et « Côté plat »
 
 Deux repères verts en pointillé, à angle droit du repère « 0 · Butée » (parallèles à l'axe X), tracés du cran à la

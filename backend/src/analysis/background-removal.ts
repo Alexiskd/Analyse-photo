@@ -1,6 +1,7 @@
 /**
  * Suppression de l'arrière-plan par le moteur de base, local et sans API : la gomme de fond (bg-eraser.ts).
- * Modèle couleur du fond par tuiles, teinte, reflets et texture du métal ; l'ombre portée lisse reste du fond.
+ * Modèle couleur du fond par tuiles, teinte, reflets et texture du métal ; l'ombre portée (inclinaison de la caméra)
+ * gardée collée à la clé est ensuite retirée par le perceptron d'ombre (shadow-cut.ts, poids appris dans cleservia).
  * Le masque obtenu (taille de travail, 1 200 px) est agrandi à la taille de la photo.
  */
 import sharp from 'sharp';
@@ -8,11 +9,24 @@ import { eraseBackground } from './bg-eraser';
 import { resizeArea, rgbToGray } from './vision';
 import { workChannels } from './segmentation';
 import { filterSurface, refineMaskEdges } from './surface-filter';
+import { cutShadow, ShadowReport } from './shadow-cut';
 
 const WORK_EDGE = 1200;
 
+export interface BackgroundResult {
+  alpha: Uint8Array;
+  shadow: ShadowReport;
+  /** Vignette PNG du détourage (rendu enregistré pour l'apprentissage), en data URL. */
+  thumbnail: string;
+}
+
 /** Masque alpha (0 = fond, 255 = clé) aux dimensions de la photo, par la gomme de fond locale. */
-export async function removeBackground(rgb: Uint8Array, width: number, height: number): Promise<Uint8Array> {
+export async function removeBackground(rgb: Uint8Array, width: number, height: number, weights?: number[]): Promise<Uint8Array> {
+  return (await removeBackgroundDetailed(rgb, width, height, weights)).alpha;
+}
+
+/** Détourage + rapport du retrait d'ombre (paramètres et rendu de la photo). */
+export async function removeBackgroundDetailed(rgb: Uint8Array, width: number, height: number, weights?: number[]): Promise<BackgroundResult> {
   // Calcul lourd (~0,5 s) laissé après l'envoi de la réponse : la photo s'affiche d'abord.
   await new Promise((r) => setImmediate(r));
   const scale = Math.min(1, WORK_EDGE / Math.max(width, height));
@@ -22,6 +36,9 @@ export async function removeBackground(rgb: Uint8Array, width: number, height: n
   // îlots retirés, contour dé-crénelé (surface de la tête mieux détectée).
   refineMaskEdges(mask, gray, gray.width, gray.height);
   filterSurface(mask, gray.width, gray.height);
+  // Ombre portée collée à la clé (bande lisse d'épaisseur régulière) : retirée, puis contour re-filtré.
+  const shadow = cutShadow(mask, gray, weights);
+  if (shadow.removedPx) filterSurface(mask, gray.width, gray.height);
   const small = Buffer.alloc(mask.length);
   for (let i = 0; i < mask.length; i++) small[i] = mask[i] ? 255 : 0;
   const full = await sharp(small, { raw: { width: gray.width, height: gray.height, channels: 1 } })
@@ -34,7 +51,14 @@ export async function removeBackground(rgb: Uint8Array, width: number, height: n
   let fg = 0;
   for (let i = 0; i < alpha.length; i += 16) if (alpha[i] >= 128) fg++;
   if (fg === 0) throw new Error('Aucune clé trouvée par la gomme de fond.');
-  return alpha;
+  const thumbScale = Math.min(1, 240 / Math.max(gray.width, gray.height));
+  const thumbnail = await sharp(small, { raw: { width: gray.width, height: gray.height, channels: 1 } })
+    .resize(Math.max(1, Math.round(gray.width * thumbScale)), Math.max(1, Math.round(gray.height * thumbScale)))
+    .png()
+    .toBuffer()
+    .then((b) => `data:image/png;base64,${b.toString('base64')}`)
+    .catch(() => '');
+  return { alpha, shadow, thumbnail };
 }
 
 /** Rotation de 90° d'un masque d'un canal (même convention que ImageStoreService.rotate). */
