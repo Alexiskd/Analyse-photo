@@ -47,7 +47,6 @@ import SaveIcon from '@mui/icons-material/Save';
 import SaveAltIcon from '@mui/icons-material/SaveAlt';
 import TuneIcon from '@mui/icons-material/Tune';
 import UndoIcon from '@mui/icons-material/Undo';
-import AddToDriveIcon from '@mui/icons-material/AddToDrive';
 import ComputerIcon from '@mui/icons-material/Computer';
 import FormatColorResetIcon from '@mui/icons-material/FormatColorReset';
 import RestartAltIcon from '@mui/icons-material/RestartAlt';
@@ -59,7 +58,6 @@ import { composeCutout } from './lib/cutout';
 import { gapPx } from './lib/depth';
 import { adjustImage } from './lib/adjust';
 import { viewStore } from './lib/viewStore';
-import { connectDrive, disconnectDrive, downloadDrivePhoto, isDriveConnected, pickDrivePhotos, prepareDrive } from './lib/drive';
 import { Viewer } from './components/Viewer';
 import { ImageSettings } from './components/ImageSettings';
 import { MeasureTable } from './components/MeasureTable';
@@ -159,11 +157,6 @@ export default function App() {
   const canvasSize = useRef({ w: 0, h: 0 });
   const photoInput = useRef<HTMLInputElement>(null);
   const versoInput = useRef<HTMLInputElement>(null);
-  // Google Drive : configuré sur le serveur (enabled) et connecté (jeton en mémoire).
-  const [drive, setDrive] = useState({ enabled: false, connected: false });
-  useEffect(() => {
-    void prepareDrive().then((enabled) => setDrive({ enabled, connected: isDriveConnected() }));
-  }, []);
   // Recto ouvert seul : en attente du verso (les deux faces sont toujours analysées ensemble).
   const [pendingRecto, setPendingRecto] = useState<File | null>(null);
   const cameraInput = useRef<HTMLInputElement>(null);
@@ -285,45 +278,8 @@ export default function App() {
 
   // ---------- Actions (portage 1:1 de la v2.5) ----------
 
-  /** Bouton Google Drive : connexion (fenêtre Google), ou déconnexion si déjà connecté. */
-  const toggleDrive = async () => {
-    if (!drive.enabled) return setInfo('Google Drive n’est pas configuré sur le serveur : renseignez GOOGLE_CLIENT_ID, GOOGLE_API_KEY et GOOGLE_APP_ID sur Render.');
-    if (isDriveConnected()) {
-      disconnectDrive();
-      setDrive({ ...drive, connected: false });
-      return setInfo('Google Drive déconnecté.');
-    }
-    try {
-      await connectDrive();
-      setDrive({ ...drive, connected: true });
-      setInfo('Google Drive connecté : « Ouvrir recto + verso » choisit maintenant les photos dans votre Drive.');
-    } catch (e) {
-      setInfo(errorText(e));
-    }
-  };
-
-  /**
-   * Choix des photos dans Google Drive (au lieu de l'ordinateur) : 2 photos = recto (1re choisie) puis verso ;
-   * 1 photo = recto, puis « Ajouter le verso ». `verso` : choix d'une seule photo, le verso du recto en attente.
-   */
-  const openFromDrive = async (verso = false) => {
-    try {
-      const picks = await pickDrivePhotos(verso ? 1 : 2, verso ? 'Choisir le VERSO de la clé' : 'Choisir le RECTO puis le VERSO de la clé');
-      setDrive((d) => ({ ...d, connected: isDriveConnected() }));
-      if (!picks.length) return;
-      setInfo(`Téléchargement depuis Google Drive : ${picks.map((p) => p.name).join(', ')}…`);
-      const files = await Promise.all(picks.map(downloadDrivePhoto));
-      if (verso) {
-        if (pendingRecto) void openPair(pendingRecto, files[0]);
-      } else if (files.length >= 2) void openPair(files[0], files[1]);
-      else void openPhoto(files[0]);
-    } catch (e) {
-      setInfo(errorText(e));
-    }
-  };
-
-  /** Ouvrir : depuis Google Drive s'il est configuré, sinon depuis l'ordinateur. */
-  const openPhotos = () => (drive.enabled ? void openFromDrive() : photoInput.current?.click());
+  /** Ouvrir recto + verso depuis l'ordinateur. */
+  const openPhotos = () => photoInput.current?.click();
 
   /**
    * Envoi de la photo, puis placement d'AFFICHAGE : rotation pour mettre les dents au nord, centrée sur la clé.
@@ -1010,7 +966,7 @@ export default function App() {
   };
 
   const actions: Array<{ label: string; short: string; icon: ReactNode; onClick: () => unknown; primary?: boolean; always?: boolean }> = [
-    { label: drive.enabled ? 'Ouvrir recto + verso (Drive)' : 'Ouvrir recto + verso', short: 'Ouvrir', icon: drive.enabled ? <AddToDriveIcon /> : <AddPhotoAlternateIcon />, onClick: openPhotos, primary: true, always: true },
+    { label: 'Ouvrir recto + verso', short: 'Ouvrir', icon: <AddPhotoAlternateIcon />, onClick: openPhotos, primary: true, always: true },
     { label: 'Tracer repère', short: 'Repère', icon: <LinearScaleIcon />, onClick: startAnnotation, primary: true },
     { label: 'X,Y : cran de butée → pointe', short: 'X,Y', icon: <AddIcon />, onClick: startScale, primary: true },
     { label: 'Annuler repère', short: 'Annuler', icon: <UndoIcon />, onClick: undoAnnotation },
@@ -1024,8 +980,6 @@ export default function App() {
     {
       title: 'Session',
       items: [
-        { label: drive.connected ? 'Google Drive connecté (déconnecter)' : 'Connexion à Google Drive', icon: <AddToDriveIcon />, onClick: () => void toggleDrive() },
-        { label: 'Ouvrir depuis Google Drive', icon: <AddToDriveIcon />, onClick: () => void openFromDrive() },
         { label: 'Ouvrir depuis l’ordinateur', icon: <ComputerIcon />, onClick: () => photoInput.current?.click() },
         { label: 'Prendre une photo', icon: <CameraAltIcon />, onClick: () => cameraInput.current?.click() },
         { label: 'Identifier la clé (recto / verso)', icon: <KeyIcon />, onClick: () => setIdentifyOpen(true) },
@@ -1125,17 +1079,6 @@ export default function App() {
           <Typography variant="h6" noWrap sx={{ flex: 1, fontSize: { xs: 16, sm: 20 }, fontWeight: 700, letterSpacing: 0.5 }}>
             Analyse Photo clé plate
           </Typography>
-          <Tooltip title={!drive.enabled ? 'Google Drive non configuré' : drive.connected ? 'Google Drive connecté — cliquer pour déconnecter' : 'Connexion à Google Drive'}>
-            <Button
-              color="inherit"
-              size="small"
-              startIcon={<AddToDriveIcon />}
-              onClick={() => void toggleDrive()}
-              sx={{ textTransform: 'none', whiteSpace: 'nowrap', opacity: drive.enabled ? 1 : 0.6, fontWeight: drive.connected ? 700 : 400 }}
-            >
-              {mobile ? (drive.connected ? 'Drive ✓' : 'Drive') : drive.connected ? 'Drive connecté' : 'Connexion Google Drive'}
-            </Button>
-          </Tooltip>
           <Tooltip title="Prendre une photo">
             <IconButton color="inherit" onClick={() => cameraInput.current?.click()}>
               <CameraAltIcon />
@@ -1185,7 +1128,7 @@ export default function App() {
 
       <Box sx={{ px: 1, pt: 1, display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
         {pendingRecto && !faces && (
-          <Button size="small" variant="contained" color="warning" startIcon={drive.enabled ? <AddToDriveIcon /> : <AddPhotoAlternateIcon />} onClick={() => (drive.enabled ? void openFromDrive(true) : versoInput.current?.click())} disabled={busy}>
+          <Button size="small" variant="contained" color="warning" startIcon={<AddPhotoAlternateIcon />} onClick={() => versoInput.current?.click()} disabled={busy}>
             Ajouter le verso
           </Button>
         )}

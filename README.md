@@ -65,27 +65,6 @@ rembg tourne dans un service séparé (`rembg/Dockerfile`) : sur Render, créer 
 **Root Directory = `rembg`**, puis renseigner `REMBG_URL` sur le service principal.
 Le modèle `isnet-general-use` demande environ 1 Go de RAM : sur l'offre gratuite (512 Mo), utiliser `REMBG_MODEL=u2netp`.
 
-### Photos depuis Google Drive
-
-Bouton **Connexion Google Drive** dans la barre du haut (et dans le menu Session). Une fois connecté, **Ouvrir recto + verso**
-et **Ajouter le verso** ouvrent le sélecteur Google Drive au lieu de l'ordinateur : choisir le recto puis le verso (2 photos),
-ou une seule photo puis le verso ensuite. **Ouvrir depuis l'ordinateur** reste dans le menu.
-
-- Connexion : Google Identity Services (jeton OAuth gardé en mémoire), portée `drive.file` : l'app ne voit que les photos
-  choisies dans le sélecteur, jamais le reste du Drive. Sélecteur : Google Picker ; téléchargement : API Drive v3 (`lib/drive.ts`).
-- Configuration (Google Cloud Console, même projet) :
-  1. activer **Google Drive API** et **Google Picker API** ;
-  2. créer un **ID client OAuth** « Application Web », origine JavaScript autorisée = l'adresse du site (ex. `https://<service>.onrender.com`) ;
-  3. créer une **clé API** (restreinte à Google Picker API et à l'adresse du site) ;
-  4. écran de consentement OAuth : ajouter la portée `.../auth/drive.file`.
-- Variables du serveur (Render), lues par `GET /api/config/google` :
-
-| Variable | Rôle |
-|---|---|
-| `GOOGLE_CLIENT_ID` | ID client OAuth (Application Web) |
-| `GOOGLE_API_KEY` | Clé API du sélecteur Google Picker |
-| `GOOGLE_APP_ID` | Numéro du projet Google Cloud (recommandé par Google Picker) |
-
 ### Visionneuse rapide
 
 - **Deux calques** : la photo (dessous) n'est redessinée que si la vue, l'image ou son placement changent ; les axes et
