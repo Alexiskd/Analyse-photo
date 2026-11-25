@@ -8,7 +8,8 @@ import type { Annotation, Axes, Point } from '../types';
 export function depthMm([a, b]: Annotation, axes: Axes | null | undefined): number | null {
   if (!axes || axes.unit === 'px' || !(axes.mmPerPx > 0)) return null;
   const { origin, n } = axes.frame;
-  const y = (p: Point) => (p[0] - origin[0]) * n[0] + (p[1] - origin[1]) * n[1];
+  const ln = Math.hypot(n[0], n[1]) || 1;
+  const y = (p: Point) => ((p[0] - origin[0]) * n[0] + (p[1] - origin[1]) * n[1]) / ln;
   return Math.max(y(a), y(b)) * axes.mmPerPx;
 }
 
@@ -16,8 +17,9 @@ export function depthMm([a, b]: Annotation, axes: Axes | null | undefined): numb
 export function positionMm([a, b]: Annotation, axes: Axes | null | undefined): number | null {
   if (!axes || axes.unit === 'px' || !(axes.mmPerPx > 0)) return null;
   const { origin, u } = axes.frame;
+  const lu = Math.hypot(u[0], u[1]) || 1;
   const m: Point = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-  return ((m[0] - origin[0]) * u[0] + (m[1] - origin[1]) * u[1]) * axes.mmPerPx;
+  return (((m[0] - origin[0]) * u[0] + (m[1] - origin[1]) * u[1]) / lu) * axes.mmPerPx;
 }
 
 export const mm3 = (v: number) => v.toLocaleString('fr-FR', { minimumFractionDigits: 3, maximumFractionDigits: 3 });

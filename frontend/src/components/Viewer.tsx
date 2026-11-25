@@ -40,8 +40,13 @@ function drawAxes(ctx: CanvasRenderingContext2D, view: View, axes: Axes) {
   const { frame: f, mmPerPx, stepMm, pose } = axes;
   const unit = axes.unit ?? 'mm';
   const s = scaleOf(view);
+  // Repère orthonormé : X et Y unitaires et perpendiculaires, donc la même échelle (mm/px) sur les deux axes.
+  const lu = Math.hypot(f.u[0], f.u[1]) || 1;
+  const ux = f.u[0] / lu, uy = f.u[1] / lu;
+  const side = -uy * f.n[0] + ux * f.n[1] >= 0 ? 1 : -1;
+  const nx = -uy * side, ny = ux * side;
   let P = (x: number, y: number): Point =>
-    toScreen(view, [f.origin[0] + x * f.u[0] + y * f.n[0], f.origin[1] + x * f.u[1] + y * f.n[1]]);
+    toScreen(view, [f.origin[0] + x * ux + y * nx, f.origin[1] + x * uy + y * ny]);
   // Axes dessinés dans le plan de l'image, parallèles au bas de la clé (clé alignée horizontalement).
   // La perspective (pose) sert aux mesures, plus au tracé : projetées, les graduations penchaient.
   if (pose && unit === 'mm' && PERSPECTIVE_AXES) {
