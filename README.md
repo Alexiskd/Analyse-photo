@@ -54,6 +54,26 @@ le 1er décembre 2026 et passe chez Leonardo) : `POST https://cloud.leonardo.ai/
 
 Coût : environ 0,10 $ par photo (facturé par Leonardo).
 
+### Moteur de suppression de couleur
+
+Bouton **Supprimer une couleur** (en bas à gauche de la visionneuse, à part de l'envoi de photo, visible seulement
+quand une photo est ouverte) : pipette, puis la couleur choisie est retirée du détourage (`backend/src/analysis/color-removal.ts`).
+
+- **Référence** : médiane CIELAB d'une fenêtre 9×9 autour du point ; sa dispersion élargit la tolérance (fonds texturés, au plus +10).
+- **Distance** : CIEDE2000, ou **teinte seule** (luminance ignorée : l'ombre et les reflets de la même couleur partent avec elle).
+  Table de 32 768 couleurs (RVB 5 bits) : ~50 ms pour 3 Mpx.
+- **Tolérance** (ΔE 2 à 60) et **bord adouci** (dégradé linéaire au-delà de la tolérance).
+- **Partout** ou **zone touchée** (remplissage 8-connexe depuis le point, à travers le cœur de la couleur).
+- Les couleurs s'empilent sur le masque remove.bg (alpha × (1 − poids)) ; sans remove.bg, elles partent de la photo entière :
+  le détourage fonctionne alors avec la seule suppression de couleur (`background: "color"`).
+- **Annuler la dernière** / **tout rétablir** ; avant un alignement, une rotation ou une mise à l'échelle, les couleurs sont intégrées au masque.
+
+| Méthode | Route | Rôle |
+|---|---|---|
+| GET | `/api/images/:id/color?x=&y=` | Pipette : `{ hex, rgb, lab, spread }` |
+| POST | `/api/images/:id/color-removal` | `{ point, tolerance, feather, mode: "global" \| "contigu", chromaOnly }` → photo (nouvelle version), `removedPx`, `color` |
+| POST | `/api/images/:id/color-removal/undo` | `{ all?: boolean }` : annule la dernière (ou toutes) |
+
 ### Comparaison recto / verso
 
 Une clé plate a des entailles symétriques : la n-ième coupe a la même profondeur sur les deux faces.

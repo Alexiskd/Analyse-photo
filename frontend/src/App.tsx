@@ -74,6 +74,7 @@ import { IdentifyDialog } from './components/IdentifyDialog';
 import { CatalogDialog } from './components/CatalogDialog';
 import { AntiOcrShield } from './components/AntiOcr';
 import { Pose3DView } from './components/Pose3DView';
+import { ColorRemoval } from './components/ColorRemoval';
 import {
   EMPTY_CALIBRATION,
   type Annotation,
@@ -81,6 +82,8 @@ import {
   type Bitting,
   type Palette,
   type Calibration,
+  type ColorRemovalSettings,
+  type ColorSample,
   type IdentifyResult,
   type KeyFrame,
   type LoadedImage,
@@ -115,6 +118,8 @@ export default function App() {
   const [snapToEdge, setSnapToEdge] = useState(true);
   const [showCutout, setShowCutout] = useState(false);
   const [cutout, setCutout] = useState<ImageBitmap | null>(null);
+  // Moteur de suppression de couleur : couleur prise à la pipette (point + couleur).
+  const [colorSample, setColorSample] = useState<{ point: Point; color: ColorSample } | null>(null);
   // Autre face (recto / verso) affichée en même temps, même zoom.
   const [otherBitmap, setOtherBitmap] = useState<ImageBitmap | null>(null);
   const [axes, setAxes] = useState<Axes | null>(null);
@@ -188,6 +193,9 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [yKey]);
 
+  // Nouvelle photo : la couleur prise à la pipette ne vaut plus.
+  useEffect(() => setColorSample(null), [image?.id]);
+
   // Clé détourée (fond transparent), chargée à la demande.
   useEffect(() => {
     setCutout(null);
@@ -199,7 +207,12 @@ export default function App() {
       .then((bmp) => {
         if (cancelled) return;
         setCutout(bmp);
-        setInfo('Clé détourée : arrière-plan retiré automatiquement (remove.bg).');
+        const n = image.colorRemovals ?? 0;
+        setInfo(
+          image.background === 'color'
+            ? `Clé détourée par suppression de couleur (${n} couleur${n > 1 ? 's' : ''}).`
+            : `Clé détourée : arrière-plan retiré automatiquement (remove.bg)${n ? ` puis ${n} couleur${n > 1 ? 's' : ''} retirée${n > 1 ? 's' : ''}` : ''}.`,
+        );
       })
       .catch((e) => !cancelled && setInfo(errorText(e)));
     return () => {
@@ -534,6 +547,17 @@ export default function App() {
       });
       setMode('pan');
       setInfo(`Origine des axes déplacée de ${(d * axes.mmPerPx).toFixed(2)} mm le long de X.`);
+      return;
+    }
+    if (mode === 'color') {
+      setMode('pan');
+      void api
+        .sampleColor(image.id, pt)
+        .then((color) => {
+          setColorSample({ point: pt, color });
+          setInfo(`Couleur choisie : ${color.hex.toUpperCase()}. Réglez la tolérance puis « Supprimer cette couleur ».`);
+        })
+        .catch((e) => setInfo(errorText(e)));
       return;
     }
     if (mode === 'scale') {
@@ -912,6 +936,45 @@ export default function App() {
     return () => window.removeEventListener('keydown', handler);
   }, []);
 
+  /** Moteur de suppression de couleur : pipette, retrait, annulation. */
+  const startColorPick = () => {
+    if (!image) return;
+    setMode(mode === 'color' ? 'pan' : 'color');
+    setAnnotationStart(null);
+    setInfo('Pipette : appuyez sur la couleur à retirer du détourage (fond, ombre, support…). Échap pour annuler.');
+  };
+
+  const applyColorRemoval = (settings: ColorRemovalSettings) =>
+    image &&
+    colorSample &&
+    withBusy(async () => {
+      try {
+        const res = await api.removeColor(image.id, colorSample.point, settings);
+        const { removedPx, color, ...rest } = res;
+        setImage({ ...image, ...rest });
+        setShowCutout(true);
+        setInfo(
+          removedPx > 0
+            ? `Couleur ${color.hex.toUpperCase()} retirée du détourage (${removedPx.toLocaleString('fr-FR')} px).`
+            : `Aucun pixel de la couleur ${color.hex.toUpperCase()} dans le détourage : augmentez la tolérance.`,
+        );
+      } catch (e) {
+        setInfo(errorText(e));
+      }
+    });
+
+  const undoColorRemoval = (all: boolean) =>
+    image &&
+    withBusy(async () => {
+      try {
+        const res = await api.undoColorRemoval(image.id, all);
+        setImage({ ...image, ...res });
+        setInfo(all ? 'Toutes les couleurs retirées sont rétablies.' : 'Dernière couleur retirée annulée.');
+      } catch (e) {
+        setInfo(errorText(e));
+      }
+    });
+
   const stopMode = () => {
     setMode('pan');
     setAnnotationStart(null);
@@ -1094,7 +1157,7 @@ export default function App() {
           </ToggleButtonGroup>
         )}
         {mode !== 'pan' && (
-          <Chip size="small" color="warning" label={mode === 'manual' ? 'Calibration' : mode === 'origin' ? 'Origine des axes' : mode === 'scale' ? (annotationStart ? 'X,Y : pointe' : 'X,Y : cran de butée') : 'Tracé des repères'} onDelete={stopMode} />
+          <Chip size="small" color="warning" label={mode === 'manual' ? 'Calibration' : mode === 'origin' ? 'Origine des axes' : mode === 'scale' ? (annotationStart ? 'X,Y : pointe' : 'X,Y : cran de butée') : mode === 'color' ? 'Pipette couleur' : 'Tracé des repères'} onDelete={stopMode} />
         )}
       </Box>
 
@@ -1170,6 +1233,20 @@ export default function App() {
         );
       })()}
         {show3d && mmAxes?.pose && <Pose3DView pose={mmAxes.pose} onClose={() => setShow3d(false)} />}
+        {image && (
+          <ColorRemoval
+            key={image.id}
+            picking={mode === 'color'}
+            sample={colorSample}
+            count={image.colorRemovals ?? 0}
+            busy={busy}
+            onPick={startColorPick}
+            onApply={(st) => void applyColorRemoval(st)}
+            onUndo={() => void undoColorRemoval(false)}
+            onReset={() => void undoColorRemoval(true)}
+            compact={mobile}
+          />
+        )}
       </Box>
 
       <Typography variant="body2" color="text.secondary" sx={{ px: 1.5, py: 0.5, minHeight: 28 }}>
