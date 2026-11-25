@@ -1,6 +1,6 @@
 /**
- * Aides de test : masque « type rembg » d'une photo synthétique (clé plus sombre que le fond clair)
- * et faux serveur rembg (POST /api/remove → masque PNG en niveaux de gris).
+ * Aides de test : masque « type remove.bg » d'une photo synthétique (clé plus sombre que le fond clair)
+ * et faux serveur Leonardo.Ai (model remove-bg, sync : PNG RGBA).
  */
 import { rgbToGray } from '../src/analysis/vision';
 
@@ -12,21 +12,40 @@ export function maskOf(rgb: Uint8Array, w: number, h: number, threshold = 140): 
   return a;
 }
 
-/** Remplace fetch par un faux rembg : le masque renvoyé est maskOf() de la photo reçue. */
-export async function fakeRembgFetch(threshold = 140): Promise<() => void> {
+/** Faux fetch Leonardo : generationssync renvoie une URL, l'URL renvoie le PNG RGBA (alpha = maskOf de la photo). */
+export async function fakeRemoveBgFetchFn(threshold = 140): Promise<{ f: typeof fetch; calls: Array<{ url: string; init: RequestInit }> }> {
   const sharp = (await import('sharp')).default;
-  const original = globalThis.fetch;
-  globalThis.fetch = (async (input: string | URL, init: RequestInit = {}) => {
-    if (!String(input).endsWith('/api/remove')) return new Response('', { status: 404 });
-    const file = (init.body as FormData).get('file') as Blob;
-    const { data, info } = await sharp(Buffer.from(await file.arrayBuffer())).removeAlpha().raw().toBuffer({ resolveWithObject: true });
-    const mask = maskOf(new Uint8Array(data.buffer, data.byteOffset, data.length), info.width, info.height, threshold);
-    const png = await sharp(Buffer.from(mask), { raw: { width: info.width, height: info.height, channels: 1 } }).png().toBuffer();
-    return new Response(new Uint8Array(png));
+  const calls: Array<{ url: string; init: RequestInit }> = [];
+  const outputs = new Map<string, Buffer>();
+  const f = (async (input: string | URL, init: RequestInit = {}) => {
+    const url = String(input);
+    calls.push({ url, init });
+    if (url === 'https://cloud.leonardo.ai/api/rest/v2/generationssync') {
+      const body = JSON.parse(String(init.body));
+      const jpeg = Buffer.from(body.parameters.guidances.image_reference[0].image.data, 'base64');
+      const { data, info } = await sharp(jpeg).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+      const alpha = maskOf(new Uint8Array(data.buffer, data.byteOffset, data.length), info.width, info.height, threshold);
+      const png = await sharp(data, { raw: { width: info.width, height: info.height, channels: 3 } })
+        .joinChannel(Buffer.from(alpha), { raw: { width: info.width, height: info.height, channels: 1 } })
+        .png()
+        .toBuffer();
+      const out = `https://cdn.leonardo.test/${outputs.size}.png`;
+      outputs.set(out, png);
+      return new Response(JSON.stringify({ id: 'g1', cost: { amount: '0.1047', unit: 'DOLLARS' }, results: [{ url: out, contentType: 'image/png' }] }), { status: 200 });
+    }
+    const png = outputs.get(url);
+    return png ? new Response(new Uint8Array(png)) : new Response('', { status: 404 });
   }) as typeof fetch;
-  process.env.REMBG_URL = 'http://rembg.test';
+  return { f, calls };
+}
+
+/** Remplace le fetch global par le faux Leonardo (et fournit une clé de test). */
+export async function fakeRemoveBgFetch(threshold = 140): Promise<() => void> {
+  const original = globalThis.fetch;
+  globalThis.fetch = (await fakeRemoveBgFetchFn(threshold)).f;
+  process.env.LEONARDO_API_KEY = 'test';
   return () => {
     globalThis.fetch = original;
-    delete process.env.REMBG_URL;
+    delete process.env.LEONARDO_API_KEY;
   };
 }

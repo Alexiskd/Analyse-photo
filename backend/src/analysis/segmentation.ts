@@ -1,5 +1,5 @@
 /**
- * Détourage de la clé à partir du masque rembg (background-removal.ts) : objets du masque,
+ * Détourage de la clé à partir du masque remove.bg (background-removal.ts) : objets du masque,
  * axe de la lame, dos rectiligne, accrochage des repères. Aucun filtre local (texture, palette, ombre).
  */
 import { Gray, resizeArea, resizeAreaStrided } from './vision';
@@ -82,7 +82,7 @@ function label(mask: Uint8Array, w: number, h: number, value: number, eight: boo
 }
 
 /**
- * Détourage : masque alpha rembg (taille photo, 0-255) réduit à la taille de travail,
+ * Détourage : masque alpha remove.bg (taille photo, 0-255) réduit à la taille de travail,
  * puis objets, axe de la lame et dos rectiligne.
  */
 export function segment(alpha: Uint8Array, width: number, height: number): Segmentation {
