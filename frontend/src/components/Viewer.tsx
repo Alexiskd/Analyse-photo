@@ -34,6 +34,8 @@ interface Props {
 }
 
 const AXES_COLOR = '#00b7ff';
+/** Repère vertical de la pointe (limite de l'axe X). */
+const TIP_COLOR = '#ff4081';
 /** Tracé des axes en perspective (désactivé : axes parallèles au bas de la clé dans l'image). */
 const PERSPECTIVE_AXES = false;
 /** Valeurs des graduations et échelle à l'origine : masquées (seules les profondeurs des repères s'affichent). */
@@ -71,8 +73,10 @@ function drawAxes(ctx: CanvasRenderingContext2D, view: View, axes: Axes, factorX
   const tickScreen = stepPx * s;
   const marginX = (f.xMax - f.xMin) * 0.04;
   const height = f.yMax - f.yMin;
-  const x0 = f.xMin - marginX;
-  const x1 = f.xMax + marginX * 1.5;
+  // Axe X collé au bas de la clé, de l'origine (cran de butée) jusqu'à la limite de la pointe (xMax).
+  const tipX = f.xMax;
+  const x0 = Math.min(0, f.xMin) - marginX * 0.5;
+  const x1 = tipX;
   const y0 = Math.min(f.yMin, 0) - height * 0.15;
   const y1 = f.yMax + height * 0.35;
   ctx.save();
@@ -100,6 +104,17 @@ function drawAxes(ctx: CanvasRenderingContext2D, view: View, axes: Axes, factorX
   const shown = unit === 'px' ? 'px' : 'mm';
   arrow(P(x0, 0), P(x1, 0), `X (${shown})`);
   arrow(P(0, y0), P(0, y1), `Y (${shown})`);
+  // Repère vertical de la pointe : parallèle à Y, à l'extrémité de l'axe X.
+  ctx.save();
+  ctx.strokeStyle = ctx.fillStyle = TIP_COLOR;
+  ctx.lineWidth = 2;
+  ctx.setLineDash([6, 4]);
+  seg(P(tipX, y0 * 0.5), P(tipX, y1));
+  ctx.setLineDash([]);
+  const tl = P(tipX, y1);
+  ctx.font = 'bold 12px Arial';
+  ctx.fillText('Pointe', tl[0] + 6, tl[1] - 4);
+  ctx.restore();
   // Graduations : mineures si assez espacées à l'écran, majeures (et valeurs) toutes les 5.
   const showMinor = tickScreen >= 4;
   const showLabels = tickScreen * 5 >= 28;

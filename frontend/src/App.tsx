@@ -71,6 +71,7 @@ const SHOW_BITTING = false;
 const SHOW_PROFILE = true;
 import { PaletteDialog } from './components/PaletteDialog';
 import { AxesDialog } from './components/AxesDialog';
+import { ScaleNudge } from './components/ScaleNudge';
 import { IdentifyDialog } from './components/IdentifyDialog';
 import { CatalogDialog } from './components/CatalogDialog';
 import { AntiOcrShield } from './components/AntiOcr';
@@ -775,6 +776,17 @@ export default function App() {
     setAxes({ ...axes, buteeHeightPx: h, mmPerPxY: buteeReal === null ? axes.mmPerPxY : buteeReal / factor.y / h });
   };
 
+  /**
+   * Échelle en direct (boutons X / Y sur la photo) : multiplie l'échelle d'un seul axe par k.
+   * X : longueur cran de butée → pointe suit ; Y garde sa valeur (figée à l'échelle courante s'il suivait X).
+   */
+  const nudgeScale = (axis: 'x' | 'y', k: number) =>
+    setAxes((a) => {
+      if (!a || a.unit === 'px') return a;
+      if (axis === 'y') return { ...a, mmPerPxY: (a.mmPerPxY ?? a.mmPerPx) * k };
+      return { ...a, mmPerPx: a.mmPerPx * k, keyLengthMm: a.keyLengthMm * k, mmPerPxY: a.mmPerPxY ?? a.mmPerPx, pose: null, fromMarkers: undefined };
+    });
+
   /** Écart réel d'un repère (avec le précédent ou la butée) saisi (mm) ou effacé (null) : l'échelle est recalculée aussitôt. */
   const setMarkerLength = (i: number, mm: number | null) => {
     const next = annotations.map((_, k) => (k === i ? mm : markerMm[k] ?? null));
@@ -1148,6 +1160,9 @@ export default function App() {
       </Box>
 
       <Box sx={{ position: 'relative', flex: 1, display: 'flex', flexDirection: 'column', minHeight: 180 }}>
+      {mmAxes && image && (
+        <ScaleNudge umPerPxX={mmAxes.mmPerPx * 1000} umPerPxY={(mmAxes.mmPerPxY ?? mmAxes.mmPerPx) * 1000} onNudge={nudgeScale} compact={mobile} />
+      )}
       {(() => {
         const main = (
           <Viewer
