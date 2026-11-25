@@ -268,6 +268,17 @@ apprenait « ne pas couper » à chaque colonne (biais −0,6 → −1,05, bord 
 - Au premier démarrage v2 : poids d'ombre remis aux valeurs de départ, biais décalé par le bilan des avis enregistrés,
   tracé dans `ponderations` (source « recalibrage »). Questionnaires : `GET /api/learning/questionnaires`.
 
+### Recalibrage v3 (toute la table des questionnaires)
+
+6 questionnaires (25 nov. 2026) : retrait d'ombre juste sur les 6 avec les seuils v2 (IMG_0984 rescannée : bande
+coupée, « ombre ok ») ; mais creux **manqués** sur 4 scans sur 6 (3/6, 3/5, 2/5, 3/5 — « repères manquants »).
+
+- Sensibilité des creux recalculée sur toute la table : exp(0,6 × moyenne ln(détectés/réels)) ≈ **0,77** ; elle
+  s'applique au seuil de proéminence ET à l'écart minimal entre deux creux (creux voisins fusionnés).
+- Chaque nouveau questionnaire corrige en proportion de l'écart : sens × (détectés/réels)^0,35 (3 sur 6 → × 0,78).
+- Perceptron « taille » : 5 passes supervisées sur les types réels déclarés.
+- Version de calibrage stockée dans les réglages ([3] = 3) ; tracé dans `ponderations` (source « recalibrage-v3 »).
+
 ### cleservia : historique des pondérations, placements et purge
 
 - **`ponderations`** (immuable, jamais purgée) : une ligne à chaque changement de poids d'un modèle (`ombre`, `taille`,

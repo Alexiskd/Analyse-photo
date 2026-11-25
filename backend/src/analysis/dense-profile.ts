@@ -303,7 +303,9 @@ export function findCreux(sm: number[], useTo: number, nominal: number, thr: num
     if (prom >= minProm) cands.push({ i, prom });
   }
   // Fusion des minima trop proches (le plus bas gagne).
-  const minSep = Math.max(3, (0.3 * bladeH) / step);
+  // L'écart minimal entre deux creux suit aussi la sensibilité apprise : des creux manqués (fusionnés car trop proches)
+  // rapprochent l'écart autorisé.
+  const minSep = Math.max(3, (0.3 * bladeH * Math.max(0.5, Math.min(1.5, sensitivity))) / step);
   const kept: Array<{ i: number; prom: number }> = [];
   for (const c of cands) {
     const prev = kept[kept.length - 1];
