@@ -26,7 +26,6 @@ import {
   useTheme,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
-import AutoFixHighIcon from '@mui/icons-material/AutoFixHigh';
 import AddPhotoAlternateIcon from '@mui/icons-material/AddPhotoAlternate';
 import AnalyticsIcon from '@mui/icons-material/Analytics';
 import CameraAltIcon from '@mui/icons-material/CameraAlt';
@@ -375,7 +374,8 @@ export default function App() {
         alert(errorText(e) || 'Image illisible');
         return;
       }
-      const snap = async (img: LoadedImage): Promise<FaceSnap> => ({ image: img, calib: EMPTY_CALIBRATION, annotations: [], axes: await pixelAxes(img) });
+      // Cran de butée et pointe placés automatiquement sur chaque face dès l'envoi.
+      const snap = async (img: LoadedImage): Promise<FaceSnap> => ({ image: img, calib: EMPTY_CALIBRATION, annotations: [], axes: await autoAxes(img) });
       const both = { recto: await snap(r.img), verso: await snap(v.img) };
       // Même taille de clé à l'écran : le zoom du verso est lié à l'échelle du recto (rapport des longueurs de clé).
       // Les photos ne sont pas redimensionnées ; seul l'affichage s'adapte.
@@ -429,10 +429,9 @@ export default function App() {
       setFaces(null);
       fit(img);
       setInfo(`${file.name} — recto chargé, photo complète${angle === null ? '' : `, affichée dents au nord (tournée de ${angle}°)`}. Ajoutez le VERSO (bouton « Verso ») : les deux faces sont toujours analysées ensemble.`);
-      setAxes(await pixelAxes(img));
-      await runAnalyze(img, EMPTY_CALIBRATION, 0);
-      // Cran de butée et pointe placés automatiquement dès l'ouverture.
+      // Cran de butée et pointe placés automatiquement dès l'envoi (repère de la clé en pixels si impossible).
       await autoPlaceEnds(img);
+      await runAnalyze(img, EMPTY_CALIBRATION, 0);
     });
 
   /** Repère X,Y dans le plan de l'image, gradué en pixels (pas d'échelle) : posé dès l'ouverture d'une photo. */
@@ -492,7 +491,7 @@ export default function App() {
       };
       const both = { recto: snap('recto', recto), verso: snap('verso', verso) };
       // Pas d'échelle : repère X,Y dans le plan de l'image, en pixels.
-      for (const f of ['recto', 'verso'] as const) if (!both[f].axes) both[f].axes = await pixelAxes(both[f].image);
+      for (const f of ['recto', 'verso'] as const) if (!both[f].axes) both[f].axes = await autoAxes(both[f].image);
       setShowOriginal(false);
       setBrightness(0);
       setContrast(1);
@@ -901,6 +900,16 @@ export default function App() {
    * Cran de butée et pointe placés automatiquement (moteur key-ends) : axes X,Y à l'échelle de l'image (px),
    * axe Y sur le cran de butée trouvé, axe X sur le bas de la tête. Aucune dimension n'est demandée.
    */
+  /** Axes X,Y d'une photo dès l'envoi : cran de butée et pointe automatiques, sinon repère de la clé (px). */
+  const autoAxes = async (img: LoadedImage): Promise<Axes | null> => {
+    try {
+      const r = await api.autoKeyEnds(img);
+      return await pxAxesOf({ ...r.ends, ...originAt(r.ends, r.butee) }, img);
+    } catch {
+      return pixelAxes(img);
+    }
+  };
+
   const autoPlaceEnds = async (img: LoadedImage | null = image) => {
     if (!img) return;
     try {
@@ -915,6 +924,7 @@ export default function App() {
           (r.shoulderFound ? `, confiance ${Math.round(r.confidence * 100)} %.` : ' — épaulement peu net, cran de butée estimé : vérifiez ou utilisez « X,Y » manuel.'),
       );
     } catch (e) {
+      setAxes(await pixelAxes(img));
       setInfo(`Placement automatique impossible : ${errorText(e)} Utilisez « X,Y » pour placer le cran de butée et la pointe à la main.`);
     }
   };
@@ -1065,7 +1075,6 @@ export default function App() {
   const actions: Array<{ label: string; short: string; icon: ReactNode; onClick: () => unknown; primary?: boolean; always?: boolean }> = [
     { label: 'Ouvrir recto + verso', short: 'Ouvrir', icon: <AddPhotoAlternateIcon />, onClick: openPhotos, primary: true, always: true },
     { label: 'Tracer repère', short: 'Repère', icon: <LinearScaleIcon />, onClick: startAnnotation, primary: true },
-    { label: 'X,Y auto : butée + pointe', short: 'X,Y auto', icon: <AutoFixHighIcon />, onClick: () => withBusy(() => autoPlaceEnds()), primary: true },
     { label: 'X,Y : cran de butée → pointe', short: 'X,Y', icon: <AddIcon />, onClick: startScale },
     { label: 'Effacer repères', short: 'Effacer', icon: <DeleteSweepIcon />, onClick: clearAnnotations },
     { label: 'Enregistrer image', short: 'Image', icon: <SaveIcon />, onClick: saveAnnotated },
