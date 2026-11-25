@@ -242,3 +242,40 @@ export function originAt(f: KeyFrame, p: Point): KeyFrame {
     lengthPx: f.lengthPx - d,
   };
 }
+
+/** Repère tracé avec son libellé (affiché au bout du segment). */
+export interface Guide {
+  seg: Annotation;
+  label: string;
+}
+
+/**
+ * Repères à angle droit du repère « 0 · Butée » (donc parallèles à l'axe X, la longueur de la clé), du cran à la pointe :
+ * - côté dents : tangent à la dent la plus haute (hauteur maximale du contour des entailles du profil dense) ;
+ * - côté plat : sur le dos de la lame (bord bas du découpage), opposé aux dents.
+ * Les hauteurs sont lues sur le profil dense de la photo (lissé par médiane glissante pour écarter un pixel isolé),
+ * elles s'adaptent donc à n'importe quelle image. `mmPerPxY` donne les hauteurs en mm ; sinon elles restent en px.
+ */
+export function teethAndFlatGuides(f: KeyFrame, lines: { x: number; base: Point; heightPx: number }[], mmPerPxY?: number | null): Guide[] {
+  if (lines.length < 3) return [];
+  const lu = Math.hypot(f.u[0], f.u[1]) || 1;
+  const u: Point = [f.u[0] / lu, f.u[1] / lu];
+  // n : normale exacte de X, orientée vers les entailles (comme le repère « Butée »).
+  const n0 = yDir(f);
+  const side = -u[1] * n0[0] + u[0] * n0[1] >= 0 ? 1 : -1;
+  const n: Point = [-u[1] * side, u[0] * side];
+  const med = (v: number[]) => [...v].sort((a, b) => a - b)[v.length >> 1];
+  const r = Math.min(2, (lines.length - 1) >> 1);
+  const smooth = (v: number[]) => v.map((_, i) => med(v.slice(Math.max(0, i - r), i + r + 1)));
+  const heights = smooth(lines.map((l) => l.heightPx));
+  const bases = smooth(lines.map((l) => (l.base[0] - f.origin[0]) * n[0] + (l.base[1] - f.origin[1]) * n[1]));
+  const top = Math.max(...heights);
+  const flat = Math.min(...bases);
+  const x0 = lines[0].x, x1 = lines[lines.length - 1].x;
+  const at = (x: number, y: number): Point => [f.origin[0] + x * u[0] + y * n[0], f.origin[1] + x * u[1] + y * n[1]];
+  const fmt = (y: number) => (mmPerPxY && mmPerPxY > 0 ? `${(Math.round(y * mmPerPxY * 100) / 100).toFixed(2)} mm` : `${Math.round(y)} px`);
+  return [
+    { seg: [at(x0, top), at(x1, top)], label: `Dent la plus haute · ${fmt(top - flat)}` },
+    { seg: [at(x0, flat), at(x1, flat)], label: 'Côté plat · 0' },
+  ];
+}

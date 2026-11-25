@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { AiPoint, Annotation, Axes, Bitting, DenseProfile, Mode, Placement, Point, View } from '../types';
 import { depthMm, mm3 } from '../lib/depth';
-import { placed, scaleOf, toImage, toScreen, zoomAt } from '../lib/geometry';
+import { placed, scaleOf, toImage, toScreen, zoomAt, type Guide } from '../lib/geometry';
 import { levelsOf, pick } from '../lib/pyramid';
 import { viewStore } from '../lib/viewStore';
 import { makeProjector } from '../lib/perspective';
@@ -30,6 +30,8 @@ interface Props {
   bitting?: Bitting | null;
   /** Profil dense : repères du cran de butée à la pointe (toute la surface de la lame) et creux trouvés. */
   dense?: DenseProfile | null;
+  /** Repères à angle droit de la butée : dent la plus haute (côté dents) et dos de la lame (côté plat). */
+  guides?: Guide[] | null;
   /** Affichage resserré (smartphone). */
   compact?: boolean;
   onImageClick: (p: Point, inside: boolean) => void;
@@ -361,6 +363,20 @@ export function Viewer(p: Props) {
       ctx.lineTo(x2, y2);
       ctx.stroke();
       ctx.fillText('0 · Butée', x2 + 7, y2 - 2);
+    }
+    // Repères à angle droit de la butée : haut de la dent la plus haute et côté plat (dos de la lame).
+    for (const g of latest.current.guides ?? []) {
+      const [x1, y1] = toScreen(view, g.seg[0]);
+      const [x2, y2] = toScreen(view, g.seg[1]);
+      ctx.strokeStyle = ctx.fillStyle = '#00e676';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([8, 4]);
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillText(g.label, x2 + 7, y2 + 4);
     }
     annotations.forEach(([a, b], i) => {
       const [x1, y1] = toScreen(view, a);
