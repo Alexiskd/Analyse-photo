@@ -224,7 +224,7 @@ export function Viewer(p: Props) {
       ctx.moveTo(x1, y1);
       ctx.lineTo(x2, y2);
       ctx.stroke();
-      ctx.fillText('Butée', x2 + 7, y2 - 2);
+      ctx.fillText('0 · Butée', x2 + 7, y2 - 2);
     }
     annotations.forEach(([a, b], i) => {
       const [x1, y1] = toScreen(view, a);

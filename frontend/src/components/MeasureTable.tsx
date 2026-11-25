@@ -57,7 +57,7 @@ export function MeasureTable({ annotations, realMm, onRealMm, selected, onSelect
         <TableBody>
           {axes && axes.unit !== 'px' && (
             <TableRow>
-              <TableCell align="center" sx={{ color: '#ff8a00', fontWeight: 600 }}>Butée</TableCell>
+              <TableCell align="center" sx={{ color: '#ff8a00', fontWeight: 600 }}>0 · Butée</TableCell>
               <TableCell align="center">{mm3(0)}</TableCell>
               <TableCell align="center">—</TableCell>
               <TableCell align="center">—</TableCell>
@@ -70,7 +70,7 @@ export function MeasureTable({ annotations, realMm, onRealMm, selected, onSelect
               <TableCell align="center">{i + 1}</TableCell>
               <TableCell align="center">{(() => { const v = positionMm([a, b], axes); return v === null ? '—' : mm3(v); })()}</TableCell>
               <TableCell align="center">{(() => {
-                // Écart entre repères parallèles : distance perpendiculaire au précédent (le premier : à la butée).
+                // Écart avec la perpendiculaire du repère n − 1 (repère 0 = butée).
                 const v = gapMm(annotations, i, axes);
                 return v === null ? '—' : mm3(v);
               })()}</TableCell>
