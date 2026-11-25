@@ -201,9 +201,11 @@ export default function App() {
       .then((bmp) => {
         if (cancelled) return;
         setCutout(bmp);
-        setInfo(image.background === 'removed-ai'
-          ? 'Clé détourée : arrière-plan retiré automatiquement par IA (rembg).'
-          : 'Clé détourée : fond supprimé automatiquement (détourage local, rembg non configuré).');
+        setInfo(image.background === 'removed-canva'
+          ? 'Clé détourée : arrière-plan retiré automatiquement par Canva (Background Remover).'
+          : image.background === 'removed-ai'
+            ? 'Clé détourée : arrière-plan retiré automatiquement par IA (rembg).'
+            : 'Clé détourée : fond supprimé automatiquement (détourage local, Canva et rembg non configurés).');
       })
       .catch((e) => !cancelled && setInfo(errorText(e)));
     return () => {

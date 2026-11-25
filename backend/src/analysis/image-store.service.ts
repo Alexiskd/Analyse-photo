@@ -41,6 +41,8 @@ interface StoredImage {
   work?: Work;
   /** Masque alpha IA (rembg), aux dimensions de la photo ; absent = détourage local. */
   alpha?: Uint8Array;
+  /** Moteur qui a retiré l'arrière-plan (Canva Background Remover ou rembg). */
+  alphaSource?: 'canva' | 'rembg';
   /** Retirer l'ombre portée du détourage si elle est présente (booléen, défaut : true). */
   removeShadow: boolean;
   /** Textures à supprimer du détourage : points choisis par l'utilisateur (coordonnées de la photo). */
@@ -118,8 +120,10 @@ export class ImageStoreService {
     };
     // Nouvelle photo : nouvelle équation, chiffrée dans un jeton JWE (24 h).
     image.factorsToken = encryptJwt({ img: image.id, ...randomQuadratic(), iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 86400 });
-    // Arrière-plan retiré automatiquement dès le chargement (rembg, comme remove.bg).
-    image.alpha = (await removeBackground(image.rgb, image.width, image.height)) ?? undefined;
+    // Arrière-plan retiré automatiquement dès le chargement (Canva Background Remover, sinon rembg).
+    const bg = await removeBackground(image.rgb, image.width, image.height);
+    image.alpha = bg?.alpha;
+    image.alphaSource = bg?.source;
     this.images.set(image.id, image);
     this.evict();
     return this.info(image);
@@ -138,7 +142,7 @@ export class ImageStoreService {
       width: image.width,
       height: image.height,
       version: image.version,
-      background: image.alpha ? 'removed-ai' : 'local',
+      background: image.alpha ? (image.alphaSource === 'canva' ? 'removed-canva' : 'removed-ai') : 'local',
       removeShadow: image.removeShadow,
       shadow: image.seg?.shadow ? { present: image.seg.shadow.present, removed: image.seg.shadow.removed } : undefined,
       filters: image.seg?.filters,

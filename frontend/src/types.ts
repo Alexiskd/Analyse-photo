@@ -7,7 +7,7 @@ export interface ImageInfo {
   height: number;
   version: number;
   /** Arrière-plan : retiré par IA (rembg) dès le chargement, ou détourage local sans IA. */
-  background?: 'removed-ai' | 'local';
+  background?: 'removed-canva' | 'removed-ai' | 'local';
   /** Retrait de l'ombre portée demandé (booléen). */
   removeShadow?: boolean;
   shadow?: { present: boolean; removed: boolean };
