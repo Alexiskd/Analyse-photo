@@ -246,6 +246,9 @@ de la tête de la clé.
 - Interface : repères dessinés en jaune transparent, fonds de creux numérotés avec leur profondeur ; carte « Profil dense »
   dans l'onglet Rapport ; Affichage › « Profil dense » pour le masquer.
 - Les axes X,Y (automatiques ou deux appuis) sont posés en pixels de l'image, sans fenêtre de saisie de longueur.
+- **Repères des creux tracés automatiquement** : à chaque profil dense, un repère par creux, du bas de la clé (découpage) au
+  fond du creux, parallèle à Y ; ils remplacent les précédents repères automatiques, les repères tracés à la main restent.
+  Affichage › « Repères des creux automatiques » pour les désactiver. Le bouton « Annuler repère » est retiré.
 
 ### Repères et axe X posés sur le bas de la tête
 
