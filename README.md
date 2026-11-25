@@ -211,7 +211,7 @@ photo prise presque à la verticale.
 
 ### Cran de butée et pointe placés automatiquement
 
-`backend/src/analysis/key-ends.ts` — `GET /api/images/:id/key-ends` (bouton **X,Y auto**, lancé aussi à l'ouverture d'une photo).
+`backend/src/analysis/key-ends.ts` — `GET /api/images/:id/key-ends`, lancé automatiquement à l'envoi de chaque photo (recto et verso) ; plus de bouton.
 Dans le repère de la clé, la silhouette est découpée en colonnes de 1 px le long de X :
 - **Pointe** : colonne la plus avancée ; point = milieu de la silhouette sur ses 0,5 % finaux.
 - **Cran de butée** : en remontant de la pointe vers la tête, première position où le haut de la clé (côté entailles)
