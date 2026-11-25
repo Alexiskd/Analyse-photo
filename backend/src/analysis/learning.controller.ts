@@ -1,5 +1,5 @@
 import { BadRequestException, Body, Controller, Get, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
-import { learning, ScanForm, Verdict } from './learning-store';
+import { learning, Placement, ScanForm, Verdict } from './learning-store';
 
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 
@@ -22,6 +22,34 @@ export class LearningController {
   async info() {
     await learning.load();
     return learning.info();
+  }
+
+  /** Historique immuable des poids (?limit=50). */
+  @Get('ponderations')
+  ponderations(@Query('limit') limit?: string) {
+    return learning.history(Number(limit) || 50);
+  }
+
+  /** Taille de la base et lignes par table. */
+  @Get('usage')
+  usage() {
+    return learning.usage();
+  }
+
+  /** Placement d'un scan (butée, pointe, axes, repères, creux) → table placements. */
+  @Post(':imageId/placement')
+  placement(@Param('imageId', ParseUUIDPipe) imageId: string, @Body() b: Record<string, unknown>) {
+    const pt = (v: unknown) => (Array.isArray(v) && v.length === 2 && v.every((x) => typeof x === 'number' && Number.isFinite(x)) ? (v as number[]).map((x) => Math.round(x * 100) / 100) : null);
+    const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v * 1000) / 1000 : null);
+    const creux = Array.isArray(b?.creux)
+      ? (b.creux as Array<Record<string, unknown>>).slice(0, 40).map((c) => ({ x: n(c?.x) ?? 0, profondeur: n(c?.profondeur) ?? 0 }))
+      : [];
+    const p: Placement = {
+      butee: pt(b?.butee), pointe: pt(b?.pointe), origine: pt(b?.origine), u: pt(b?.u), n: pt(b?.n),
+      longueurPx: n(b?.longueurPx), angleDeg: n(b?.angleDeg), miroir: b?.miroir === true,
+      hauteurDentsPx: n(b?.hauteurDentsPx), cotePlatPx: n(b?.cotePlatPx), creux, reperes: n(b?.reperes),
+    };
+    return learning.placement(imageId, p);
   }
 
   /** Journal des derniers scans enregistrés dans cleservia (?limit=20, max 100). */

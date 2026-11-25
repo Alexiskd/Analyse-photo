@@ -322,6 +322,35 @@ export default function App() {
       setInfo(`Questionnaire non enregistré : ${errorText(e)}`);
     }
   };
+  // Placement de chaque scan (butée, pointe, axes, repères « dent la plus haute » / « côté plat », creux) → cleservia.
+  useEffect(() => {
+    if (!image || !axes || !dense?.lines.length) return;
+    const f = axes.frame;
+    const lu = Math.hypot(f.u[0], f.u[1]) || 1;
+    const u: Point = [f.u[0] / lu, f.u[1] / lu];
+    const n = yDir(f);
+    const g = teethAndFlatGuides(f, dense.lines, null);
+    const hOf = (p?: Point) => (p ? (p[0] - f.origin[0]) * n[0] + (p[1] - f.origin[1]) * n[1] : null);
+    const t = window.setTimeout(() => {
+      api
+        .sendPlacement(image, {
+          butee: f.origin,
+          pointe: [f.origin[0] + f.lengthPx * u[0], f.origin[1] + f.lengthPx * u[1]],
+          origine: f.origin,
+          u,
+          n,
+          longueurPx: f.lengthPx,
+          angleDeg: Math.round(((image.place?.angle ?? 0) * 180) / Math.PI),
+          miroir: !!image.place?.flip,
+          hauteurDentsPx: hOf(g[0]?.seg[0]),
+          cotePlatPx: hOf(g[1]?.seg[0]),
+          creux: dense.creux.map((c) => ({ x: c.xBottomPx, profondeur: c.depthPx })),
+          reperes: dense.lines.length,
+        })
+        .catch(() => undefined);
+    }, 800);
+    return () => window.clearTimeout(t);
+  }, [dense]); // eslint-disable-line react-hooks/exhaustive-deps
   const buteeFromDense = dense?.lines.length && dense.lines[0].x < 1 ? dense.lines[0].heightPx : undefined;
 
   // Clé détourée (fond transparent), chargée à la demande.
