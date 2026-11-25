@@ -238,6 +238,13 @@ automatiques, échelle alignée sur l'inclinaison de l'image et collée au bas d
 toujours tracé sur l'origine de l'échelle (X = 0), en pixels comme en mm, jusqu'au haut de la clé mesuré par le profil
 dense au cran : il est aligné avec l'axe Y et avec le premier repère du profil.
 
+### Journal des derniers scans (cleservia)
+
+Menu **Journal des derniers scans (cleservia)** (`components/ScanLog.tsx`, `GET /api/learning/photos?limit=30`) : pour
+chaque photo, vignette du détourage, date, origine (**scan** ou import), nom du fichier, type (taillée · n creux /
+ébauche), hauteur de lame, profondeurs moyenne et max, espacement, surface retirée, ombre retirée, miroir / angle et
+avis. Ces infos accompagnent chaque scan dans la base (`photos.rendu`, envoyées avec `POST /api/learning/:id/kind`).
+
 ### Une seule photo, clé toujours placée comme au scan
 
 Plus de recto / verso au scan ni à l'import : une seule photo par clé. Sur smartphone comme sur ordinateur, la clé

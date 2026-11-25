@@ -48,6 +48,7 @@ import SaveIcon from '@mui/icons-material/Save';
 import SaveAltIcon from '@mui/icons-material/SaveAlt';
 import TuneIcon from '@mui/icons-material/Tune';
 import ComputerIcon from '@mui/icons-material/Computer';
+import HistoryIcon from '@mui/icons-material/History';
 import * as api from './lib/api';
 import { alignFrameToDisplay, alongY, teethAndFlatGuides, bottomOnXAxis, buteeHeightPx, buteeMarker, dist, extendAlongY, fitPlaced, markersFromGaps, originAt, parallelToY, placeOf, toHeadBottom, yDir } from './lib/geometry';
 import { buildReport, buildSession, download, readSession, renderAnnotated } from './lib/files';
@@ -77,6 +78,7 @@ import { Pose3DView } from './components/Pose3DView';
 import { DenseProfileCard } from './components/DenseProfileCard';
 import { KeyScanner } from './components/KeyScanner';
 import { KeyKindBadge, type KeyKindInfo, keyKindOf } from './components/KeyKindBadge';
+import { ScanLog } from './components/ScanLog';
 import { MobileBar } from './components/MobileBar';
 import {
   EMPTY_CALIBRATION,
@@ -172,6 +174,7 @@ export default function App() {
   // Scanner de clé intégré (caméra de l'app) et feuilles du bas sur smartphone (outils, résultats).
   const [scanner, setScanner] = useState(false);
   const [sheet, setSheet] = useState<'outils' | 'resultats' | null>(null);
+  const [scanLogOpen, setScanLogOpen] = useState(false);
   const [tab, setTab] = useState(0);
   const theme = useTheme();
   const mobile = useMediaQuery(theme.breakpoints.down('md'));
@@ -263,7 +266,28 @@ export default function App() {
     let cancelled = false;
     const s = dense.stats;
     api
-      .keyKind(image, { creux: s.count, depthMax: s.depthMax, depthStd: s.depthStd, nominal: s.nominal, removedPercent: s.removedPercent })
+      .keyKind(image, {
+        creux: s.count,
+        depthMax: s.depthMax,
+        depthStd: s.depthStd,
+        nominal: s.nominal,
+        removedPercent: s.removedPercent,
+        // Infos accompagnant le scan dans cleservia (journal des scans).
+        info: {
+          fileName: image.fileName,
+          source: image.fileName.startsWith('scan-cle-') ? 'scan' : 'import',
+          unite: s.unit,
+          hauteurLame: s.nominal,
+          profondeurMoyenne: s.depthMean,
+          profondeurMax: s.depthMax,
+          largeurMoyenne: s.widthMean,
+          espacementMoyen: s.spacingMean,
+          surfaceRetireePct: s.removedPercent,
+          reperes: dense.lines.length,
+          miroir: !!image.place?.flip,
+          angleDeg: Math.round(((image.place?.angle ?? 0) * 180) / Math.PI),
+        },
+      })
       .then((r) => !cancelled && setKeyKind({ ...local, confidence: r.confidence }))
       .catch(() => undefined);
     return () => {
@@ -397,6 +421,17 @@ export default function App() {
     } catch {
       return { img, angle: null };
     }
+  };
+
+  /** Photo prise par le scanner : une seule photo de la clé, analysée seule. */
+  const onScan = (file: File) => {
+    setScanner(false);
+    void openPhoto(file);
+  };
+  /** Le scanner propose l'appareil photo du système quand la caméra intégrée est indisponible. */
+  const scanFallback = () => {
+    setScanner(false);
+    cameraInput.current?.click();
   };
 
   const openPhoto = (file: File) =>
@@ -1092,6 +1127,7 @@ export default function App() {
       items: [
         { label: 'Ouvrir depuis l’ordinateur', icon: <ComputerIcon />, onClick: () => photoInput.current?.click() },
         { label: 'Scanner une clé (caméra)', icon: <CameraAltIcon />, onClick: () => setScanner(true) },
+        { label: 'Journal des derniers scans (cleservia)', icon: <HistoryIcon />, onClick: () => setScanLogOpen(true) },
         { label: 'Appareil photo du téléphone', icon: <CameraAltIcon />, onClick: () => cameraInput.current?.click() },
         { label: 'Identifier la clé (recto / verso)', icon: <KeyIcon />, onClick: () => setIdentifyOpen(true) },
         { label: 'Catalogues d’ébauches (Silca, JMA…)', icon: <KeyIcon />, onClick: () => setCatalogOpen(true), hint: 'Extension navigateur, OCR, proxy' },
@@ -1463,6 +1499,7 @@ export default function App() {
           </SwipeableDrawer>
         </>
       )}
+      {scanLogOpen && <ScanLog onClose={() => setScanLogOpen(false)} />}
       {scanner && <KeyScanner onCapture={onScan} onGallery={scanFallback} onClose={() => setScanner(false)} />}
 
       <Drawer anchor="left" open={drawerOpen} onClose={() => setDrawerOpen(false)}>
