@@ -123,7 +123,11 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
     const tOf = (q: Point) => (q[0] - base[0]) * n[0] + (q[1] - base[1]) * n[1];
     const height = tOf(top);
     // Le repère part du bas du découpage (pas de l'axe X) et s'arrête au contour des entailles.
-    const bottom: Point = tOf(low) >= 0 && tOf(low) < height ? low : [base[0] + Math.max(0, first) * n[0], base[1] + Math.max(0, first) * n[1]];
+    // Bas : départ au bord trouvé derrière l'ombre (ou au bas du découpage), puis même fusion de méthodes qu'en haut
+    // (découpage / gradient / mi-niveau) : le repère s'arrête exactement à la limite de la clé.
+    const t0 = tOf(low) >= 0 && tOf(low) < height ? tOf(low) : Math.max(0, first);
+    const tb = Math.min(height, Math.max(0, fuseEdge(gray, base, n, t0, scale, -1)));
+    const bottom: Point = [base[0] + tb * n[0], base[1] + tb * n[1]];
     lines.push({ x: r2(x), base: [r2(bottom[0]), r2(bottom[1])], top: [r2(top[0]), r2(top[1])], heightPx: r2(Math.max(0, height)) });
   }
   if (lines.length < 10) return null;
@@ -205,22 +209,27 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
 }
 
 /**
- * Haut d'un repère par fusion de trois méthodes, chacune ayant ses défauts :
- * 1. découpage : dernier pixel de la clé dans le masque (robuste, mais quantifié à la taille de travail) ;
- * 2. gradient : transition la plus forte autour de ce bord, sur la photo débruitée (précis, mais attiré par un reflet) ;
- * 3. mi-niveau : passage au gris moyen entre le métal (sous le bord) et le fond (au-dessus) — insensible au flou.
- * La médiane des trois est gardée ; une méthode trop loin du découpage (> 3 px de travail) est écartée.
+ * Bord d'un repère (haut ou bas) par fusion de trois méthodes, chacune ayant ses défauts :
+ * 1. découpage : bord de la clé dans le masque (robuste, mais quantifié à la taille de travail) ;
+ * 2. gradient : transition la plus forte autour de ce bord, sur la photo (précis, mais attiré par un reflet) ;
+ * 3. mi-niveau : passage au gris moyen entre le métal (côté clé) et le fond (côté extérieur) — insensible au flou.
+ * La médiane des trois est gardée ; une méthode trop loin du bord de départ (> 3 px de travail) est écartée.
+ * side = +1 : haut (extérieur vers +n) ; side = −1 : bas (extérieur vers −n).
  */
-function fuseTop(gray: Gray, axis: Point, n: Point, tMask: number, scale: number): Point {
+export function fuseEdge(gray: Gray, axis: Point, n: Point, tEdge: number, scale: number, side: 1 | -1): number {
   const at = (t: number): Point => [axis[0] + t * n[0], axis[1] + t * n[1]];
   const tol = 3 / scale + 2;
   const tOf = (q: Point) => (q[0] - axis[0]) * n[0] + (q[1] - axis[1]) * n[1];
-  const tGrad = tOf(refineEdge(gray, at(tMask), n[0], n[1], 2 / scale + 1, 3 / scale + 2));
-  const tMid = midLevelCrossing(gray, axis, n, tMask, scale);
-  const cands = [tMask, tGrad, tMid].filter((t): t is number => t !== null && Number.isFinite(t) && Math.abs(t - tMask) <= tol);
-  cands.sort((a, b) => a - b);
-  const t = cands.length === 3 ? cands[1] : cands.length === 2 ? (cands[0] + cands[1]) / 2 : tMask;
-  return at(t);
+  const tGrad = tOf(refineEdge(gray, at(tEdge), side * n[0], side * n[1], 2 / scale + 1, 3 / scale + 2));
+  const tMid = midLevelCrossing(gray, axis, n, tEdge, scale, side);
+  const cands = [tEdge, tGrad, tMid].filter((t): t is number => t !== null && Number.isFinite(t) && Math.abs(t - tEdge) <= tol);
+  cands.sort((x, y) => x - y);
+  return cands.length === 3 ? cands[1] : cands.length === 2 ? (cands[0] + cands[1]) / 2 : tEdge;
+}
+
+function fuseTop(gray: Gray, axis: Point, n: Point, tMask: number, scale: number): Point {
+  const t = fuseEdge(gray, axis, n, tMask, scale, 1);
+  return [axis[0] + t * n[0], axis[1] + t * n[1]];
 }
 
 /** Gris bilinéaire (bords tronqués). */
@@ -231,25 +240,29 @@ function grayAt(g: Gray, x: number, y: number): number {
   return (d[i] * (1 - fx) + d[i + 1] * fx) * (1 - fy) + (d[i + g.width] * (1 - fx) + d[i + g.width + 1] * fx) * fy;
 }
 
-/** Passage au mi-niveau métal / fond en descendant depuis le fond (interpolé), ou null si le contraste est trop faible. */
-function midLevelCrossing(gray: Gray, axis: Point, n: Point, tMask: number, scale: number): number | null {
+/**
+ * Passage au mi-niveau métal / fond (interpolé), en partant de l'extérieur (fond) vers la clé ; null si le contraste
+ * est trop faible. side = +1 : l'extérieur est vers +n (haut) ; −1 : vers −n (bas).
+ */
+function midLevelCrossing(gray: Gray, axis: Point, n: Point, tEdge: number, scale: number, side: 1 | -1 = 1): number | null {
   const v = (t: number) => grayAt(gray, axis[0] + t * n[0], axis[1] + t * n[1]);
   const off = Math.max(3, 2 / scale);
   const reach = 3 / scale + 3;
-  const bgV = [v(tMask + off), v(tMask + off + 1), v(tMask + off + 2)].filter(Number.isFinite).sort((a, b) => a - b);
-  const mtV = [v(tMask - reach - 1), v(tMask - reach - 2), v(tMask - reach - 3)].filter(Number.isFinite).sort((a, b) => a - b);
+  const bgV = [0, 1, 2].map((k) => v(tEdge + side * (off + k))).filter(Number.isFinite).sort((a, b) => a - b);
+  const mtV = [1, 2, 3].map((k) => v(tEdge - side * (reach + k))).filter(Number.isFinite).sort((a, b) => a - b);
   if (bgV.length < 2 || mtV.length < 2) return null;
   const bg = bgV[bgV.length >> 1], metal = mtV[mtV.length >> 1];
   if (Math.abs(bg - metal) < 20) return null;
   const mid = (bg + metal) / 2;
   const isMetal = (x: number) => (bg > metal ? x < mid : x > mid);
-  let prevT = tMask + off, prevV = v(prevT);
-  for (let t = prevT - 0.25; t >= tMask - reach; t -= 0.25) {
+  let prevT = tEdge + side * off, prevV = v(prevT);
+  for (let k = 1; k <= Math.ceil((off + reach) / 0.25); k++) {
+    const t = tEdge + side * off - side * 0.25 * k;
     const cur = v(t);
     if (!Number.isFinite(cur)) return null;
     if (isMetal(cur)) {
       const f = prevV === cur ? 0 : (prevV - mid) / (prevV - cur);
-      return prevT - f * (prevT - t);
+      return prevT + f * (t - prevT);
     }
     prevT = t;
     prevV = cur;

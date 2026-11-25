@@ -69,6 +69,11 @@ l'app apprend elle-même (`backend/src/analysis/blank-signature.ts`).
 3. contour dé-crénelé : flou gaussien du masque (3 × moyenne 3×3) puis seuil à 0,5 — les marches d'un pixel disparaissent,
    les vrais angles (épaulement, pointe) restent. La surface de la tête est ainsi détectée sans trous ni dents.
 
+Avant ce filtre, le **bord du détourage est affiné au mi-niveau** (`refineMaskEdges`), la même méthode que pour les repères :
+dans une bande de ± 2 px autour du contour, chaque pixel est rattaché à la clé ou au fond selon qu'il est plus proche du gris
+moyen du métal voisin ou du fond voisin (fenêtre 9 × 9). Un halo ou une ombre douce débordant du bord est retiré, un reflet
+rogné est rendu.
+
 ### Comparaison recto / verso
 
 Une clé plate a des entailles symétriques : la n-ième coupe a la même profondeur sur les deux faces.
@@ -229,7 +234,7 @@ de la tête de la clé.
   Les deux bouts sont affinés sur la photo en analysant le pixel derrière le bord (gradient de gris) ; en bas, une ombre
   ou un halo gardés dans le découpage sont traversés (`refineEdgeBehind` : pic de gradient le plus intérieur dont la bande
   jusqu'au découpage est lisse ; une rainure du métal ne trompe pas). Les hauteurs (creux) restent mesurées depuis l'axe X.
-- **Haut des repères par fusion de méthodes** : médiane de (1) dernier pixel du découpage, (2) transition de gris la plus forte
+- **Haut et bas des repères par fusion de méthodes** (le bas part du bord trouvé derrière l'ombre) : médiane de (1) dernier pixel du découpage, (2) transition de gris la plus forte
   autour du bord, (3) passage au mi-niveau métal / fond ; une méthode à plus de 3 px du découpage est écartée.
 - **Repères lissés (dé-crénelage)** : hauteurs filtrées (médiane ± 2 px puis moyenne 1-2-1) ; le haut de chaque repère est
   replacé sur la courbe lissée. La médiane garde les flancs et le fond des creux.

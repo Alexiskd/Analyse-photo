@@ -25,3 +25,21 @@ test('filtre de surface : trous bouchés, anneau gardé, îlots retirés, contou
   assert.ok(flips <= 2, `${flips} marches restantes`);
   assert.equal(m[100 * w + 200], 1, 'corps de la clé intact');
 });
+
+test('bord du détourage affiné au mi-niveau : débordement de 2 px corrigé, reflet rogné rendu', async () => {
+  const { refineMaskEdges } = await import('../src/analysis/surface-filter');
+  const [w, h] = [300, 160];
+  const g = new Uint8Array(w * h).fill(210);
+  for (let y = 40; y < 120; y++) for (let x = 50; x < 250; x++) g[y * w + x] = 90; // clé
+  // Masque de la gomme : déborde de 2 px en haut (halo), rogne 2 px en bas (reflet).
+  const m = new Uint8Array(w * h);
+  for (let y = 38; y < 118; y++) for (let x = 50; x < 250; x++) m[y * w + x] = 1;
+  const changed = refineMaskEdges(m, { data: g, width: w, height: h }, w, h);
+  assert.ok(changed > 0);
+  for (const x of [80, 150, 220]) {
+    assert.equal(m[39 * w + x], 0, `halo retiré en x=${x}`);
+    assert.equal(m[40 * w + x], 1, `haut de la clé gardé en x=${x}`);
+    assert.equal(m[119 * w + x], 1, `bas de la clé rendu en x=${x}`);
+    assert.equal(m[120 * w + x], 0, `fond sous la clé en x=${x}`);
+  }
+});
