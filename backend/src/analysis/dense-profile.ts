@@ -1,11 +1,11 @@
 /**
  * Profil dense de la lame : entre le cran de butée (X = 0) et la pointe (X = longueur), un repère parallèle à Y
- * (perpendiculaire à l'axe X, l'horizontale de la clé) tous les `step` px, de l'axe X (bas de la tête) au contour
- * des entailles. Toute la surface de la lame est couverte ; les hauteurs mesurées donnent les creux et leurs
+ * (perpendiculaire à l'axe X, l'horizontale de la clé) tous les `step` px, du bas du découpage de la clé au contour
+ * des entailles (bords affinés sur le pixel derrière). Les hauteurs restent mesurées depuis l'axe X. Toute la surface de la lame est couverte ; les hauteurs mesurées donnent les creux et leurs
  * statistiques (nombre, profondeur moyenne / médiane / min / max / écart-type, largeur, espacement, surface retirée).
  */
 import { Point } from './analysis.types';
-import { Segmentation, keyFrame, refineEdge } from './segmentation';
+import { Segmentation, keyFrame, refineEdge, refineEdgeBehind } from './segmentation';
 import { Gray } from './vision';
 
 export interface DenseRequest {
@@ -24,9 +24,10 @@ export interface DenseRequest {
 export interface DenseLine {
   /** Position le long de X depuis le cran (px). */
   x: number;
-  /** Pied du repère sur l'axe X et haut du repère sur le contour des entailles (px de la photo). */
+  /** Pied du repère sur le bas du découpage de la clé et haut sur le contour des entailles (px de la photo). */
   base: Point;
   top: Point;
+  /** Hauteur du contour des entailles au-dessus de l'axe X (sert au calcul des creux). */
   heightPx: number;
 }
 
@@ -104,19 +105,26 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
   const lines: DenseLine[] = [];
   for (let x = 0; x <= L + 1e-6; x += step) {
     const base: Point = [req.origin[0] + x * u[0], req.origin[1] + x * u[1]];
-    // Dernier point de métal en montant depuis l'axe X (le contour des entailles).
-    let last = -1;
+    // En montant depuis l'axe X : premier point de métal (bas du découpage) et dernier (contour des entailles).
+    let first = -1, last = -1;
     let seen = false;
     for (let t = 0; t <= reach; t += dt) {
       const p: Point = [base[0] + t * n[0], base[1] + t * n[1]];
-      if (inKey(p)) { last = t; seen = true; }
+      if (inKey(p)) { if (!seen) first = t; last = t; seen = true; }
       else if (seen && t - last > 6 * dt) break; // sortie nette du métal
     }
     if (last < 0) continue;
-    const rough: Point = [base[0] + last * n[0], base[1] + last * n[1]];
-    const top = refineEdge(gray, rough, n[0], n[1], 2 / scale + 1, 3 / scale + 2);
-    const height = (top[0] - base[0]) * n[0] + (top[1] - base[1]) * n[1];
-    lines.push({ x: r2(x), base: [r2(base[0]), r2(base[1])], top: [r2(top[0]), r2(top[1])], heightPx: r2(Math.max(0, height)) });
+    // Limites exactes de la clé : chaque bord du découpage est affiné sur la photo en comparant le pixel de métal
+    // au pixel « derrière » (hors du découpage), par le gradient de gris le long de Y.
+    const top = refineEdge(gray, [base[0] + last * n[0], base[1] + last * n[1]], n[0], n[1], 2 / scale + 1, 3 / scale + 2);
+    // Bas : l'ombre (ou le halo) gardée sous la clé est traversée — le vrai bord est le pic de gradient le plus haut
+    // dont la bande jusqu'au bas du découpage est lisse (ombre), sur au plus 35 % de la hauteur.
+    const low = refineEdgeBehind(gray, [base[0] + first * n[0], base[1] + first * n[1]], -n[0], -n[1], 2 / scale + 1, Math.max(8 / scale + 4, 0.35 * (last - first)));
+    const tOf = (q: Point) => (q[0] - base[0]) * n[0] + (q[1] - base[1]) * n[1];
+    const height = tOf(top);
+    // Le repère part du bas du découpage (pas de l'axe X) et s'arrête au contour des entailles.
+    const bottom: Point = tOf(low) >= 0 && tOf(low) < height ? low : [base[0] + Math.max(0, first) * n[0], base[1] + Math.max(0, first) * n[1]];
+    lines.push({ x: r2(x), base: [r2(bottom[0]), r2(bottom[1])], top: [r2(top[0]), r2(top[1])], heightPx: r2(Math.max(0, height)) });
   }
   if (lines.length < 10) return null;
 

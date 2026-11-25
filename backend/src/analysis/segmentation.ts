@@ -448,6 +448,48 @@ export function refineEdge(gray: Gray, p: Point, nx: number, ny: number, outward
   return [p[0] + bestT * nx, p[1] + bestT * ny];
 }
 
+/**
+ * Bord affiné en tenant compte d'une ombre ou d'un halo gardés dans le découpage : le long de la direction (nx, ny)
+ * orientée vers l’extérieur, on cherche les pics de gradient (≥ 12 % du plus fort, au moins 6 niveaux). On garde le pic le plus INTÉRIEUR
+ * dont la bande qui le sépare du bord du découpage (t = 0) est lisse (ombre, halo : peu de texture) ; une rainure ou un
+ * reflet du métal, eux, laissent le vrai bord dans cette bande, qui n'est donc pas lisse. Sans bande lisse : pic le plus fort.
+ */
+export function refineEdgeBehind(gray: Gray, p: Point, nx: number, ny: number, outward: number, inward: number): Point {
+  const ts: number[] = [], vs: number[] = [], gs: number[] = [];
+  for (let t = -inward; t <= outward; t += 0.5) {
+    const x = p[0] + t * nx, y = p[1] + t * ny;
+    if (x < 1 || y < 1 || x >= gray.width - 2 || y >= gray.height - 2) continue;
+    ts.push(t);
+    vs.push(sample(gray, x, y));
+    gs.push(Math.abs(sample(gray, x + 0.5 * nx, y + 0.5 * ny) - sample(gray, x - 0.5 * nx, y - 0.5 * ny)));
+  }
+  if (ts.length < 3) return p;
+  const gMax = Math.max(...gs);
+  if (gMax < 4) return p;
+  const peaks: number[] = [];
+  for (let i = 0; i < gs.length; i++) {
+    if (gs[i] < Math.max(6, 0.12 * gMax)) continue;
+    if ((i > 0 && gs[i - 1] > gs[i]) || (i < gs.length - 1 && gs[i + 1] > gs[i])) continue;
+    peaks.push(i);
+  }
+  const strongest = gs.indexOf(gMax);
+  const smoothFrom = (i: number) => {
+    // Bande entre le pic (exclu, ±1,5 px de transition) et le bord du découpage (t = 0) : écart-type des gris.
+    const band: number[] = [];
+    for (let j = i + 1; j < ts.length && ts[j] <= 0; j++) if (ts[j] - ts[i] > 1.5) band.push(vs[j]);
+    if (band.length < 3) return true; // pic au bord du découpage : rien derrière
+    const m = band.reduce((a, b) => a + b, 0) / band.length;
+    const sd = Math.sqrt(band.reduce((a, b) => a + (b - m) ** 2, 0) / band.length);
+    return sd <= Math.max(4, 0.12 * gMax);
+  };
+  // Du plus intérieur au plus extérieur : premier pic dont la bande vers le bord est lisse.
+  let best = strongest;
+  for (const i of [...peaks].sort((a, b) => ts[a] - ts[b])) {
+    if (smoothFrom(i)) { best = i; break; }
+  }
+  return [p[0] + ts[best] * nx, p[1] + ts[best] * ny];
+}
+
 export interface SnapResult {
   /** Repère [haut, bas] en pixels de la photo originale. */
   segment: [Point, Point];

@@ -61,3 +61,28 @@ test('profil dense : repères perpendiculaires à la clé (clé inclinée, n imp
   assert.ok(res);
   for (const l of res.lines) assert.ok(Math.abs(l.top[0] - l.base[0]) < 0.6, `repère x=${l.x} de travers`);
 });
+
+test('profil dense : repères arrêtés au découpage de la clé, pas à l’axe X', () => {
+  const { rgb, w, h } = keyPhoto([15, 20, 10, 25, 12]);
+  const seg = segment(maskOf(rgb, w, h), w, h);
+  // Axe X 40 px sous la clé (dos en y = 480).
+  const res = denseProfile(seg, rgbToGray(rgb, w, h), { origin: [620, 520], u: [1, 0], n: [0, -1], lengthPx: 800, stepPx: 5 });
+  assert.ok(res);
+  for (const l of res.lines.filter((l) => l.x > 20 && l.x < 700)) {
+    assert.ok(Math.abs(l.base[1] - 480) < 1.5, `pied du repère x=${l.x} en y=${l.base[1]} (480 attendu)`);
+  }
+  // Les profondeurs restent justes (hauteurs mesurées depuis l'axe X).
+  assert.equal(res.stats.count, 5);
+});
+
+test('profil dense : ombre gardée sous la lame traversée, pied du repère au vrai bord (rainure ignorée)', () => {
+  const { rgb, w, h } = keyPhoto([15, 20, 10, 25, 12]);
+  for (let y = 480; y < 505; y++) for (let x = 640; x < 1400; x++) rgb.fill(145, (y * w + x) * 3, (y * w + x) * 3 + 3); // ombre lisse (plus claire que le métal, plus sombre que le fond)
+  for (let y = 440; y < 446; y++) for (let x = 620; x < 1400; x++) rgb.fill(55, (y * w + x) * 3, (y * w + x) * 3 + 3); // rainure
+  const seg = segment(maskOf(rgb, w, h, 160), w, h); // découpage qui garde l'ombre
+  const res = denseProfile(seg, rgbToGray(rgb, w, h), { origin: [620, 520], u: [1, 0], n: [0, -1], lengthPx: 800, stepPx: 5 });
+  assert.ok(res);
+  const mid = res.lines.filter((l) => l.x > 60 && l.x < 700);
+  const off = mid.filter((l) => Math.abs(l.base[1] - 480) > 2);
+  assert.ok(off.length <= mid.length * 0.05, `${off.length}/${mid.length} pieds hors du vrai bord (ex. y=${off[0]?.base[1]})`);
+});
