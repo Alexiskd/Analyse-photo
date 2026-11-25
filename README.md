@@ -41,6 +41,14 @@ niveaux de gris, variance du Laplacien, médian 5×5, réduction INTER_AREA, Can
 | POST | `/api/images/:id/shadow` | `{ remove: boolean }` : retire (ou garde) l'ombre portée ; détourage recalculé |
 | GET | `/api/images/:id/bitting` | Code de taille : profondeur et niveau de chaque coupe (sans IA) |
 
+### Comparaison recto / verso
+
+Une clé plate a des entailles symétriques : la n-ième coupe a la même profondeur sur les deux faces.
+Dès que les deux faces portent des repères (avec une échelle en mm), la carte **Recto / verso** de l'onglet Repères
+apparie les repères par rang le long de X (depuis la butée), affiche la profondeur de chaque face et leur écart,
+et signale en orange tout écart au-delà de la tolérance (± 0,10 mm par défaut, modifiable) ou tout repère manquant
+sur une face. Seules les profondeurs sont affichées ; les positions X servent uniquement au tri (`frontend/src/lib/compare.ts`).
+
 ### Suppression automatique de l'arrière-plan (rembg)
 
 Dès qu'une photo est envoyée (`POST /api/images` ou `/api/measure`), l'arrière-plan est retiré

@@ -64,6 +64,8 @@ import { Viewer } from './components/Viewer';
 import { ImageSettings } from './components/ImageSettings';
 import { MeasureTable } from './components/MeasureTable';
 import { BittingCard } from './components/BittingCard';
+import { FaceCompareCard } from './components/FaceCompareCard';
+import { compareFaces } from './lib/compare';
 
 /** Carte « Code de taille » sous la visualisation : masquée (et plus lue automatiquement). */
 const SHOW_BITTING = false;
@@ -131,6 +133,8 @@ export default function App() {
   const [bittingError, setBittingError] = useState<string | null>(null);
   const [depthStep, setDepthStep] = useState<{ mm: number | null; fromCatalog: boolean }>({ mm: null, fromCatalog: false });
   const [identifyOpen, setIdentifyOpen] = useState(false);
+  /** Tolérance (mm) de la comparaison des profondeurs recto / verso. */
+  const [faceTolMm, setFaceTolMm] = useState(0.1);
   const [show3d, setShow3d] = useState(true);
   // Recto / verso : chaque face garde sa photo, sa calibration, ses repères et ses axes X,Y.
   const [faces, setFaces] = useState<Record<Face, FaceSnap> | null>(null);
@@ -1066,6 +1070,14 @@ export default function App() {
     ? `Échelle chiffrée : axes X,Y (clé de ${(Math.round(mmAxes.keyLengthMm * factor.x * 1000) / 1000).toLocaleString('fr-FR')}). X, écarts, longueurs chiffrés ; profondeurs en clair.`
     : 'Aucune échelle : bouton « Identifier » (cotes catalogue) ou « X,Y » (dimension saisie) pour obtenir les longueurs en mm.';
 
+  // Comparaison recto / verso : face affichée (état en cours) et autre face (état sauvegardé), toujours dans l'ordre recto puis verso.
+  const faceCompare = useMemo(() => {
+    if (!faces || !otherSnap) return null;
+    const cur = { annotations, axes: mmAxes };
+    const other = { annotations: otherSnap.annotations, axes: otherSnap.axes && otherSnap.axes.unit !== 'px' ? otherSnap.axes : null };
+    return face === 'recto' ? compareFaces(cur, other, faceTolMm) : compareFaces(other, cur, faceTolMm);
+  }, [faces, otherSnap, annotations, mmAxes, face, faceTolMm]);
+
   /** Lecture du code de taille sur la photo affichée, avec l'échelle des axes X,Y et le pas de profondeur. */
   const readBitting = async () => {
     if (!image) return;
@@ -1297,6 +1309,7 @@ export default function App() {
                   </Box>
                 )}
                 <MeasureTable annotations={annotations} realMm={markerMm} onRealMm={setMarkerLength} buteeReal={buteeReal} onButeeReal={changeButeeReal} onButeeAdjust={adjustButee} selected={selected} onSelect={setSelected} umPerPx={umPerPx} scaleSource={scaleSource} axes={mmAxes} />
+                {faceCompare && <FaceCompareCard compare={faceCompare} tolMm={faceTolMm} onTol={setFaceTolMm} />}
               </>
             )}
           </Box>
