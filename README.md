@@ -273,11 +273,11 @@ les deux champs sont liés par la distance cran → pointe mesurée en pixels (l
 
 ### Écarts réels entre repères → échelle recalculée
 
-Onglet Repères, colonne **Écart réel (mm)** : l'utilisateur saisit l'écart réel entre chaque repère et le précédent (le premier : avec la butée, X = 0), virgule ou point, validé par Entrée ou en quittant le champ. L'échelle est aussitôt recalculée par moindres carrés sur les écarts saisis — écart = distance perpendiculaire entre repères parallèles (le premier : avec la droite de la butée) (mm/px = Σ mm·px / Σ px²), puis les **profondeurs des crans**, positions X, écarts et longueurs suivent la nouvelle échelle (échelle uniforme : la perspective n'est plus utilisée).
+Onglet Repères, colonne **Écart réel (mm)** : l'utilisateur saisit l'écart réel entre chaque repère et le précédent (le premier : avec la butée, X = 0), virgule ou point, validé par Entrée ou en quittant le champ. L'échelle est aussitôt recalculée par moindres carrés sur les écarts saisis — écart du repère n = distance à la perpendiculaire du repère n − 1 (repère 0 = butée) (mm/px = Σ mm·px / Σ px²), puis les **profondeurs des crans**, positions X, écarts et longueurs suivent la nouvelle échelle (échelle uniforme : la perspective n'est plus utilisée).
 
 ### Repères créés par leurs écarts (fenêtre des axes X,Y)
 
-Les repères se tracent avec le bouton « Repère », ou se créent dans la fenêtre des axes X,Y, en même temps que la longueur cran de butée → pointe, l'échelle et le pas. Petit tableau d'**écarts (mm)** : « Butée → repère 1 », puis « Repère 1 → repère 2 », etc. (+ / − pour ajouter ou retirer une ligne). Un repère **Butée** (non numéroté, orange) est posé au cran de butée (X = 0) ; chaque écart crée le repère suivant le long de X, parallèle à Y, sur la largeur de lame. Le tableau sous la visionneuse a une colonne **Écart (mm)** : distance perpendiculaire entre repères parallèles (avec le précédent, le premier avec la butée).
+Les repères se tracent avec le bouton « Repère », ou se créent dans la fenêtre des axes X,Y, en même temps que la longueur cran de butée → pointe, l'échelle et le pas. Petit tableau d'**écarts (mm)** : « Butée → repère 1 », puis « Repère 1 → repère 2 », etc. (+ / − pour ajouter ou retirer une ligne). Un repère **Butée** (non numéroté, orange) est posé au cran de butée (X = 0) ; chaque écart crée le repère suivant le long de X, parallèle à Y, sur la largeur de lame. Le tableau sous la visionneuse a une colonne **Écart (mm)** : distance du repère n à la perpendiculaire du repère n − 1 (repère 0 = butée, affiché « 0 · Butée »).
 
 ### Code de taille (sans IA)
 

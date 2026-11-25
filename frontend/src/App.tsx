@@ -742,9 +742,9 @@ export default function App() {
     withBusy(async () => {
       try {
         const frame = axes?.frame ?? toBottomEdge(await api.keyFrame(image));
-        // Écart entre repères parallèles (px) : distance perpendiculaire au précédent (le premier : à la butée).
+        // Écart du repère n (px) : distance à la perpendiculaire du repère n − 1 (repère 0 = butée).
         const pairs = annotations
-          .map((a, i) => [gapPx(a, i === 0 ? null : annotations[i - 1], frame.origin), values[i] ?? null] as const)
+          .map((a, i) => [gapPx(a, i === 0 ? null : annotations[i - 1], frame.origin, frame.n), values[i] ?? null] as const)
           .filter((p): p is readonly [number, number] => p[1] !== null && p[1] > 0 && p[0] > 0);
         if (!pairs.length) return;
         let num = 0, den = 0;
