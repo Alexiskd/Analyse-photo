@@ -520,6 +520,19 @@ export default function App() {
     });
 
   /** Reconnaissance de l'ébauche par la base locale (signatures apprises), sans API. */
+  // Avis sur le retrait de l'ombre : enregistré dans cleservia, il corrige le perceptron d'ombre pour les photos suivantes.
+  const sendShadowFeedback = (verdict: 'ok' | 'ombre' | 'rogne') =>
+    image &&
+    withBusy(async () => {
+      try {
+        const r = await api.shadowFeedback(image, verdict);
+        const what = verdict === 'ok' ? 'confirmée' : verdict === 'ombre' ? 'ombre restée : la coupe sera plus franche' : 'clé rognée : la coupe sera plus prudente';
+        setInfo(`Avis enregistré (${what}) — modèle d’ombre : ${r.updates} mises à jour, base ${r.backend}.`);
+      } catch (e) {
+        setInfo(`Avis non enregistré : ${errorText(e)}`);
+      }
+    });
+
   const recognizeBlank = () =>
     image &&
     withBusy(async () => {
@@ -1094,6 +1107,14 @@ export default function App() {
         { label: 'Ébauche détourée recadrée (PNG)', icon: <KeyIcon />, onClick: exportBlankPng },
         { label: 'Reconnaître l’ébauche (base locale)', icon: <KeyIcon />, onClick: recognizeBlank },
         { label: 'Apprendre l’ébauche de cette clé…', icon: <KeyIcon />, onClick: learnThisBlank },
+      ],
+    },
+    {
+      title: 'Ombre (apprentissage)',
+      items: [
+        { label: 'Ombre bien retirée', icon: <ContentCutIcon />, onClick: () => sendShadowFeedback('ok') },
+        { label: 'Ombre restée sous la clé', icon: <ContentCutIcon />, onClick: () => sendShadowFeedback('ombre'), hint: 'Couper plus' },
+        { label: 'Clé rognée', icon: <ContentCutIcon />, onClick: () => sendShadowFeedback('rogne'), hint: 'Couper moins' },
       ],
     },
     {

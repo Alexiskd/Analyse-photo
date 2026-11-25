@@ -175,6 +175,10 @@ export const matchBlank = (img: ImageInfo) =>
 export const learnBlank = (img: ImageInfo, reference: string, brand?: string, face: 'recto' | 'verso' = 'recto') =>
   request<{ reference: string; samples: number }>('/api/blanks/learn', json({ imageId: img.id, reference, brand, face }));
 
+/** Avis sur l'ombre retirée d'une photo (apprentissage du perceptron d'ombre, base cleservia). */
+export const shadowFeedback = (img: ImageInfo, verdict: 'ok' | 'ombre' | 'rogne') =>
+  request<{ backend: string; updates: number; weights: number[] }>(`/api/learning/${img.id}/feedback`, json({ verdict }));
+
 /** Axe X collé à la clé : décalage le long de n (px) qui rend l'axe (origin, u) tangent au bas de la tête. */
 export const axisTangent = (id: string, origin: Point, u: Point, n: Point) =>
   request<{ offset: number }>(`/api/images/${id}/axis-tangent`, json({ origin, u, n }));

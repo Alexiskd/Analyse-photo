@@ -10,7 +10,8 @@ import { ScaleEnds, scaleFromEnds } from './scale-ends';
 import { KeyEnds, autoKeyEnds } from './key-ends';
 import { DenseProfile, DenseRequest, denseProfile } from './dense-profile';
 import { Palette, colorPalette } from './palette';
-import { removeBackground, rotateMask } from './background-removal';
+import { removeBackgroundDetailed, rotateMask } from './background-removal';
+import { learning } from './learning-store';
 import { GlobalStats } from './analysis.logic';
 import { ImageInfo, Point } from './analysis.types';
 
@@ -127,9 +128,24 @@ export class ImageStoreService {
   private startBackground(image: StoredImage) {
     const { rgb, width, height } = image;
     image.bgError = undefined;
-    image.pending = removeBackground(rgb, width, height)
-      .then((alpha) => {
+    image.pending = learning
+      .load()
+      .then(() => removeBackgroundDetailed(rgb, width, height, learning.weights()))
+      .then(({ alpha, shadow, thumbnail }) => {
         if (image.rgb === rgb) image.alpha = alpha;
+        // Paramètres et rendu de la photo dans cleservia ; le perceptron d'ombre apprend de cette image.
+        void learning.record(
+          {
+            id: image.id,
+            createdAt: new Date().toISOString(),
+            width,
+            height,
+            params: { version: image.version, weights: learning.weights(), features: shadow.features, columns: shadow.columns },
+            rendu: { sides: shadow.sides, removedPx: shadow.removedPx },
+            thumbnail,
+          },
+          shadow.delta,
+        );
       })
       .catch((e: Error) => {
         if (image.rgb === rgb) image.bgError = e.message;
