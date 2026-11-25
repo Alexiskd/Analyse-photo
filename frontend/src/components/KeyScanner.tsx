@@ -1,8 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
 interface Props {
-  /** Face scannée (texte du guide). */
-  face: 'recto' | 'verso';
   onCapture: (file: File) => void;
   /** Import depuis la galerie (ou appareil photo du système si la caméra intégrée est indisponible). */
   onGallery: () => void;
@@ -13,11 +11,11 @@ type Torch = MediaTrackCapabilities & { torch?: boolean };
 
 /**
  * Scanner de clé intégré : caméra arrière en plein écran (getUserMedia), cadre de visée horizontal pour placer la clé
- * (tête à gauche, dents en haut), lampe si le téléphone la propose, déclencheur. La photo est prise à la pleine
+ * (tête à gauche, dents en haut), lampe si le téléphone la propose, déclencheur. Une seule photo par clé, prise à la pleine
  * résolution de la caméra (JPEG) et envoyée comme une photo importée. Sans caméra accessible (HTTP, refus), le
  * scanner propose l'appareil photo / la galerie du système.
  */
-export function KeyScanner({ face, onCapture, onGallery, onClose }: Props) {
+export function KeyScanner({ onCapture, onGallery, onClose }: Props) {
   const video = useRef<HTMLVideoElement>(null);
   const stream = useRef<MediaStream | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -77,7 +75,7 @@ export function KeyScanner({ face, onCapture, onGallery, onClose }: Props) {
       (b) => {
         if (!b) return;
         const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-        onCapture(new File([b], `scan-${face}-${stamp}.jpg`, { type: 'image/jpeg' }));
+        onCapture(new File([b], `scan-cle-${stamp}.jpg`, { type: 'image/jpeg' }));
       },
       'image/jpeg',
       0.92,
@@ -110,7 +108,7 @@ export function KeyScanner({ face, onCapture, onGallery, onClose }: Props) {
         <button onClick={onClose} aria-label="Fermer" className="grid h-11 w-11 place-items-center rounded-full bg-white/15 text-2xl backdrop-blur active:scale-95">
           ×
         </button>
-        <div className="rounded-full bg-white/15 px-4 py-1.5 text-sm font-semibold backdrop-blur">Scanner le {face}</div>
+        <div className="rounded-full bg-white/15 px-4 py-1.5 text-sm font-semibold backdrop-blur">Scanner la clé</div>
         <button
           onClick={() => void toggleTorch()}
           disabled={!torchOk}

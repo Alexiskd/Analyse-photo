@@ -167,13 +167,10 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const canvasSize = useRef({ w: 0, h: 0 });
   const photoInput = useRef<HTMLInputElement>(null);
-  const versoInput = useRef<HTMLInputElement>(null);
-  // Recto ouvert seul : en attente du verso (les deux faces sont toujours analysées ensemble).
-  const [pendingRecto, setPendingRecto] = useState<File | null>(null);
   const cameraInput = useRef<HTMLInputElement>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   // Scanner de clé intégré (caméra de l'app) et feuilles du bas sur smartphone (outils, résultats).
-  const [scanner, setScanner] = useState<'recto' | 'verso' | null>(null);
+  const [scanner, setScanner] = useState(false);
   const [sheet, setSheet] = useState<'outils' | 'resultats' | null>(null);
   const [tab, setTab] = useState(0);
   const theme = useTheme();
@@ -362,7 +359,7 @@ export default function App() {
 
   // ---------- Actions (portage 1:1 de la v2.5) ----------
 
-  /** Ouvrir recto + verso depuis l'ordinateur. */
+  /** Ouvrir UNE photo de la clé depuis l'ordinateur (placée automatiquement : tête à gauche, dents en haut). */
   const openPhotos = () => photoInput.current?.click();
 
   /**
@@ -375,68 +372,31 @@ export default function App() {
     const img: LoadedImage = { ...uploaded, fileName: file.name };
     try {
       const kf = await api.keyFrame(img);
-      // n (vers les entailles) doit pointer vers le haut de l'écran : angle tel que R(angle)·n = (0, −1).
-      const angle = -Math.PI / 2 - Math.atan2(kf.n[1], kf.n[0]);
+      // Clé toujours placée comme sur le modèle du scan : TÊTE À GAUCHE, DENTS EN HAUT, sans que l'utilisateur la place.
+      // n (vers les entailles) pointe vers le haut de l'écran ; si la pointe tombe alors à gauche, la photo est
+      // affichée en miroir (une rotation seule ne peut pas changer ce sens). La photo elle-même n'est pas modifiée.
+      const ends = await api.autoKeyEnds(img).catch(() => null);
+      const angleFor = (flip: boolean) => {
+        const nx = flip ? -kf.n[0] : kf.n[0];
+        return -Math.PI / 2 - Math.atan2(kf.n[1], nx);
+      };
+      let flip = false;
+      let angle = angleFor(false);
+      if (ends) {
+        const d: Point = [ends.tip[0] - ends.butee[0], ends.tip[1] - ends.butee[1]];
+        // X écran de la direction tête → pointe : doit être positif (pointe à droite).
+        if (Math.cos(angle) * d[0] - Math.sin(angle) * d[1] < 0) {
+          flip = true;
+          angle = angleFor(true);
+        }
+      }
       const mx = (kf.xMin + kf.xMax) / 2, my = (kf.yMin + kf.yMax) / 2;
       const center: Point = [kf.origin[0] + mx * kf.u[0] + my * kf.n[0], kf.origin[1] + mx * kf.u[1] + my * kf.n[1]];
       const deg = Math.round(((((angle * 180) / Math.PI) % 360) + 540) % 360 - 180);
-      return { img: { ...img, place: { angle, scale: 1, center } }, angle: deg };
+      return { img: { ...img, place: { angle, scale: 1, center, flip } }, angle: deg };
     } catch {
       return { img, angle: null };
     }
-  };
-
-  /**
-   * Recto + verso ouverts ensemble : les deux photos sont analysées (détourage local,
-   * repère X,Y, rapport) et alignées dents au nord.
-   */
-  const openPair = (recto: File, verso: File) =>
-    withBusy(async () => {
-      setPendingRecto(null);
-      let r, v;
-      try {
-        // Recto et verso envoyés en même temps.
-        [r, v] = await Promise.all([uploadAligned(recto), uploadAligned(verso)]);
-      } catch (e) {
-        alert(errorText(e) || 'Image illisible');
-        return;
-      }
-      // Cran de butée et pointe placés automatiquement sur chaque face dès l'envoi.
-      const snap = async (img: LoadedImage): Promise<FaceSnap> => ({ image: img, calib: EMPTY_CALIBRATION, annotations: [], axes: await autoAxes(img) });
-      const both = { recto: await snap(r.img), verso: await snap(v.img) };
-      // Même taille de clé à l'écran : le zoom du verso est lié à l'échelle du recto (rapport des longueurs de clé).
-      // Les photos ne sont pas redimensionnées ; seul l'affichage s'adapte.
-      const lr = both.recto.axes?.frame.lengthPx, lv = both.verso.axes?.frame.lengthPx;
-      let scaleNote = '';
-      if (lr && lv && Math.abs(lr / lv - 1) > 0.005) {
-        const pl = placeOf(both.verso.image);
-        both.verso = { ...both.verso, image: { ...both.verso.image, place: { ...pl, scale: lr / lv } } };
-        scaleNote = ` Verso affiché à l'échelle du recto (zoom ×${(lr / lv).toFixed(3)}, photo inchangée).`;
-      }
-      setShowOriginal(false);
-      setShowCutout(true);
-      setBrightness(0);
-      setContrast(1);
-      setResults('');
-      setFaces(both);
-      setFace('recto');
-      await loadFace(both.recto);
-      const deg = (a: number | null) => (a === null ? 'clé introuvable, affichée telle quelle' : `affichée tournée de ${a}°`);
-      setInfo(`Recto (${recto.name}, ${deg(r.angle)}) et verso (${verso.name}, ${deg(v.angle)}) analysés : photos complètes, dents au nord, même échelle et zoom commun aux deux faces.${scaleNote}`);
-    });
-
-  /** Photo prise par le scanner : recto seul, ou verso apparié au recto en attente. */
-  const onScan = (file: File) => {
-    const f = scanner;
-    setScanner(null);
-    if (f === 'verso' && pendingRecto) void openPair(pendingRecto, file);
-    else void openPhoto(file);
-  };
-  /** Le scanner propose l'appareil photo du système quand la caméra intégrée est indisponible. */
-  const scanFallback = () => {
-    const f = scanner;
-    setScanner(null);
-    (f === 'verso' ? versoInput : cameraInput).current?.click();
   };
 
   const openPhoto = (file: File) =>
@@ -451,7 +411,6 @@ export default function App() {
         alert(errorText(e) || 'Image illisible');
         return;
       }
-      setPendingRecto(file);
       const img = { ...uploaded, fileName: file.name };
       setShowOriginal(false);
       // Fond retiré automatiquement à l'ouverture : la clé détourée est affichée d'office.
@@ -469,7 +428,7 @@ export default function App() {
       setAxes(null);
       setFaces(null);
       fit(img);
-      setInfo(`${file.name} — recto chargé, photo complète${angle === null ? '' : `, affichée dents au nord (tournée de ${angle}°)`}. Ajoutez le VERSO (bouton « Verso ») : les deux faces sont toujours analysées ensemble.`);
+      setInfo(`${file.name} — photo complète${angle === null ? '' : `, clé affichée comme au scan : tête à gauche, dents en haut (tournée de ${angle}°${img.place?.flip ? ', en miroir' : ''})`}.`);
       // Cran de butée et pointe placés automatiquement dès l'envoi (repère de la clé en pixels si impossible).
       await autoPlaceEnds(img);
       await runAnalyze(img, EMPTY_CALIBRATION, 0);
@@ -515,7 +474,6 @@ export default function App() {
   const applyIdentification = (res: IdentifyResult, recto: File, verso: File) =>
     withBusy(async () => {
       setIdentifyOpen(false);
-      setPendingRecto(null);
       // Même placement que pour une photo ouverte : cran de butée et pointe automatiques, échelle alignée sur l'image et
       // collée au bas de la tête ; l'échelle en mm du catalogue (si trouvée) est posée sur ces mêmes axes.
       const snap = async (f: Face, file: File): Promise<FaceSnap> => {
@@ -751,7 +709,7 @@ export default function App() {
     // Échelle en pixels : réalignée sur la nouvelle inclinaison de l'affichage.
     if (axes && axes.unit === 'px') {
       const a = axes;
-      void glueToKey(img, alignFrameToDisplay(a.frame, img.place.angle)).then((frame) => setAxes({ ...a, frame }));
+      void glueToKey(img, alignFrameToDisplay(a.frame, img.place.angle, img.place.flip)).then((frame) => setAxes({ ...a, frame }));
     }
     fit(img);
     setInfo('Affichage tourné de 90°. Photo, repères et axes inchangés.');
@@ -926,7 +884,7 @@ export default function App() {
   /** Axes X,Y en pixels de l'image (aucune dimension saisie) sur un repère cran de butée → pointe. */
   const pxAxesOf = async (frame: KeyFrame, img: LoadedImage | null = image): Promise<Axes> => {
     // Échelle alignée sur l'inclinaison de l'image affichée (X horizontal, Y vertical à l'écran) ; la photo ne tourne pas.
-    let f = img ? alignFrameToDisplay(frame, placeOf(img).angle) : frame;
+    let f = img ? alignFrameToDisplay(frame, placeOf(img).angle, placeOf(img).flip) : frame;
     if (img) f = await glueToKey(img, f);
     return { frame: f, keyLengthMm: Math.round(f.lengthPx), stepMm: 10, mmPerPx: 1, unit: 'px', pose: null };
   };
@@ -1045,8 +1003,7 @@ export default function App() {
         setMarkerMm([]);
         setAxes(session.axes);
         setFaces(null);
-        setPendingRecto(null);
-        setSelected(new Set());
+          setSelected(new Set());
         setShowOriginal(false);
         setBrightness(session.brightness);
         setContrast(session.contrast);
@@ -1120,7 +1077,7 @@ export default function App() {
   };
 
   const actions: Array<{ label: string; short: string; icon: ReactNode; onClick: () => unknown; primary?: boolean; always?: boolean }> = [
-    { label: 'Ouvrir recto + verso', short: 'Ouvrir', icon: <AddPhotoAlternateIcon />, onClick: openPhotos, primary: true, always: true },
+    { label: 'Ouvrir une photo', short: 'Ouvrir', icon: <AddPhotoAlternateIcon />, onClick: openPhotos, primary: true, always: true },
     { label: 'Tracer repère', short: 'Repère', icon: <LinearScaleIcon />, onClick: startAnnotation, primary: true },
     { label: 'X,Y : cran de butée → pointe', short: 'X,Y', icon: <AddIcon />, onClick: startScale },
     { label: 'Effacer repères', short: 'Effacer', icon: <DeleteSweepIcon />, onClick: clearAnnotations },
@@ -1134,7 +1091,7 @@ export default function App() {
       title: 'Session',
       items: [
         { label: 'Ouvrir depuis l’ordinateur', icon: <ComputerIcon />, onClick: () => photoInput.current?.click() },
-        { label: 'Scanner une clé (caméra)', icon: <CameraAltIcon />, onClick: () => setScanner('recto') },
+        { label: 'Scanner une clé (caméra)', icon: <CameraAltIcon />, onClick: () => setScanner(true) },
         { label: 'Appareil photo du téléphone', icon: <CameraAltIcon />, onClick: () => cameraInput.current?.click() },
         { label: 'Identifier la clé (recto / verso)', icon: <KeyIcon />, onClick: () => setIdentifyOpen(true) },
         { label: 'Catalogues d’ébauches (Silca, JMA…)', icon: <KeyIcon />, onClick: () => setCatalogOpen(true), hint: 'Extension navigateur, OCR, proxy' },
@@ -1295,7 +1252,7 @@ export default function App() {
             {mobile ? 'Analyse clé' : 'Analyse Photo clé plate'}
           </Typography>
           <Tooltip title="Scanner une clé">
-            <IconButton color="inherit" onClick={() => setScanner('recto')}>
+            <IconButton color="inherit" onClick={() => setScanner(true)}>
               <CameraAltIcon />
             </IconButton>
           </Tooltip>
@@ -1342,11 +1299,6 @@ export default function App() {
       </Box>
 
       <Box sx={{ px: 1, pt: 1, display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
-        {pendingRecto && !faces && (
-          <Button size="small" variant="contained" color="warning" startIcon={mobile ? <CameraAltIcon /> : <AddPhotoAlternateIcon />} onClick={() => (mobile ? setScanner('verso') : versoInput.current?.click())} disabled={busy} sx={{ borderRadius: 5, textTransform: 'none' }}>
-            {mobile ? 'Scanner le verso' : 'Ajouter le verso'}
-          </Button>
-        )}
         {faces && (
           <ToggleButtonGroup size="small" exclusive value={face} onChange={(_, v) => v && switchFace(v)} disabled={busy}>
             <ToggleButton value="recto" sx={{ py: 0.25, px: 1.5 }}>
@@ -1446,11 +1398,11 @@ export default function App() {
               </div>
               <h2 className="mb-1 text-lg font-bold text-slate-900">Scanner une clé</h2>
               <p className="mb-5 text-sm text-slate-500">Clé à plat sur un fond uni : détourage, butée, pointe et creux sont trouvés automatiquement.</p>
-              <button onClick={() => setScanner('recto')} className="mb-2 flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-sky-500 to-blue-700 py-3.5 text-base font-semibold text-white shadow-lg shadow-sky-500/30 active:scale-[0.98]">
+              <button onClick={() => setScanner(true)} className="mb-2 flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-sky-500 to-blue-700 py-3.5 text-base font-semibold text-white shadow-lg shadow-sky-500/30 active:scale-[0.98]">
                 <CameraAltIcon fontSize="small" /> Scanner la clé
               </button>
               <button onClick={openPhotos} className="w-full rounded-2xl bg-slate-100 py-3 text-sm font-semibold text-slate-700 active:scale-[0.98]">
-                Importer une photo (recto + verso)
+                Importer une photo
               </button>
             </div>
           </div>
@@ -1475,7 +1427,7 @@ export default function App() {
             results={annotations.length + (dense?.creux.length ?? 0)}
             onMenu={() => setDrawerOpen(true)}
             onTools={() => setSheet('outils')}
-            onScan={() => setScanner(pendingRecto && !faces ? 'verso' : 'recto')}
+            onScan={() => setScanner(true)}
             onResults={() => setSheet('resultats')}
             onFit={() => fit()}
           />
@@ -1511,7 +1463,7 @@ export default function App() {
           </SwipeableDrawer>
         </>
       )}
-      {scanner && <KeyScanner face={scanner} onCapture={onScan} onGallery={scanFallback} onClose={() => setScanner(null)} />}
+      {scanner && <KeyScanner onCapture={onScan} onGallery={scanFallback} onClose={() => setScanner(false)} />}
 
       <Drawer anchor="left" open={drawerOpen} onClose={() => setDrawerOpen(false)}>
         <Box sx={{ width: 300 }} role="presentation">
@@ -1595,25 +1547,12 @@ export default function App() {
         ref={photoInput}
         type="file"
         hidden
-        multiple
         accept=".jpg,.jpeg,.png,.bmp,.webp,image/*"
         onChange={(e) => {
-          // Deux photos : recto (1re) et verso (2e) analysés ensemble ; une seule : recto, puis « Ajouter le verso ».
-          const files: File[] = Array.from(e.target.files ?? []);
-          e.target.value = '';
-          if (files.length >= 2) void openPair(files[0], files[1]);
-          else if (files[0]) void openPhoto(files[0]);
-        }}
-      />
-      <input
-        ref={versoInput}
-        type="file"
-        hidden
-        accept=".jpg,.jpeg,.png,.bmp,.webp,image/*"
-        onChange={(e) => {
+          // Une seule photo par clé, placée automatiquement comme au scan (tête à gauche, dents en haut).
           const f = e.target.files?.[0];
           e.target.value = '';
-          if (f && pendingRecto) void openPair(pendingRecto, f);
+          if (f) void openPhoto(f);
         }}
       />
       <input

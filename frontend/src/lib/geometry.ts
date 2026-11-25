@@ -23,26 +23,29 @@ const rot = (angle: number, [x, y]: Point): Point => {
   return [x * c - y * s, x * s + y * c];
 };
 
-/** Vue qui montre toute la photo (tournée de `angle`), centrée dans le cadre. */
-export function fitView(imgW: number, imgH: number, cw: number, ch: number, angle = 0): View {
+/** Miroir horizontal (x → −x), appliqué avant la rotation d'affichage. */
+const mir = (flip: boolean | undefined, [x, y]: Point): Point => (flip ? [-x, y] : [x, y]);
+
+/** Vue qui montre toute la photo (tournée de `angle`, en miroir si `flip`), centrée dans le cadre. */
+export function fitView(imgW: number, imgH: number, cw: number, ch: number, angle = 0, flip = false): View {
   cw = Math.max(100, cw);
   ch = Math.max(100, ch);
   const c = Math.abs(Math.cos(angle)), sn = Math.abs(Math.sin(angle));
   const bw = imgW * c + imgH * sn, bh = imgW * sn + imgH * c;
   const base = Math.min((cw - 20) / bw, (ch - 20) / bh);
-  const [mx, my] = rot(angle, [imgW / 2, imgH / 2]);
-  return { base, zoom: 1, angle, offset: [cw / 2 - base * mx, ch / 2 - base * my] };
+  const [mx, my] = rot(angle, mir(flip, [imgW / 2, imgH / 2]));
+  return { base, zoom: 1, angle, flip, offset: [cw / 2 - base * mx, ch / 2 - base * my] };
 }
 
 export const scaleOf = (v: View) => v.base * v.zoom;
 export const toScreen = (v: View, p: Point): Point => {
-  const [x, y] = rot(v.angle ?? 0, p);
+  const [x, y] = rot(v.angle ?? 0, mir(v.flip, p));
   const s = scaleOf(v);
   return [v.offset[0] + x * s, v.offset[1] + y * s];
 };
 export const toImage = (v: View, x: number, y: number): Point => {
   const s = scaleOf(v);
-  return rot(-(v.angle ?? 0), [(x - v.offset[0]) / s, (y - v.offset[1]) / s]);
+  return mir(v.flip, rot(-(v.angle ?? 0), [(x - v.offset[0]) / s, (y - v.offset[1]) / s]));
 };
 
 /** Placement par défaut : photo telle quelle, centrée sur son milieu. */
@@ -56,15 +59,15 @@ export const placeOf = (img: { width: number; height: number; place?: Placement 
 export function placed(v: View, pl?: Placement | null): View {
   if (!pl) return v;
   const s = scaleOf(v) * pl.scale;
-  const [cx, cy] = rot(pl.angle, pl.center);
-  return { base: v.base * pl.scale, zoom: v.zoom, angle: pl.angle, offset: [v.offset[0] - s * cx, v.offset[1] - s * cy] };
+  const [cx, cy] = rot(pl.angle, mir(pl.flip, pl.center));
+  return { base: v.base * pl.scale, zoom: v.zoom, angle: pl.angle, flip: pl.flip, offset: [v.offset[0] - s * cx, v.offset[1] - s * cy] };
 }
 
 /** Vue commune qui montre toute la photo `img` (avec son placement), centrée. */
 export function fitPlaced(img: { width: number; height: number; place?: Placement }, cw: number, ch: number): View {
   const pl = placeOf(img);
-  const eff = fitView(img.width, img.height, cw, ch, pl.angle);
-  const [cx, cy] = rot(pl.angle, pl.center);
+  const eff = fitView(img.width, img.height, cw, ch, pl.angle, pl.flip);
+  const [cx, cy] = rot(pl.angle, mir(pl.flip, pl.center));
   return { base: eff.base / pl.scale, zoom: 1, offset: [eff.offset[0] + eff.base * cx, eff.offset[1] + eff.base * cy] };
 }
 
@@ -130,11 +133,12 @@ export function bottomOnXAxis(seg: Annotation, f: KeyFrame): Annotation {
  * verticale (vers le haut), pour le placement d'affichage `angle` (la photo n'est pas tournée). L'origine (cran de
  * butée sur le bas de la tête) est gardée ; la longueur suit la projection de la pointe sur le nouvel axe X.
  */
-export function alignFrameToDisplay(f: KeyFrame, angle: number): KeyFrame {
+export function alignFrameToDisplay(f: KeyFrame, angle: number, flip = false): KeyFrame {
   const c = Math.cos(angle), s = Math.sin(angle);
-  // Écran = R(angle)·photo : X écran (1, 0) et Y écran vers le haut (0, −1), ramenés dans la photo par R(−angle).
-  const u: Point = [c, -s];
-  const n: Point = [-s, -c];
+  // Écran = R(angle)·M·photo (M : miroir éventuel) : X écran (1, 0) et Y écran vers le haut (0, −1), ramenés dans la
+  // photo par M·R(−angle).
+  const u: Point = mir(flip, [c, -s]);
+  const n: Point = mir(flip, [-s, -c]);
   const lu = Math.hypot(f.u[0], f.u[1]) || 1, ln = Math.hypot(f.n[0], f.n[1]) || 1;
   const fu: Point = [f.u[0] / lu, f.u[1] / lu], fn: Point = [f.n[0] / ln, f.n[1] / ln];
   const at = (x: number, y: number): Point => [f.origin[0] + x * fu[0] + y * fn[0], f.origin[1] + x * fu[1] + y * fn[1]];

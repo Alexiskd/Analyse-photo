@@ -123,6 +123,8 @@ export interface View {
   offset: Point;
   /** Rotation d'affichage (radians, sens horaire à l'écran). La photo n'est jamais tournée elle-même. */
   angle?: number;
+  /** Miroir horizontal d'affichage (appliqué avant la rotation) : clé toujours tête à gauche, dents en haut. */
+  flip?: boolean;
 }
 
 /**
@@ -134,6 +136,8 @@ export interface Placement {
   angle: number;
   scale: number;
   center: Point;
+  /** Photo affichée en miroir (la photo elle-même n'est pas modifiée). */
+  flip?: boolean;
 }
 
 export const EMPTY_CALIBRATION: Calibration = {
