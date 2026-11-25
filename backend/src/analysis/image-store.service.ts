@@ -36,11 +36,11 @@ interface StoredImage {
   gray?: Gray;
   stats?: GlobalStats;
   seg?: Segmentation;
-  /** Masque alpha du Canva Background Remover, aux dimensions de la photo. */
+  /** Masque alpha rembg, aux dimensions de la photo. */
   alpha?: Uint8Array;
-  /** Détourage Canva en cours (lancé à l'envoi, sans bloquer l'affichage de la photo). */
+  /** Détourage rembg en cours (lancé à l'envoi, sans bloquer l'affichage de la photo). */
   pending?: Promise<void>;
-  /** Erreur du détourage Canva (affichée à la place du détourage). */
+  /** Erreur du détourage rembg (affichée à la place du détourage). */
   bgError?: string;
   palette?: Palette;
   /**
@@ -114,14 +114,14 @@ export class ImageStoreService {
     // Nouvelle photo : nouvelle équation, chiffrée dans un jeton JWE (24 h).
     image.factorsToken = encryptJwt({ img: image.id, ...randomQuadratic(), iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 86400 });
     this.images.set(image.id, image);
-    // Arrière-plan retiré par Canva en arrière-plan : la réponse part tout de suite (photo affichée),
+    // Arrière-plan retiré par rembg en arrière-plan : la réponse part tout de suite (photo affichée),
     // les routes qui ont besoin du détourage attendent ready().
     this.startBackground(image);
     this.evict();
     return this.info(image);
   }
 
-  /** Lance le Canva Background Remover sur la version courante de la photo. */
+  /** Lance rembg sur la version courante de la photo. */
   private startBackground(image: StoredImage) {
     const { rgb, width, height } = image;
     image.bgError = undefined;
@@ -131,14 +131,14 @@ export class ImageStoreService {
       })
       .catch((e: Error) => {
         if (image.rgb === rgb) image.bgError = e.message;
-        console.warn(`[canva] détourage impossible : ${e.message}`);
+        console.warn(`[rembg] détourage impossible : ${e.message}`);
       })
       .finally(() => {
         if (image.rgb === rgb) image.pending = undefined;
       });
   }
 
-  /** Attend la fin du détourage Canva de la photo (s'il est en cours). */
+  /** Attend la fin du détourage rembg de la photo (s'il est en cours). */
   async ready(id: string): Promise<void> {
     const image = this.images.get(id);
     while (image?.pending) await image.pending;
@@ -157,7 +157,7 @@ export class ImageStoreService {
       width: image.width,
       height: image.height,
       version: image.version,
-      background: image.alpha ? 'removed-canva' : image.pending ? 'pending' : 'error',
+      background: image.alpha ? 'removed-ai' : image.pending ? 'pending' : 'error',
       backgroundError: image.bgError,
       factorsToken: image.factorsToken,
     };
@@ -208,7 +208,7 @@ export class ImageStoreService {
       : pipeline.jpeg({ quality: 92, chromaSubsampling: '4:4:4' }).toBuffer();
   }
 
-  /** Préchauffage : détourage calculé dès que Canva a répondu. */
+  /** Préchauffage : détourage calculé dès que rembg a répondu. */
   warm(id: string): void {
     void this.ready(id).then(() => {
       try {
@@ -245,7 +245,7 @@ export class ImageStoreService {
     const image = this.get(id);
     if (!image.alpha) {
       throw new UnprocessableEntityException(
-        image.pending ? 'Détourage Canva en cours : réessayez dans un instant.' : `Détourage Canva impossible : ${image.bgError ?? 'aucun masque'}`,
+        image.pending ? 'Détourage en cours : réessayez dans un instant.' : `Détourage impossible : ${image.bgError ?? 'aucun masque'}`,
       );
     }
     image.seg ??= segment(image.alpha, image.width, image.height);
@@ -259,7 +259,7 @@ export class ImageStoreService {
     return image.palette;
   }
 
-  /** Échelle cran de butée (ou tête) → pointe, accrochée au détourage Canva. */
+  /** Échelle cran de butée (ou tête) → pointe, accrochée au détourage. */
   scaleEnds(id: string, head: Point, tip: Point, start: 'tete' | 'butee' = 'tete'): ScaleEnds | null {
     const res = scaleFromEnds(this.segmentation(id), head, tip, null, start);
     if (res) res.engine = 'detourage';
@@ -273,7 +273,7 @@ export class ImageStoreService {
     if (!crop && this.encodedOf(image).cutout) return this.encodedOf(image).cutout!;
     const version = image.version;
     const seg = this.segmentation(id);
-    // Détourage Canva : masque de travail agrandi.
+    // Détourage rembg : masque de travail agrandi.
     const alpha = await sharp(Buffer.from(alphaMask(seg)), { raw: { width: seg.width, height: seg.height, channels: 1 } })
       .resize(image.width, image.height, { fit: 'fill', kernel: 'linear' })
       .extractChannel(0) // sharp renvoie sinon 3 canaux : le masque alpha doit n'en avoir qu'un

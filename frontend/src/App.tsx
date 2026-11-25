@@ -193,13 +193,13 @@ export default function App() {
     setCutout(null);
     if (!image || !showCutout || !bitmap) return;
     let cancelled = false;
-    setInfo('Détourage de la clé par Canva…');
+    setInfo('Détourage de la clé (rembg)…');
     // Masque léger du serveur posé sur la photo déjà chargée (pas de PNG détouré de toute la photo).
     composeCutout(bitmap, api.maskUrl(image))
       .then((bmp) => {
         if (cancelled) return;
         setCutout(bmp);
-        setInfo('Clé détourée : arrière-plan retiré par Canva (Background Remover).');
+        setInfo('Clé détourée : arrière-plan retiré automatiquement (rembg).');
       })
       .catch((e) => !cancelled && setInfo(errorText(e)));
     return () => {
@@ -300,7 +300,7 @@ export default function App() {
   };
 
   /**
-   * Recto + verso ouverts ensemble : les deux photos sont analysées (détourage Canva,
+   * Recto + verso ouverts ensemble : les deux photos sont analysées (détourage rembg,
    * repère X,Y, rapport) et alignées dents au nord.
    */
   const openPair = (recto: File, verso: File) =>

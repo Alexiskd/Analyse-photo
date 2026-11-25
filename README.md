@@ -40,21 +40,20 @@ niveaux de gris, variance du Laplacien, médian 5×5, réduction INTER_AREA, Can
 | GET | `/api/images/:id/palette` | Palette couleur clé / fond (pour information) |
 | GET | `/api/images/:id/bitting` | Code de taille : profondeur et niveau de chaque coupe (sans IA) |
 
-### Canva Background Remover (API Canva Connect)
+### Suppression de l'arrière-plan (rembg)
 
-Si un jeton Canva est configuré, l'arrière-plan est retiré en priorité par le **Background Remover de Canva**
-(`POST /v1/asset-uploads` puis `POST /v1/image-transformations` avec `background_removal`). C'est le **seul** moteur de détourage.
+Le fond est retiré par [rembg](https://github.com/danielgatis/rembg) (open source, licence MIT, comme remove.bg),
+lancé en serveur HTTP dans un service séparé (`rembg/Dockerfile`). C'est le **seul** moteur de détourage.
 
-| Variable | Rôle |
-|---|---|
-| `CANVA_CLIENT_ID`, `CANVA_CLIENT_SECRET` | Intégration créée sur canva.dev (droits `asset:read`, `asset:write`) |
-| `CANVA_REFRESH_TOKEN` | Obtenu une fois via `GET /api/canva/connect` (la page de retour l'affiche) ; jeton d'accès renouvelé tout seul |
-| `CANVA_ACCESS_TOKEN` | Alternative ponctuelle (valable 4 h) |
-| `CANVA_REDIRECT_URI` | Adresse de retour déclarée sur canva.dev (défaut : `<origine>/api/canva/callback`) |
-| `CANVA_MAX_EDGE`, `CANVA_TIMEOUT_MS`, `CANVA_POLL_MS` | Côté max envoyé (1 200 px), délai total (60 s), intervalle d'interrogation (300 ms) |
+Sur Render : nouveau **Web Service** Docker sur ce dépôt, **Root Directory = `rembg`** (offre gratuite possible avec
+`u2netp`), puis sur le service principal `REMBG_URL` = adresse de ce service (ex. `https://analyse-photo-rembg.onrender.com`).
 
-Limites : compte Canva Pro / Teams (crédits IA consommés à chaque photo), 20 transformations par minute,
-API en aperçu (« preview ») réservée aux intégrations privées. `GET /api/canva/status` indique si Canva est actif.
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `REMBG_URL` | — | Adresse du service rembg (obligatoire) |
+| `REMBG_MODEL` | `u2netp` | Modèle (`u2netp` pour 512 Mo de RAM, `isnet-general-use` pour la qualité, ~1 Go) |
+| `REMBG_MAX_EDGE` | `1024` | Côté le plus long de la photo envoyée (le masque est agrandi ensuite) |
+| `REMBG_TIMEOUT_MS` | `90000` | Délai maximal (réveil du service gratuit compris) |
 
 ### Comparaison recto / verso
 
@@ -68,10 +67,10 @@ sur une face. Seules les profondeurs sont affichées ; les positions X servent u
 
 - Le navigateur réduit la photo à 2 000 px de côté et la recompresse en JPEG (qualité 0,88) avant l'envoi (`frontend/src/lib/photo.ts`) ;
   le serveur garde la même taille (`MAX_IMAGE_EDGE`, 2 000 par défaut).
-- `POST /api/images` répond **sans attendre Canva** : la photo s'affiche tout de suite ; le détourage Canva tourne en arrière-plan
-  (`ImageInfo.background` vaut `pending`, puis `removed-canva` ou `error` avec `backgroundError`).
+- `POST /api/images` répond **sans attendre rembg** : la photo s'affiche tout de suite ; le détourage tourne en arrière-plan
+  (`ImageInfo.background` vaut `pending`, puis `removed-ai` ou `error` avec `backgroundError`).
   Les routes `/api/images/:id/...` qui ont besoin du détourage attendent sa fin ; la photo elle-même (`GET /api/images/:id`) non.
-- Canva reçoit une copie de 1 200 px (`CANVA_MAX_EDGE`, la taille de travail du détourage) ; ses jobs sont interrogés toutes les 300 ms.
+- rembg reçoit une copie de 1 024 px en JPEG 85 (`REMBG_MAX_EDGE`).
 
 ### Visionneuse rapide
 
@@ -103,13 +102,13 @@ Les outils agissent sur la face active (cadre bleu). On change de face avec la p
 
 ### Contour de la clé et repères accrochés
 
-Le fond est retiré **uniquement par le Canva Background Remover** : aucun filtre local (gomme de fond, texture,
-palette, moteur d'ombre, « supprimer une texture »). Le masque Canva est réduit à la taille de travail (1 200 px) ;
+Le fond est retiré **uniquement par rembg** : aucun filtre local (gomme de fond, texture,
+palette, moteur d'ombre, « supprimer une texture »). Le masque rembg est réduit à la taille de travail (1 200 px) ;
 les objets assez grands qui ne touchent pas le bord de la photo sont gardés, puis l'axe de la lame et son dos
-rectiligne (RANSAC) sont calculés (`backend/src/analysis/segmentation.ts`). Sans Canva (non connecté, quota,
-aucune clé trouvée), l'erreur Canva est affichée à la place du détourage.
+rectiligne (RANSAC) sont calculés (`backend/src/analysis/segmentation.ts`). Sans rembg (non configuré, injoignable,
+aucune clé trouvée), l'erreur est affichée à la place du détourage.
 
-`GET /api/images/:id/palette` renvoie toujours 6 teintes de clé et 3 de fond (k-moyennes) du détourage Canva, pour information.
+`GET /api/images/:id/palette` renvoie toujours 6 teintes de clé et 3 de fond (k-moyennes) du détourage, pour information.
 
 **Axe X** : il est toujours posé sur le **bord bas de la clé à l'écran**, parallèle à la clé, quel que soit le côté des entailles. Il est dessiné dans le plan de l'image ; la perspective sert aux mesures, plus au tracé.
 
@@ -254,7 +253,7 @@ Les repères se tracent avec le bouton « Repère », ou se créent dans la fen�
 
 ### Performances
 
-- Détourage Canva lancé **dès l'envoi**, sans retarder l'affichage de la photo ; le détourage (objets, axe) est préparé dès que Canva répond.
+- Détourage rembg lancé **dès l'envoi**, sans retarder l'affichage de la photo ; le détourage (objets, axe) est préparé dès que rembg répond.
 - Le navigateur reçoit un **masque** (`GET /api/images/:id/mask`, PNG de quelques Ko à la taille de travail) et le pose lui-même sur la photo, au lieu d'un PNG détouré de toute la photo (~1 Mo). `GET :id/cutout` reste pour l'export.
 - Morphologie (dilatation / érosion) en O(n) quel que soit le rayon ; réduction d'échelle sans copie des canaux.
 

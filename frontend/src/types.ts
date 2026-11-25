@@ -6,9 +6,9 @@ export interface ImageInfo {
   width: number;
   height: number;
   version: number;
-  /** Arrière-plan retiré par Canva : fait (removed-canva), en cours (pending) ou en échec (error). */
-  background?: 'removed-canva' | 'pending' | 'error';
-  /** Message d'erreur du détourage Canva. */
+  /** Arrière-plan retiré par rembg : fait (removed-ai), en cours (pending) ou en échec (error). */
+  background?: 'removed-ai' | 'pending' | 'error';
+  /** Message d'erreur du détourage. */
   backgroundError?: string;
   /** Jeton JWT chiffré (JWE) des clés de la photo : équation du second degré dont les racines sont les facteurs X / Y. */
   factorsToken?: string;

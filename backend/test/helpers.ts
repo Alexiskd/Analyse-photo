@@ -1,6 +1,6 @@
 /**
- * Aides de test : masque « type Canva » d'une photo synthétique (clé plus sombre que le fond clair)
- * et faux serveur Canva Connect (import, background_removal, PNG transparent).
+ * Aides de test : masque « type rembg » d'une photo synthétique (clé plus sombre que le fond clair)
+ * et faux serveur rembg (POST /api/remove → masque PNG en niveaux de gris).
  */
 import { rgbToGray } from '../src/analysis/vision';
 
@@ -12,40 +12,21 @@ export function maskOf(rgb: Uint8Array, w: number, h: number, threshold = 140): 
   return a;
 }
 
-/** Remplace fetch par un faux Canva : le PNG renvoyé a pour alpha maskOf() de la photo importée. */
-export async function fakeCanvaFetch(threshold = 140): Promise<() => void> {
+/** Remplace fetch par un faux rembg : le masque renvoyé est maskOf() de la photo reçue. */
+export async function fakeRembgFetch(threshold = 140): Promise<() => void> {
   const sharp = (await import('sharp')).default;
   const original = globalThis.fetch;
-  const uploads = new Map<string, Buffer>();
-  let n = 0;
-  const json = (b: unknown) => new Response(JSON.stringify(b), { status: 200, headers: { 'content-type': 'application/json' } });
   globalThis.fetch = (async (input: string | URL, init: RequestInit = {}) => {
-    const url = String(input);
-    if (url.endsWith('/asset-uploads')) {
-      const id = `A${++n}`;
-      uploads.set(id, Buffer.from(init.body as Uint8Array));
-      return json({ job: { id: `up-${id}`, status: 'success', asset: { id } } });
-    }
-    if (url.endsWith('/image-transformations')) {
-      const { asset_id } = JSON.parse(String(init.body));
-      return json({ job: { status: 'success', result: { asset: { id: `${asset_id}-bg` }, url: `https://cdn.canva.test/${asset_id}.png` } } });
-    }
-    const m = /cdn\.canva\.test\/(A\d+)\.png$/.exec(url);
-    if (m) {
-      const { data, info } = await sharp(uploads.get(m[1])!).removeAlpha().raw().toBuffer({ resolveWithObject: true });
-      const rgb = new Uint8Array(data.buffer, data.byteOffset, data.length);
-      const alpha = maskOf(rgb, info.width, info.height, threshold);
-      const png = await sharp(data, { raw: { width: info.width, height: info.height, channels: 3 } })
-        .joinChannel(Buffer.from(alpha), { raw: { width: info.width, height: info.height, channels: 1 } })
-        .png()
-        .toBuffer();
-      return new Response(new Uint8Array(png));
-    }
-    return new Response('{}', { status: 404 });
+    if (!String(input).endsWith('/api/remove')) return new Response('', { status: 404 });
+    const file = (init.body as FormData).get('file') as Blob;
+    const { data, info } = await sharp(Buffer.from(await file.arrayBuffer())).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    const mask = maskOf(new Uint8Array(data.buffer, data.byteOffset, data.length), info.width, info.height, threshold);
+    const png = await sharp(Buffer.from(mask), { raw: { width: info.width, height: info.height, channels: 1 } }).png().toBuffer();
+    return new Response(new Uint8Array(png));
   }) as typeof fetch;
-  process.env.CANVA_ACCESS_TOKEN = 'test';
+  process.env.REMBG_URL = 'http://rembg.test';
   return () => {
     globalThis.fetch = original;
-    delete process.env.CANVA_ACCESS_TOKEN;
+    delete process.env.REMBG_URL;
   };
 }

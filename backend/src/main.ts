@@ -9,7 +9,7 @@ async function bootstrap() {
   app.enableCors({ exposedHeaders: ['x-ap-encrypted'] });
   // Captures d'écran des fiches catalogue (OCR) envoyées en data URL.
   app.useBodyParser('json', { limit: '15mb' });
-  // Routes d'une photo (/api/images/:id/...) : attendent la fin du détourage Canva lancé à l'envoi.
+  // Routes d'une photo (/api/images/:id/...) : attendent la fin du détourage rembg lancé à l'envoi.
   // La photo elle-même (GET /api/images/:id) part sans attendre.
   const store = app.get(ImageStoreService);
   app.use('/api/images/:id', (req: { params: { id: string }; path: string }, _res: unknown, next: (e?: unknown) => void) => {
