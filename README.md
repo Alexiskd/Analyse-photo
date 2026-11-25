@@ -229,7 +229,13 @@ de la tête de la clé.
   Les deux bouts sont affinés sur la photo en analysant le pixel derrière le bord (gradient de gris) ; en bas, une ombre
   ou un halo gardés dans le découpage sont traversés (`refineEdgeBehind` : pic de gradient le plus intérieur dont la bande
   jusqu'au découpage est lisse ; une rainure du métal ne trompe pas). Les hauteurs (creux) restent mesurées depuis l'axe X.
-- Creux : suites de repères sous la hauteur nominale (90e centile) − max(2 px, 4 %), fermées des deux côtés ; fond = minimum.
+- **Haut des repères par fusion de méthodes** : médiane de (1) dernier pixel du découpage, (2) transition de gris la plus forte
+  autour du bord, (3) passage au mi-niveau métal / fond ; une méthode à plus de 3 px du découpage est écartée.
+- **Repères lissés (dé-crénelage)** : hauteurs filtrées (médiane ± 2 px puis moyenne 1-2-1) ; le haut de chaque repère est
+  replacé sur la courbe lissée. La médiane garde les flancs et le fond des creux.
+- **Creux par proéminence** : minimum local sous la nominale − max(2 px, 4 % de la lame), dont la remontée de part et d'autre
+  dépasse 6 % de la hauteur de lame, fermé des deux côtés (épaulement et biseau écartés) ; minima à moins de 30 % de la
+  hauteur de lame fusionnés. Deux coupes qui se touchent restent deux creux ; le grain du contour n'en crée pas.
 - Statistiques : nombre de creux, profondeur moyenne / médiane / min / max / écart-type, largeur moyenne, espacement moyen,
   hauteur de lame, hauteur moyenne, surface retirée (et % de la lame).
 - Interface : repères dessinés en jaune transparent, fonds de creux numérotés avec leur profondeur ; carte « Profil dense »
