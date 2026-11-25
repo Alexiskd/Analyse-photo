@@ -271,9 +271,9 @@ les deux champs sont liés par la distance cran → pointe mesurée en pixels (l
 - Un repère est **toujours parallèle à l'axe Y** : tracé à la main, le second point est projeté sur l'axe Y passant par le premier ; accroché au contour, il est redressé autour de son milieu. Si l'axe Y change (nouvelles axes X,Y), les repères existants sont redressés.
 - Onglet Repères : **↑ +1 mm / ↑ −1 mm** allongent ou raccourcissent par le haut (Y croissant), **↓ +1 mm / ↓ −1 mm** par le bas, selon l'échelle des axes (mm/px). S'applique aux repères sélectionnés, sinon au dernier ; longueur minimale 0,1 mm.
 
-### Longueurs réelles des repères → échelle recalculée
+### Écarts réels entre repères → échelle recalculée
 
-Onglet Repères, colonne **Longueur réelle (mm)** : l'utilisateur saisit sa propre longueur pour chaque repère (virgule ou point, validée par Entrée ou en quittant le champ). L'échelle est aussitôt recalculée par moindres carrés sur tous les repères saisis (mm/px = Σ mm·px / Σ px²), puis les **profondeurs des crans**, positions X et longueurs suivent la nouvelle échelle (échelle uniforme : la perspective n'est plus utilisée). Le message donne l'écart maximal entre saisie et mesure quand plusieurs repères sont saisis.
+Onglet Repères, colonne **Écart réel (mm)** : l'utilisateur saisit l'écart réel entre chaque repère et le précédent (le premier : avec la butée, X = 0), virgule ou point, validé par Entrée ou en quittant le champ. L'échelle est aussitôt recalculée par moindres carrés sur les écarts saisis, mesurés le long de X (mm/px = Σ mm·px / Σ px²), puis les **profondeurs des crans**, positions X, écarts et longueurs suivent la nouvelle échelle (échelle uniforme : la perspective n'est plus utilisée).
 
 ### Repères créés par leurs écarts (fenêtre des axes X,Y)
 

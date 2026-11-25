@@ -94,7 +94,7 @@ export default function App() {
   const [bitmap, setBitmap] = useState<ImageBitmap | null>(null);
   const [calib, setCalib] = useState<Calibration>(EMPTY_CALIBRATION);
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
-  /** Longueur réelle saisie par l'utilisateur pour chaque repère (mm), même indice que annotations ; null = non saisie. */
+  /** Écart réel saisi par l'utilisateur entre chaque repère et le précédent (le premier : la butée), en mm ; null = non saisi. */
   const [markerMm, setMarkerMm] = useState<Array<number | null>>([]);
   const [mode, setMode] = useState<Mode>('pan');
   const [annotationStart, setAnnotationStart] = useState<Point | null>(null);
@@ -732,41 +732,46 @@ export default function App() {
   };
 
   /**
-   * Échelle recalculée à partir des longueurs réelles saisies pour les repères : mm/px par moindres carrés
-   * (Σ mm·px / Σ px²). Les profondeurs des crans, positions X et longueurs suivent la nouvelle échelle.
+   * Échelle recalculée à partir des écarts réels saisis entre repères : écart mesuré en px le long de X
+   * (repère précédent, ou butée X = 0 pour le premier), mm/px par moindres carrés (Σ mm·px / Σ px²).
+   * Les profondeurs des crans, positions X, écarts et longueurs suivent la nouvelle échelle.
    */
   const recalibrateFromMarkers = (values: Array<number | null>) =>
     image &&
     withBusy(async () => {
-      const pairs = annotations
-        .map((a, i) => [dist(a[0], a[1]), values[i] ?? null] as const)
-        .filter((p): p is readonly [number, number] => p[1] !== null && p[1] > 0 && p[0] > 0);
-      if (!pairs.length) return;
-      let num = 0, den = 0;
-      for (const [px, mm] of pairs) { num += mm * px; den += px * px; }
-      const mmPerPx = num / den;
       try {
         const frame = axes?.frame ?? toBottomEdge(await api.keyFrame(image));
+        const lu = Math.hypot(frame.u[0], frame.u[1]) || 1;
+        // Position X (px) d'un repère : son milieu projeté sur l'axe X depuis l'origine (cran de butée).
+        const xPx = ([a, b]: Annotation) =>
+          (((a[0] + b[0]) / 2 - frame.origin[0]) * frame.u[0] + ((a[1] + b[1]) / 2 - frame.origin[1]) * frame.u[1]) / lu;
+        const pairs = annotations
+          .map((a, i) => [Math.abs(xPx(a) - (i === 0 ? 0 : xPx(annotations[i - 1]))), values[i] ?? null] as const)
+          .filter((p): p is readonly [number, number] => p[1] !== null && p[1] > 0 && p[0] > 0);
+        if (!pairs.length) return;
+        let num = 0, den = 0;
+        for (const [px, mm] of pairs) { num += mm * px; den += px * px; }
+        const mmPerPx = num / den;
         const stepMm = axes && axes.unit !== 'px' ? axes.stepMm : 1;
         // Échelle uniforme issue des repères : la perspective estimée avec l'ancienne échelle n'est plus utilisée.
         setAxes({ frame, keyLengthMm: Math.round(frame.lengthPx * mmPerPx * 100) / 100, stepMm, mmPerPx, pose: null, unit: 'mm', fromMarkers: pairs.length });
         const worst = Math.max(...pairs.map(([px, mm]) => Math.abs(px * mmPerPx - mm)));
         setInfo(
-          `Échelle recalculée sur ${pairs.length} repère(s) saisi(s) : ${mmPerPx.toFixed(5)} mm/px (${(mmPerPx * 1000).toFixed(2)} µm/px). ` +
-            (pairs.length > 1 ? `Écart max. entre saisie et mesure : ${worst.toFixed(3).replace('.', ',')} mm. ` : '') +
-            'Profondeurs des crans, positions X et longueurs recalculées.',
+          `Échelle recalculée sur ${pairs.length} écart(s) réel(s) saisi(s) : ${mmPerPx.toFixed(5)} mm/px (${(mmPerPx * 1000).toFixed(2)} µm/px). ` +
+            (pairs.length > 1 ? `Différence max. entre écart saisi et mesuré : ${worst.toFixed(3).replace('.', ',')} mm. ` : '') +
+            'Profondeurs des crans, positions X, écarts et longueurs recalculés.',
         );
       } catch (e) {
         setInfo(errorText(e));
       }
     });
 
-  /** Longueur réelle d'un repère saisie (mm) ou effacée (null) : l'échelle est recalculée aussitôt. */
+  /** Écart réel d'un repère (avec le précédent ou la butée) saisi (mm) ou effacé (null) : l'échelle est recalculée aussitôt. */
   const setMarkerLength = (i: number, mm: number | null) => {
     const next = annotations.map((_, k) => (k === i ? mm : markerMm[k] ?? null));
     setMarkerMm(next);
     if (next.some((v) => v !== null)) void recalibrateFromMarkers(next);
-    else setInfo('Longueur saisie effacée : échelle inchangée (posez les axes X,Y pour la refaire).');
+    else setInfo('Écart saisi effacé : échelle inchangée (posez les axes X,Y pour la refaire).');
   };
 
   /**
@@ -1010,7 +1015,7 @@ export default function App() {
   const umPerPx = mmAxes ? mmAxes.mmPerPx * 1000 : null;
   const toMm = useMemo(() => (mmAxes?.pose ? makeImageToModel(mmAxes.pose) : null), [mmAxes?.pose]);
   const scaleSource = mmAxes?.fromMarkers
-    ? `Échelle : longueurs saisies de ${mmAxes.fromMarkers} repère(s) — ${umPerPx!.toFixed(2)} µm/px.`
+    ? `Échelle : écarts réels saisis (${mmAxes.fromMarkers}) — ${umPerPx!.toFixed(2)} µm/px.`
     : mmAxes
     ? `Échelle : axes X,Y (clé de ${mmAxes.keyLengthMm} mm)` +
       (mmAxes.pose ? ` — perspective : caméra à ${mmAxes.pose.distanceMm} mm, inclinée de ${mmAxes.pose.tiltDeg}°.` : ` — ${umPerPx!.toFixed(1)} µm/px, indicative.`)
@@ -1371,7 +1376,7 @@ interface FaceSnap {
   calib: Calibration;
   annotations: Annotation[];
   axes: Axes | null;
-  /** Longueurs réelles saisies (mm) des repères. */
+  /** Écarts réels saisis (mm) des repères. */
   markerMm?: Array<number | null>;
 }
 

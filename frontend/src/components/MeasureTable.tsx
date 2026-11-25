@@ -6,9 +6,9 @@ import { depthMm, mm3, positionMm } from '../lib/depth';
 
 interface Props {
   annotations: Annotation[];
-  /** Longueurs réelles saisies (mm), même indice que annotations. */
+  /** Écarts réels saisis (mm) avec le repère précédent (le premier : la butée), même indice que annotations. */
   realMm?: Array<number | null>;
-  /** Saisie (ou effacement : null) de la longueur réelle d'un repère ; l'échelle est recalculée. */
+  /** Saisie (ou effacement : null) de l'écart réel d'un repère ; l'échelle est recalculée. */
   onRealMm?: (i: number, mm: number | null) => void;
   selected: Set<number>;
   onSelect: (s: Set<number>) => void;
@@ -51,7 +51,7 @@ export function MeasureTable({ annotations, realMm, onRealMm, selected, onSelect
             <TableCell align="center">Écart (mm)</TableCell>
             <TableCell align="center">Profondeur (mm)</TableCell>
             <TableCell align="center">Longueur (mm)</TableCell>
-            {onRealMm && <TableCell align="center">Longueur réelle (mm)</TableCell>}
+            {onRealMm && <TableCell align="center">Écart réel (mm)</TableCell>}
           </TableRow>
         </TableHead>
         <TableBody>
