@@ -204,25 +204,39 @@ export function localBackgroundModel(R: Uint8Array, G: Uint8Array, B: Uint8Array
 
 /** Morphologie carrée (rayon r), séparable : dilatation (max) ou érosion (min). */
 export function morph(src: Uint8Array, w: number, h: number, r: number, dilate: boolean): Uint8Array {
+  // Élément carré séparable, fenêtre glissante (compte des 1) : O(n) quel que soit r.
+  // Hors image : 0 en dilatation, 1 en érosion.
   const tmp = new Uint8Array(w * h);
   const out = new Uint8Array(w * h);
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    let v = dilate ? 0 : 1;
-    for (let k = -r; k <= r; k++) {
-      const xx = x + k;
-      const s = xx < 0 || xx >= w ? (dilate ? 0 : 1) : src[y * w + xx];
-      v = dilate ? v | s : v & s;
+  const win = 2 * r + 1;
+  const oob = dilate ? 0 : 1;
+  // Lignes.
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    let cnt = 0;
+    for (let k = -r; k <= r; k++) cnt += k < 0 || k >= w ? oob : src[row + k] ? 1 : 0;
+    for (let x = 0; x < w; x++) {
+      tmp[row + x] = dilate ? (cnt > 0 ? 1 : 0) : cnt === win ? 1 : 0;
+      const o = x - r, i = x + r + 1;
+      cnt -= o < 0 ? oob : src[row + o] ? 1 : 0;
+      cnt += i >= w ? oob : src[row + i] ? 1 : 0;
     }
-    tmp[y * w + x] = v;
   }
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    let v = dilate ? 0 : 1;
-    for (let k = -r; k <= r; k++) {
-      const yy = y + k;
-      const s = yy < 0 || yy >= h ? (dilate ? 0 : 1) : tmp[yy * w + x];
-      v = dilate ? v | s : v & s;
-    }
-    out[y * w + x] = v;
+  // Colonnes (compteurs par colonne, parcours ligne par ligne : accès mémoire contigus).
+  const cnt = new Int32Array(w);
+  for (let k = -r; k <= r; k++) {
+    if (k < 0 || k >= h) { if (oob) for (let x = 0; x < w; x++) cnt[x]++; }
+    else { const row = k * w; for (let x = 0; x < w; x++) cnt[x] += tmp[row + x]; }
+  }
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    if (dilate) for (let x = 0; x < w; x++) out[row + x] = cnt[x] > 0 ? 1 : 0;
+    else for (let x = 0; x < w; x++) out[row + x] = cnt[x] === win ? 1 : 0;
+    const o = y - r, i = y + r + 1;
+    if (o < 0) { if (oob) for (let x = 0; x < w; x++) cnt[x]--; }
+    else { const ro = o * w; for (let x = 0; x < w; x++) cnt[x] -= tmp[ro + x]; }
+    if (i >= h) { if (oob) for (let x = 0; x < w; x++) cnt[x]++; }
+    else { const ri = i * w; for (let x = 0; x < w; x++) cnt[x] += tmp[ri + x]; }
   }
   return out;
 }

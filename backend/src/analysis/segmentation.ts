@@ -2,11 +2,11 @@
  * Détourage de la clé (suppression du fond) et accrochage des repères au contour, sans IA.
  * Le fond (papier, table) est modélisé localement ; tout ce qui s'en écarte nettement est du métal.
  */
-import { Gray, canny, medianBlur5, resizeArea, rgbToGray, sobel } from './vision';
+import { Gray, canny, medianBlur5, resizeArea, resizeAreaStrided, rgbToGray, sobel } from './vision';
 import { Point } from './analysis.types';
-import { eraseBackground } from './bg-eraser';
+import { EraserResult, eraseBackground, morph } from './bg-eraser';
 import { fuseFilters, FilterReport } from './filters';
-import { textureFeatures } from './texture';
+import { TextureFeatures, textureFeatures } from './texture';
 import { textureRemovalMask } from './texture-filter';
 
 export interface Component {
@@ -58,40 +58,32 @@ export interface SegmentOptions {
   aiMask?: Uint8Array | null;
   /** Textures à supprimer : points choisis par l'utilisateur (coordonnées de la photo). */
   removeTextures?: Array<[number, number]>;
+  /** Calculs de travail déjà faits pour cette photo (réutilisés : pas de nouveau calcul du fond). */
+  work?: Work;
+}
+
+/** Image de travail : échelle, niveaux de gris, canaux R, G, B et gomme de fond (calculés une fois par photo). */
+export interface Work {
+  scale: number;
+  gray: Gray;
+  channels: [Uint8Array, Uint8Array, Uint8Array];
+  er: EraserResult;
+  /** Descripteurs de texture (calcul paresseux ; gardés seulement pour la photo en cours, ~17 Mo). */
+  features?: TextureFeatures;
+}
+
+/** Calculs de travail d'une photo : réduction à WORK_EDGE, canaux et gomme de fond. */
+export function prepareWork(rgb: Uint8Array, width: number, height: number): Work {
+  const scale = Math.min(1, WORK_EDGE / Math.max(width, height));
+  const gray = resizeArea(grayOf(rgb, width, height), scale);
+  const channels = workChannels(rgb, width, height, scale);
+  return { scale, gray, channels, er: eraseBackground(channels, gray) };
 }
 
 const WORK_EDGE = 1200;
 const EDGE_LOW = 40;
 const EDGE_HIGH = 100;
 const grayOf = rgbToGray;
-
-/** Dilatation (max) ou érosion (min) carrée de rayon r, séparable. */
-function morph(src: Uint8Array, w: number, h: number, r: number, dilate: boolean): Uint8Array {
-  const tmp = new Uint8Array(w * h);
-  const out = new Uint8Array(w * h);
-  const pick = dilate ? (a: number, b: number) => (a | b) : (a: number, b: number) => (a & b);
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      let v = dilate ? 0 : 1;
-      for (let k = -r; k <= r; k++) {
-        const xx = x + k;
-        v = pick(v, xx < 0 || xx >= w ? (dilate ? 0 : 1) : src[y * w + xx]);
-      }
-      tmp[y * w + x] = v;
-    }
-  }
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      let v = dilate ? 0 : 1;
-      for (let k = -r; k <= r; k++) {
-        const yy = y + k;
-        v = pick(v, yy < 0 || yy >= h ? (dilate ? 0 : 1) : tmp[yy * w + x]);
-      }
-      out[y * w + x] = v;
-    }
-  }
-  return out;
-}
 
 /** Étiquetage des composantes connexes (8-connexité) des pixels où mask === value. */
 function label(mask: Uint8Array, w: number, h: number, value: number, eight: boolean): { labels: Int32Array; areas: number[]; touchesBorder: boolean[] } {
@@ -132,22 +124,23 @@ function label(mask: Uint8Array, w: number, h: number, value: number, eight: boo
 }
 
 export function segment(rgb: Uint8Array, width: number, height: number, opts: SegmentOptions = {}): Segmentation {
-  const scale = Math.min(1, WORK_EDGE / Math.max(width, height));
+  const work = opts.work ?? prepareWork(rgb, width, height);
+  const { scale, gray: grayWork, channels } = work;
+  // Copie du masque de la gomme : les étapes suivantes peuvent le modifier, la gomme mise en cache reste intacte.
+  const er = { ...work.er, mask: work.er.mask.slice() };
+  const getFeatures = () => (work.features ??= textureFeatures(channels, grayWork, work.er.bgAt));
   // Gomme de fond locale (bg-eraser.ts) : modèle couleur du fond + teinte, reflets et texture du métal ;
   // l'ombre portée lisse est classée en fond. Le moteur d'ombre retire ensuite une ombre à bord net restante.
-  const grayWork = resizeArea(grayOf(rgb, width, height), scale);
-  const channels = workChannels(rgb, width, height, scale);
-  const er = eraseBackground(channels, grayWork);
   // Trois filtres (filters.ts) : IA (si un masque IA est fourni), texture et palette, appris sur l'objet
   // métal de référence ; les autres objets de la photo sont écartés ; bord exact de la gomme.
-  const fusion = fuseFilters(channels, grayWork, er.bgAt, er.mask, opts.aiMask ?? null, opts.removeShadow === false);
+  const fusion = fuseFilters(channels, grayWork, er.bgAt, er.mask, opts.aiMask ?? null, opts.removeShadow === false, getFeatures);
   const tex = fusion.texture;
   let mask = fusion.mask;
   // Filtre « supprimer une texture » : pixels de même texture que les points choisis retirés du détourage.
   let removedTexturePx = 0;
   if (opts.removeTextures?.length) {
     const picks = opts.removeTextures.map(([x, y]) => [x * scale, y * scale] as [number, number]);
-    const rm = textureRemovalMask(textureFeatures(channels, grayWork, er.bgAt), grayWork.width, grayWork.height, picks);
+    const rm = textureRemovalMask(getFeatures(), grayWork.width, grayWork.height, picks);
     mask = mask.slice();
     for (let i = 0; i < mask.length; i++) if (mask[i] && rm[i]) { mask[i] = 0; removedTexturePx++; }
   }
@@ -455,11 +448,7 @@ function peelCastShadow(mask: Uint8Array, rgb: Uint8Array, width: number, height
 
 /** Canaux R, G, B de la photo à la taille de travail. */
 export function workChannels(rgb: Uint8Array, width: number, height: number, scale: number): [Uint8Array, Uint8Array, Uint8Array] {
-  const chan = (c: number) => {
-    const d = new Uint8Array(width * height);
-    for (let i = 0; i < d.length; i++) d[i] = rgb[i * 3 + c];
-    return resizeArea({ data: d, width, height }, scale).data;
-  };
+  const chan = (c: number) => resizeAreaStrided(rgb, width, height, 3, c, scale).data;
   return [chan(0), chan(1), chan(2)];
 }
 

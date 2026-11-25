@@ -42,6 +42,8 @@ export const rotateImage = (id: string, clockwise: boolean) =>
 export const detectCoin = (id: string) => request<DetectCoinResult>(`/api/images/${id}/detect-coin`, json({}));
 
 export const cutoutUrl = (img: ImageInfo) => `/api/images/${img.id}/cutout?v=${img.version}`;
+/** Masque du détourage (PNG de quelques Ko), posé sur la photo par le navigateur. */
+export const maskUrl = (img: ImageInfo) => `/api/images/${img.id}/mask?v=${img.version}`;
 
 export const keyFrame = (img: ImageInfo) => request<KeyFrame>(`/api/images/${img.id}/key-frame?v=${img.version}`);
 
