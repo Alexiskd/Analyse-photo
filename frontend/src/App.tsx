@@ -52,7 +52,7 @@ import ComputerIcon from '@mui/icons-material/Computer';
 import FormatColorResetIcon from '@mui/icons-material/FormatColorReset';
 import RestartAltIcon from '@mui/icons-material/RestartAlt';
 import * as api from './lib/api';
-import { alongY, buteeMarker, dist, extendAlongY, fitPlaced, markersFromGaps, originAt, parallelToY, placeOf, toBottomEdge, yDir } from './lib/geometry';
+import { alongY, buteeHeightPx, buteeMarker, dist, extendAlongY, fitPlaced, markersFromGaps, originAt, parallelToY, placeOf, toBottomEdge, yDir } from './lib/geometry';
 import { buildReport, buildSession, download, readSession, renderAnnotated } from './lib/files';
 import { shrinkPhoto } from './lib/photo';
 import { composeCutout } from './lib/cutout';
@@ -96,6 +96,8 @@ export default function App() {
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   /** Écart réel saisi par l'utilisateur entre chaque repère et le précédent (le premier : la butée), en mm ; null = non saisi. */
   const [markerMm, setMarkerMm] = useState<Array<number | null>>([]);
+  /** Hauteur réelle de la butée saisie (masquée, chiffrée × facteur Y) : fixe l'échelle de l'axe Y. */
+  const [buteeReal, setButeeReal] = useState<number | null>(null);
   const [mode, setMode] = useState<Mode>('pan');
   const [annotationStart, setAnnotationStart] = useState<Point | null>(null);
   const [brightness, setBrightness] = useState(0);
@@ -681,6 +683,7 @@ export default function App() {
       const gapsMm = gapsEnc.map((g) => g / factor.x);
       setLastAxesInput({ keyLengthMm, stepMm });
       setLastGaps(gapsMm);
+      setButeeReal(null);
       try {
         // Axes posés cran de butée → pointe s'ils viennent d'être placés, sinon axes existants, sinon repère automatique.
         const frame = scaleFrame ?? axes?.frame ?? toBottomEdge(await api.keyFrame(image));
@@ -773,7 +776,8 @@ export default function App() {
         const mmPerPx = num / den;
         const stepMm = axes && axes.unit !== 'px' ? axes.stepMm : 1;
         // Échelle uniforme issue des repères : la perspective estimée avec l'ancienne échelle n'est plus utilisée.
-        setAxes({ frame, keyLengthMm: Math.round(frame.lengthPx * mmPerPx * 100) / 100, stepMm, mmPerPx, pose: null, unit: 'mm', fromMarkers: pairs.length });
+        // Axe X fixé par les écarts réels ; l'échelle Y (hauteur de la butée) et la hauteur du repère Butée sont gardées.
+        setAxes({ frame, keyLengthMm: Math.round(frame.lengthPx * mmPerPx * 100) / 100, stepMm, mmPerPx, pose: null, unit: 'mm', fromMarkers: pairs.length, mmPerPxY: axes?.mmPerPxY, buteeHeightPx: axes?.buteeHeightPx });
         const worst = Math.max(...pairs.map(([px, mm]) => Math.abs(px * mmPerPx - mm)));
         setInfo(
           `Échelle recalculée (chiffrée) sur ${pairs.length} écart(s) réel(s) saisi(s). ` +
@@ -784,6 +788,24 @@ export default function App() {
         setInfo(errorText(e));
       }
     });
+
+  /** Hauteur (px) du repère Butée : modifiée par l'utilisateur, sinon hauteur de la clé au cran de butée. */
+  const buteeHeight = (a: Axes) => a.buteeHeightPx ?? buteeHeightPx(a.frame, a.mmPerPx);
+
+  /** Hauteur réelle de la butée saisie (chiffrée) : l'échelle de l'axe Y = hauteur réelle ÷ hauteur du repère Butée. */
+  const changeButeeReal = (enc: number | null) => {
+    if (!axes || axes.unit === 'px') return setInfo('Posez d’abord les axes X,Y.');
+    setButeeReal(enc);
+    setAxes({ ...axes, mmPerPxY: enc === null ? undefined : enc / factor.y / buteeHeight(axes) });
+    setInfo(enc === null ? 'Hauteur de la butée effacée : axe Y à l’échelle de l’axe X.' : 'Axe Y fixé par la hauteur de la butée (saisie chiffrée) : profondeurs recalculées.');
+  };
+
+  /** Allonge (+1) ou raccourcit (−1) le repère Butée de 2 % ; l'échelle Y suit si la hauteur réelle est saisie. */
+  const adjustButee = (dir: 1 | -1) => {
+    if (!axes || axes.unit === 'px') return;
+    const h = Math.max(2, buteeHeight(axes) * (1 + 0.02 * dir));
+    setAxes({ ...axes, buteeHeightPx: h, mmPerPxY: buteeReal === null ? axes.mmPerPxY : buteeReal / factor.y / h });
+  };
 
   /** Écart réel d'un repère (avec le précédent ou la butée) saisi (mm) ou effacé (null) : l'échelle est recalculée aussitôt. */
   const setMarkerLength = (i: number, mm: number | null) => {
@@ -802,8 +824,10 @@ export default function App() {
     if (!mmAxes) return setInfo('Échelle inconnue : posez d’abord les axes X,Y (cran de butée → pointe) en mm.');
     const n = yDir(mmAxes.frame);
     const targets = selected.size ? selected : new Set([annotations.length - 1]);
-    const px = deltaMm / mmAxes.mmPerPx;
-    const minPx = 0.1 / mmAxes.mmPerPx;
+    // Le long de Y : échelle de l'axe Y (hauteur de la butée), sinon celle des axes.
+    const yScale = mmAxes.mmPerPxY ?? mmAxes.mmPerPx;
+    const px = deltaMm / yScale;
+    const minPx = 0.1 / yScale;
     setAnnotations(annotations.map((a, i) => (targets.has(i) ? extendAlongY(a, n, end, px, minPx) : a)));
     const nb = targets.size;
     setInfo(`${nb === 1 ? 'Repère' : `${nb} repères`} ${deltaMm > 0 ? 'allongé' : 'raccourci'}${nb > 1 ? 's' : ''} de ${Math.abs(deltaMm).toLocaleString('fr-FR')} mm vers le ${end}.`);
@@ -1174,7 +1198,7 @@ export default function App() {
             annotations={annotations}
             annotationStart={annotationStart}
             axes={axes}
-            butee={mmAxes ? buteeMarker(mmAxes.frame, mmAxes.mmPerPx) : null}
+            butee={mmAxes ? buteeMarker(mmAxes.frame, mmAxes.mmPerPx, mmAxes.buteeHeightPx) : null}
             factorX={factor.x}
             aiAxis={axes?.frame.u ?? null}
             onImageClick={onImageClick}
@@ -1197,7 +1221,7 @@ export default function App() {
             annotations={otherSnap.annotations}
             annotationStart={null}
             axes={otherSnap.axes}
-            butee={otherSnap.axes && otherSnap.axes.unit !== 'px' ? buteeMarker(otherSnap.axes.frame, otherSnap.axes.mmPerPx) : null}
+            butee={otherSnap.axes && otherSnap.axes.unit !== 'px' ? buteeMarker(otherSnap.axes.frame, otherSnap.axes.mmPerPx, otherSnap.axes.buteeHeightPx) : null}
             factorX={otherFactor.x}
             onImageClick={() => undefined}
             compact={mobile}
@@ -1272,7 +1296,7 @@ export default function App() {
                     </ButtonGroup>
                   </Box>
                 )}
-                <MeasureTable annotations={annotations} realMm={markerMm} onRealMm={setMarkerLength} selected={selected} onSelect={setSelected} umPerPx={umPerPx} scaleSource={scaleSource} axes={mmAxes} factor={factor} />
+                <MeasureTable annotations={annotations} realMm={markerMm} onRealMm={setMarkerLength} buteeReal={buteeReal} onButeeReal={changeButeeReal} onButeeAdjust={adjustButee} selected={selected} onSelect={setSelected} umPerPx={umPerPx} scaleSource={scaleSource} axes={mmAxes} />
               </>
             )}
           </Box>

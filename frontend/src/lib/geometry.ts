@@ -130,10 +130,11 @@ function markerHeightPx(f: KeyFrame, mmPerPx: number): number {
   return f.yMax > f.yMin && f.yMax - f.yMin > 1 ? f.yMax - f.yMin : 5 / mmPerPx;
 }
 
-/** Repère « Butée » : au cran de butée (X = 0), parallèle à Y, du bas de la clé sur la largeur de lame. */
-export function buteeMarker(f: KeyFrame, mmPerPx: number): Annotation {
+/** Repère « Butée » : au cran de butée (X = 0), parallèle à Y, du bas de la clé sur sa hauteur (ou heightPx). */
+export const buteeHeightPx = (f: KeyFrame, mmPerPx: number) => markerHeightPx(f, mmPerPx);
+export function buteeMarker(f: KeyFrame, mmPerPx: number, heightPx?: number): Annotation {
   const n = yDir(f);
-  const hgt = markerHeightPx(f, mmPerPx);
+  const hgt = heightPx && heightPx > 0 ? heightPx : markerHeightPx(f, mmPerPx);
   const a: Point = [f.origin[0] + f.yMin * n[0], f.origin[1] + f.yMin * n[1]];
   return [a, [a[0] + hgt * n[0], a[1] + hgt * n[1]]];
 }

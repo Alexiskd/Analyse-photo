@@ -266,6 +266,13 @@ les deux champs sont liés par la distance cran → pointe mesurée en pixels (l
 - Recto / verso : l'autre face est calibrée avec le même rapport de longueur de clé. **Repères → Déplacer l'origine des axes**
   fait glisser le croisement le long de X. Les axes sont enregistrés dans la session et dans le rapport JSON (`axes_xy`).
 
+### Butée ajustable, dimensions réelles masquées, profondeurs seules affichées
+
+- Le repère **0 · Butée** prend la hauteur de la clé au cran de butée ; boutons **− / +** (tableau) pour le raccourcir ou l'allonger de 2 %.
+- Les dimensions réelles se saisissent **masquées comme un mot de passe** : hauteur réelle de la butée (ligne Butée) et écarts réels (lignes des repères), chiffrées (÷ facteur Y ou X avant calcul).
+- **Axe X** fixé par les écarts réels (moindres carrés) ; **axe Y** fixé par la hauteur réelle de la butée (hauteur ÷ hauteur du repère Butée, `mmPerPxY`). Les ±1 mm des repères suivent l'échelle Y.
+- Seules les **profondeurs** des repères placés sont affichées (tableau : Repère, Profondeur, saisie masquée ; photo : « n · profondeur ») ; plus de valeurs sur les graduations.
+
 ### Facteurs X / Y chiffrés (JWT / JWE) : racines d'une équation du second degré
 
 Chaque photo ouverte reçoit des **clés** a, b, c tirées au hasard (entiers, Δ = b² − 4ac > 0 : deux racines réelles distinctes). Elles ne quittent le serveur que dans un **JWT entièrement chiffré** (JWE compact, `alg: dir`, `enc: A256GCM`, clé = SHA-256 de `JWT_SECRET`, validité 24 h), renvoyé dans `factorsToken` de la photo. Le navigateur envoie ce jeton à `POST /api/factors/resolve`, qui le déchiffre et renvoie les **facteurs** : |(−b + √Δ) / 2a| pour l'**échelle X** (position X, écart, graduations X), |(−b − √Δ) / 2a| pour l'**échelle Y** (longueur). Jeton altéré ou expiré : refusé.
