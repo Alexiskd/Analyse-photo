@@ -16,7 +16,12 @@ export type KeyKind = 'taillee' | 'ebauche';
 
 /** Caractéristiques « clé taillée / ébauche » (profil dense) et poids de départ du perceptron logistique. */
 export const KIND_FEATURES = ['biais', 'creux (÷ 10)', 'creux le plus profond / hauteur de lame', 'surface retirée (%)', 'écart-type des profondeurs / hauteur de lame'];
-export const KIND_PRIOR = [-1, 8, 10, 0.2, 2];
+export const KIND_PRIOR = [-3, 20, 6, 0.2, 2];
+/**
+ * Seuil « clé taillée » : au moins 2 creux. Sur certaines ébauches le cran de butée (mal placé) ressort comme un creux :
+ * 1 creux ou moins = ébauche.
+ */
+export const MIN_CREUX_TAILLEE = 2;
 
 export interface KindInput {
   creux: number;
@@ -125,7 +130,7 @@ class LearningStore {
   }
 
   /**
-   * Clé taillée ou ébauche : la règle (au moins un creux détecté) donne le type et sert d'étiquette ; le perceptron
+   * Clé taillée ou ébauche : la règle (au moins MIN_CREUX_TAILLEE = 2 creux détectés) donne le type et sert d'étiquette ; le perceptron
    * logistique « taille » (nouveaux poids de cleservia) prédit le même type à partir du profil dense, puis apprend
    * de l'écart (descente de gradient, pas 0,1). Type et nombre de creux sont enregistrés avec la photo.
    */
@@ -133,7 +138,7 @@ class LearningStore {
     await this.load();
     const h = k.nominal > 0 ? k.nominal : 1;
     const f = [1, Math.min(10, Math.max(0, k.creux)) / 10, Math.min(1, Math.max(0, k.depthMax / h)), Math.min(100, Math.max(0, k.removedPercent)) / 100, Math.min(1, Math.max(0, k.depthStd / h))];
-    const kind: KeyKind = k.creux >= 1 ? 'taillee' : 'ebauche';
+    const kind: KeyKind = k.creux >= MIN_CREUX_TAILLEE ? 'taillee' : 'ebauche';
     const p = 1 / (1 + Math.exp(-f.reduce((s, x, i) => s + x * this.kindModel.weights[i], 0)));
     const y = kind === 'taillee' ? 1 : 0;
     this.kindModel.weights = this.kindModel.weights.map((w, i) => clamp(w + 0.1 * (y - p) * f[i], 20));

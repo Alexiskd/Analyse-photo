@@ -257,7 +257,7 @@ export default function App() {
 
   // Repère « 0 · Butée » : sur l'origine de l'échelle (X = 0, cran de butée), de l'axe X au haut de la clé mesuré par le
   // profil dense au cran ; il est donc aligné avec l'axe Y de l'échelle et avec le premier repère du profil.
-  // Clé taillée ou ébauche (au moins un creux ?) : affichée sur la photo, enregistrée dans cleservia (perceptron « taille »).
+  // Clé taillée ou ébauche (au moins 2 creux ?) : affichée sur la photo, enregistrée dans cleservia (perceptron « taille »).
   const [keyKind, setKeyKind] = useState<KeyKindInfo | null>(null);
   useEffect(() => {
     if (!image || !dense) return setKeyKind(null);

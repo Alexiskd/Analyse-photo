@@ -255,8 +255,9 @@ miroir (`toScreen` / `toImage` / `alignFrameToDisplay`).
 
 ### Clé taillée ou ébauche
 
-Pastille sur la photo (`components/KeyKindBadge.tsx`) : **Clé taillée · n creux** (vert) dès qu'au moins un creux est
-détecté par le profil dense, sinon **Ébauche · aucun creux** (ambre). Le type est enregistré dans cleservia (colonnes
+Pastille sur la photo (`components/KeyKindBadge.tsx`) : **Clé taillée · n creux** (vert) à partir de **2 creux** détectés
+par le profil dense ; 0 ou 1 creux = **Ébauche** (ambre) — sur certaines ébauches, le cran de butée mal placé ressort
+comme un creux. Le type est enregistré dans cleservia (colonnes
 `cle_type` et `creux` de `photos`) et entraîne un nouveau perceptron logistique **« taille »** (ligne `taille` de
 `shadow_model`, 5 poids : biais, creux, creux le plus profond, surface retirée, écart-type des profondeurs) ; la
 pastille affiche son pourcentage d'accord avec la règle. API : `POST /api/learning/:imageId/kind`.

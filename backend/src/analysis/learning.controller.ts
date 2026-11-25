@@ -38,7 +38,7 @@ export class LearningController {
     return learning.feedback(imageId, v as Verdict);
   }
 
-  /** Clé taillée ou ébauche (au moins un creux ?) : body = statistiques du profil dense ; enregistré et appris. */
+  /** Clé taillée ou ébauche (au moins 2 creux ?) : body = statistiques du profil dense ; enregistré et appris. */
   @Post(':imageId/kind')
   kind(
     @Param('imageId', ParseUUIDPipe) imageId: string,

@@ -7,10 +7,16 @@ export interface KeyKindInfo {
   confidence?: number;
 }
 
-/** Type de clé d'après le profil dense : taillée dès qu'au moins un creux est détecté, sinon ébauche. */
-export const keyKindOf = (dense: DenseProfile): KeyKindInfo => ({ kind: dense.creux.length >= 1 ? 'taillee' : 'ebauche', creux: dense.creux.length });
+/**
+ * Seuil « clé taillée » : au moins 2 creux. Sur certaines ébauches, le cran de butée ressort comme un creux (cran mal
+ * placé) : 1 creux ou moins = ébauche. Même seuil côté serveur (MIN_CREUX_TAILLEE).
+ */
+export const MIN_CREUX_TAILLEE = 2;
 
-/** Pastille affichée sur la photo : « Clé taillée · n creux » (vert) ou « Ébauche · aucun creux » (ambre). */
+/** Type de clé d'après le profil dense : taillée à partir de 2 creux, sinon ébauche. */
+export const keyKindOf = (dense: DenseProfile): KeyKindInfo => ({ kind: dense.creux.length >= MIN_CREUX_TAILLEE ? 'taillee' : 'ebauche', creux: dense.creux.length });
+
+/** Pastille affichée sur la photo : « Clé taillée · n creux » (vert, n ≥ 2) ou « Ébauche » (ambre, 0 ou 1 creux). */
 export function KeyKindBadge({ info }: { info: KeyKindInfo }) {
   const cut = info.kind === 'taillee';
   return (
@@ -21,7 +27,7 @@ export function KeyKindBadge({ info }: { info: KeyKindInfo }) {
       title={info.confidence !== undefined ? `Modèle cleservia : ${info.confidence} % d'accord` : undefined}
     >
       <span className={`h-2 w-2 rounded-full ${cut ? 'bg-white' : 'bg-amber-900'}`} />
-      {cut ? `Clé taillée · ${info.creux} creux` : 'Ébauche · aucun creux'}
+      {cut ? `Clé taillée · ${info.creux} creux` : info.creux ? `Ébauche · ${info.creux} creux (butée)` : 'Ébauche · aucun creux'}
       {info.confidence !== undefined && <span className="font-normal opacity-80">· {info.confidence} %</span>}
     </div>
   );
