@@ -157,3 +157,20 @@ export function markersFromGaps(f: KeyFrame, mmPerPx: number, gapsMm: number[]):
   }
   return out;
 }
+
+/**
+ * Axe Y passant par le point placé sur le cran de butée : l'origine glisse le long de X (bord bas de la lame)
+ * jusqu'à la projection du point ; la pointe ne bouge pas, la longueur cran → pointe suit.
+ */
+export function originAt(f: KeyFrame, p: Point): KeyFrame {
+  const lu = Math.hypot(f.u[0], f.u[1]) || 1;
+  const u: Point = [f.u[0] / lu, f.u[1] / lu];
+  const d = (p[0] - f.origin[0]) * u[0] + (p[1] - f.origin[1]) * u[1];
+  return {
+    ...f,
+    origin: [f.origin[0] + d * u[0], f.origin[1] + d * u[1]],
+    xMin: f.xMin - d,
+    xMax: f.xMax - d,
+    lengthPx: f.lengthPx - d,
+  };
+}

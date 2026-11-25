@@ -51,7 +51,7 @@ import ComputerIcon from '@mui/icons-material/Computer';
 import FormatColorResetIcon from '@mui/icons-material/FormatColorReset';
 import RestartAltIcon from '@mui/icons-material/RestartAlt';
 import * as api from './lib/api';
-import { alongY, buteeMarker, dist, extendAlongY, fitPlaced, markersFromGaps, parallelToY, placeOf, toBottomEdge, yDir } from './lib/geometry';
+import { alongY, buteeMarker, dist, extendAlongY, fitPlaced, markersFromGaps, originAt, parallelToY, placeOf, toBottomEdge, yDir } from './lib/geometry';
 import { makeImageToModel } from './lib/perspective';
 import { buildReport, buildSession, download, readSession, renderAnnotated } from './lib/files';
 import { shrinkPhoto } from './lib/photo';
@@ -566,15 +566,18 @@ export default function App() {
       const head = annotationStart;
       void withBusy(async () => {
         try {
-          const res = await api.scaleEnds(image.id, head, pt, 'butee');
+          const snapped = await api.scaleEnds(image.id, head, pt, 'butee');
+          // Axe Y aligné sur le point placé au cran de butée (l'axe X reste collé au bord bas de la lame).
+          const res = { ...snapped, ...originAt(snapped, head) };
           setScaleFrame(res);
           setAnnotationStart(null);
           setMode('pan');
           setAxesDialog(true);
-          const loose = res.snapped.filter((v) => !v).length;
+          // Seule la pointe est accrochée : l'axe Y suit le point placé au cran de butée.
+          const loose = res.snapped[1] ? 0 : 1;
           setInfo(
-            `Axes X,Y, cran de butée → pointe : ${res.lengthPx.toFixed(1)} px, accrochée ${res.engine === 'texture' ? 'à la séparation texture métal / fond' : 'au détourage'}, collée au bord bas de la lame.` +
-              (loose ? ` ${loose === 2 ? 'Aucune extrémité accrochée' : 'Une extrémité non accrochée'} : appui trop loin de la clé.` : '') +
+            `Axes X,Y, cran de butée → pointe : ${res.lengthPx.toFixed(1)} px, axe Y sur le point placé au cran de butée, axe X collé au bord bas de la lame.` +
+              (loose ? ' Pointe non accrochée : appui trop loin de la clé.' : '') +
               ' Saisissez la longueur cran de butée → pointe en mm.',
           );
         } catch (e) {
