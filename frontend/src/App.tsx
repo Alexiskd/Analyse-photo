@@ -299,12 +299,18 @@ export default function App() {
       cancelled = true;
     };
   }, [dense]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Dépend seulement de « type connu » (pas de l'objet keyKind) : la mise à jour du pourcentage du modèle, qui arrive
+  // avant 1,5 s, n'annule plus la minuterie. La photo n'est marquée « questionnée » qu'à l'ouverture du pop-up.
+  const kindReady = !!keyKind;
   useEffect(() => {
-    if (!image || !keyKind || formAsked.current.has(image.id)) return;
-    formAsked.current.add(image.id);
-    const t = window.setTimeout(() => setFormOpen(true), 1500);
+    if (!image || !kindReady || formAsked.current.has(image.id)) return;
+    const id = image.id;
+    const t = window.setTimeout(() => {
+      formAsked.current.add(id);
+      setFormOpen(true);
+    }, 1500);
     return () => window.clearTimeout(t);
-  }, [image?.id, keyKind]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [image?.id, kindReady]); // eslint-disable-line react-hooks/exhaustive-deps
   const submitScanForm = async (a: ScanAnswers) => {
     if (!image) return;
     const s = dense?.stats;
