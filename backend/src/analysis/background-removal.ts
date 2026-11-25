@@ -1,8 +1,7 @@
 /**
  * Suppression de l'arrière-plan par le moteur de base, local et sans API : la gomme de fond (bg-eraser.ts).
  * Modèle couleur du fond par tuiles, teinte, reflets et texture du métal ; l'ombre portée lisse reste du fond.
- * Le masque obtenu (taille de travail, 1 200 px) est agrandi à la taille de la photo ; le moteur de suppression
- * de couleur (color-removal.ts) s'applique ensuite par-dessus.
+ * Le masque obtenu (taille de travail, 1 200 px) est agrandi à la taille de la photo.
  */
 import sharp from 'sharp';
 import { eraseBackground } from './bg-eraser';
@@ -29,7 +28,7 @@ export async function removeBackground(rgb: Uint8Array, width: number, height: n
   const alpha = new Uint8Array(full.buffer, full.byteOffset, full.length);
   let fg = 0;
   for (let i = 0; i < alpha.length; i += 16) if (alpha[i] >= 128) fg++;
-  if (fg === 0) throw new Error('Aucune clé trouvée par la gomme de fond : utilisez « Supprimer une couleur ».');
+  if (fg === 0) throw new Error('Aucune clé trouvée par la gomme de fond.');
   return alpha;
 }
 
