@@ -238,6 +238,17 @@ automatiques, échelle alignée sur l'inclinaison de l'image et collée au bas d
 toujours tracé sur l'origine de l'échelle (X = 0), en pixels comme en mm, jusqu'au haut de la clé mesuré par le profil
 dense au cran : il est aligné avec l'axe Y et avec le premier repère du profil.
 
+### Smartphone : scanner intégré et interface mobile (MUI + Tailwind)
+
+- **Scanner une clé** directement depuis l'app (`components/KeyScanner.tsx`) : caméra arrière en plein écran
+  (getUserMedia, pleine résolution), cadre de visée horizontal (tête à gauche, pointe à droite, dents en haut), lampe
+  si le téléphone la propose, déclencheur avec vibration ; recto puis « Scanner le verso ». Sans caméra accessible,
+  repli sur l'appareil photo / la galerie du système.
+- **Interface mobile** : en-tête en dégradé, barre du bas (`components/MobileBar.tsx` : Menu · Outils · gros bouton
+  Scanner · Résultats · Recentrer), outils en grille et rapport / repères dans des feuilles glissantes, écran d'accueil
+  « Scanner la clé » quand aucune photo n'est ouverte. L'ordinateur garde la mise en page actuelle.
+- **Tailwind CSS v4** (`@tailwindcss/vite`) pour les composants mobiles, sans « preflight » : MUI garde sa remise à zéro.
+
 ### Ombre portée retirée + apprentissage (base Render « cleservia »)
 
 L'ombre due à l'inclinaison de la caméra, gardée collée à la clé par la gomme de fond, est retirée après le
