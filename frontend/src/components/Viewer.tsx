@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import type { AiPoint, Annotation, Axes, Bitting, Mode, Placement, Point, View } from '../types';
+import type { AiPoint, Annotation, Axes, Bitting, DenseProfile, Mode, Placement, Point, View } from '../types';
 import { depthMm, mm3 } from '../lib/depth';
 import { placed, scaleOf, toImage, toScreen, zoomAt } from '../lib/geometry';
 import { levelsOf, pick } from '../lib/pyramid';
@@ -28,6 +28,8 @@ interface Props {
   aiAxis?: Point | null;
   /** Profil de taille superposé : courbe de hauteur de la lame et coupes numérotées (douteuses en orange). */
   bitting?: Bitting | null;
+  /** Profil dense : repères du cran de butée à la pointe (toute la surface de la lame) et creux trouvés. */
+  dense?: DenseProfile | null;
   /** Affichage resserré (smartphone). */
   compact?: boolean;
   onImageClick: (p: Point, inside: boolean) => void;
@@ -221,6 +223,41 @@ function drawProfile(ctx: CanvasRenderingContext2D, view: View, b: Bitting, up: 
   ctx.restore();
 }
 
+const DENSE_COLOR = 'rgba(255, 213, 0, 0.35)';
+const CREUX_COLOR = '#ff4081';
+
+/** Profil dense : un trait par repère (axe X → contour), fonds de creux numérotés avec leur profondeur. */
+function drawDense(ctx: CanvasRenderingContext2D, view: View, d: DenseProfile) {
+  ctx.save();
+  ctx.strokeStyle = DENSE_COLOR;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (const l of d.lines) {
+    const a = toScreen(view, l.base), b = toScreen(view, l.top);
+    ctx.moveTo(a[0], a[1]);
+    ctx.lineTo(b[0], b[1]);
+  }
+  ctx.stroke();
+  ctx.font = 'bold 11px Roboto, Arial';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'bottom';
+  for (const c of d.creux) {
+    const [x, y] = toScreen(view, c.bottom);
+    ctx.fillStyle = CREUX_COLOR;
+    ctx.beginPath();
+    ctx.arc(x, y, 3.5, 0, Math.PI * 2);
+    ctx.fill();
+    const depth = c.depthMm !== null ? `${c.depthMm.toFixed(2)} mm` : `${c.depthPx.toFixed(1)} px`;
+    ctx.fillStyle = 'rgba(15,18,22,0.85)';
+    const label = `${c.index} · ${depth}`;
+    const tw = ctx.measureText(label).width + 6;
+    ctx.fillRect(x - tw / 2, y - 22, tw, 14);
+    ctx.fillStyle = CREUX_COLOR;
+    ctx.fillText(label, x, y - 9);
+  }
+  ctx.restore();
+}
+
 /**
  * Zone photo : zoom molette au curseur, glisser pour déplacer, double-clic pour ajuster.
  *
@@ -283,6 +320,7 @@ export function Viewer(p: Props) {
     ctx.clearRect(0, 0, w, h);
     if (!source) return;
     if (axes) drawAxes(ctx, view, axes, latest.current.factorX ?? 1);
+    if (latest.current.dense?.lines.length) drawDense(ctx, view, latest.current.dense);
     const { bitting } = latest.current;
     if (bitting && (bitting.profile?.length || bitting.cuts.length)) {
       // Clé affichée dents au nord : numéros posés au-dessus des entailles.

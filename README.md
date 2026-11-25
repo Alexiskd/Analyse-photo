@@ -186,6 +186,21 @@ Dans le repère de la clé, la silhouette est découpée en colonnes de 1 px le 
 - Les deux points passent ensuite par le moteur d'axes X,Y (mode butée) : mêmes accroches et même axe X qu'à la main ;
   il reste à saisir la longueur cran de butée → pointe en mm. Réponse : `{ ends, butee, tip, shoulderFound, confidence }`.
 
+### Profil dense : repères du cran de butée à la pointe, creux et statistiques
+
+`backend/src/analysis/dense-profile.ts` — `POST /api/images/:id/dense-profile` `{ origin, u, n, lengthPx, stepPx?, mmPerPx?, mmPerPxY? }`.
+Calculé automatiquement dès que les axes X,Y existent (placement automatique à l'ouverture), **à l'échelle de l'image** :
+aucune dimension cran → pointe n'est demandée (mm seulement si des axes en mm ont été posés). L'axe X reste fixé sur le bas
+de la tête de la clé.
+- Un repère tous les `stepPx` (1 px par défaut) entre le cran de butée et la pointe, **perpendiculaire à la clé** (normale
+  exacte de l'axe X), de l'axe X au contour des entailles (affiné au gradient) : toute la surface de la lame est couverte.
+- Creux : suites de repères sous la hauteur nominale (90e centile) − max(2 px, 4 %), fermées des deux côtés ; fond = minimum.
+- Statistiques : nombre de creux, profondeur moyenne / médiane / min / max / écart-type, largeur moyenne, espacement moyen,
+  hauteur de lame, hauteur moyenne, surface retirée (et % de la lame).
+- Interface : repères dessinés en jaune transparent, fonds de creux numérotés avec leur profondeur ; carte « Profil dense »
+  dans l'onglet Rapport ; Affichage › « Profil dense » pour le masquer.
+- Les axes X,Y (automatiques ou deux appuis) sont posés en pixels de l'image, sans fenêtre de saisie de longueur.
+
 ### Repères et axe X posés sur le bas de la tête
 
 L'ombre portée sous la lame peut rester dans le détourage. Pour que les repères ne descendent pas dessus :
