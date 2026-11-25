@@ -116,7 +116,7 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
     if (last < 0) continue;
     // Limites exactes de la clé : chaque bord du découpage est affiné sur la photo en comparant le pixel de métal
     // au pixel « derrière » (hors du découpage), par le gradient de gris le long de Y.
-    const top = refineEdge(gray, [base[0] + last * n[0], base[1] + last * n[1]], n[0], n[1], 2 / scale + 1, 3 / scale + 2);
+    const top = fuseTop(gray, base, n, last, scale);
     // Bas : l'ombre (ou le halo) gardée sous la clé est traversée — le vrai bord est le pic de gradient le plus haut
     // dont la bande jusqu'au bas du découpage est lisse (ombre), sur au plus 35 % de la hauteur.
     const low = refineEdgeBehind(gray, [base[0] + first * n[0], base[1] + first * n[1]], -n[0], -n[1], 2 / scale + 1, Math.max(8 / scale + 4, 0.35 * (last - first)));
@@ -128,49 +128,48 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
   }
   if (lines.length < 10) return null;
 
-  // Hauteurs lissées (médiane sur 5), zone utile hors biseau de la pointe (8 % finaux).
+  // Dé-crénelage des repères : hauteurs lissées (médiane sur ± 2 px puis moyenne 1-2-1). La médiane garde les flancs et le
+  // fond des creux (pas d'arrondi des V), la moyenne retire le grain d'un pixel. Le haut de chaque repère est replacé
+  // sur la courbe lissée : les repères forment un contour net où les creux ressortent.
   const hs = lines.map((l) => l.heightPx);
-  const sm = hs.map((_, i) => percentile(hs.slice(Math.max(0, i - 2), i + 3), 0.5));
+  // Fenêtres en pixels de la photo (médiane ± 2 px, moyenne ± 1 px), quel que soit le pas entre repères.
+  const mr = Math.round(2 / step);
+  const med = mr ? hs.map((_, i) => percentile(hs.slice(Math.max(0, i - mr), i + mr + 1), 0.5)) : hs.slice();
+  const sm = step <= 1.5 ? med.map((v, i) => (med[Math.max(0, i - 1)] + 2 * v + med[Math.min(med.length - 1, i + 1)]) / 4) : med;
+  lines.forEach((l, i) => {
+    const axis: Point = [req.origin[0] + l.x * u[0], req.origin[1] + l.x * u[1]];
+    l.top = [r2(axis[0] + sm[i] * n[0]), r2(axis[1] + sm[i] * n[1])];
+    l.heightPx = r2(sm[i]);
+  });
   const useTo = Math.floor(lines.length * 0.92);
   const nominal = percentile(sm.slice(0, useTo), 0.9);
-  const thr = Math.max(2, nominal * 0.04);
+  // Seuils rapportés à la hauteur réelle de la lame (du bas du découpage au haut), pas à la distance à l'axe X.
+  const baseT = lines.slice(0, useTo).map((l) => {
+    const axis: Point = [req.origin[0] + l.x * u[0], req.origin[1] + l.x * u[1]];
+    return (l.base[0] - axis[0]) * n[0] + (l.base[1] - axis[1]) * n[1];
+  });
+  const bladeH = nominal - percentile(baseT, 0.5) > 5 ? nominal - percentile(baseT, 0.5) : nominal;
+  const thr = Math.max(2, bladeH * 0.04);
   const mmX = req.mmPerPx && req.mmPerPx > 0 ? req.mmPerPx : null;
   const mmY = req.mmPerPxY && req.mmPerPxY > 0 ? req.mmPerPxY : mmX;
 
-  const creux: Creux[] = [];
-  let i = 0;
-  while (i < useTo) {
-    if (sm[i] >= nominal - thr) { i++; continue; }
-    const a = i;
-    while (i < useTo && sm[i] < nominal - thr) i++;
-    const b = i - 1;
-    // Creux fermé des deux côtés (pas l'épaulement ni le biseau) et d'au moins 3 repères.
-    if (a === 0 || i >= useTo || b - a < 2) continue;
-    let min = Infinity;
-    for (let k = a; k <= b; k++) min = Math.min(min, sm[k]);
-    let sum = 0, cnt = 0, area = 0;
-    for (let k = a; k <= b; k++) {
-      if (sm[k] <= min + 0.5) { sum += k; cnt++; }
-      area += Math.max(0, nominal - sm[k]) * step;
-    }
-    const kb = Math.round(sum / cnt);
-    const line = lines[kb];
-    const depth = nominal - min;
-    const width = lines[b].x - lines[a].x + step;
-    creux.push({
-      index: creux.length + 1,
-      xStartPx: lines[a].x,
+  const creux: Creux[] = findCreux(sm, useTo, nominal, thr, step, bladeH).map((c, k) => {
+    const line = lines[c.bottom];
+    const width = lines[c.end].x - lines[c.start].x + step;
+    return {
+      index: k + 1,
+      xStartPx: lines[c.start].x,
       xBottomPx: line.x,
-      xEndPx: lines[b].x,
+      xEndPx: lines[c.end].x,
       bottom: line.top,
-      depthPx: r2(depth),
+      depthPx: r2(c.depth),
       widthPx: r2(width),
-      areaPx2: r2(area),
+      areaPx2: r2(c.area),
       xMm: mmX ? r3(line.x * mmX) : null,
-      depthMm: mmY ? r3(depth * mmY) : null,
+      depthMm: mmY ? r3(c.depth * mmY) : null,
       widthMm: mmX ? r3(width * mmX) : null,
-    });
-  }
+    };
+  });
 
   const unit: 'mm' | 'px' = mmX ? 'mm' : 'px';
   const kx = mmX ?? 1, ky = mmY ?? 1;
@@ -204,3 +203,110 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
     : `${lines.length} repères du cran de butée à la pointe ; aucun creux détecté (lame non taillée, ou contour des entailles non visible).`;
   return { stepPx: step, lines, creux, stats, message };
 }
+
+/**
+ * Haut d'un repère par fusion de trois méthodes, chacune ayant ses défauts :
+ * 1. découpage : dernier pixel de la clé dans le masque (robuste, mais quantifié à la taille de travail) ;
+ * 2. gradient : transition la plus forte autour de ce bord, sur la photo débruitée (précis, mais attiré par un reflet) ;
+ * 3. mi-niveau : passage au gris moyen entre le métal (sous le bord) et le fond (au-dessus) — insensible au flou.
+ * La médiane des trois est gardée ; une méthode trop loin du découpage (> 3 px de travail) est écartée.
+ */
+function fuseTop(gray: Gray, axis: Point, n: Point, tMask: number, scale: number): Point {
+  const at = (t: number): Point => [axis[0] + t * n[0], axis[1] + t * n[1]];
+  const tol = 3 / scale + 2;
+  const tOf = (q: Point) => (q[0] - axis[0]) * n[0] + (q[1] - axis[1]) * n[1];
+  const tGrad = tOf(refineEdge(gray, at(tMask), n[0], n[1], 2 / scale + 1, 3 / scale + 2));
+  const tMid = midLevelCrossing(gray, axis, n, tMask, scale);
+  const cands = [tMask, tGrad, tMid].filter((t): t is number => t !== null && Number.isFinite(t) && Math.abs(t - tMask) <= tol);
+  cands.sort((a, b) => a - b);
+  const t = cands.length === 3 ? cands[1] : cands.length === 2 ? (cands[0] + cands[1]) / 2 : tMask;
+  return at(t);
+}
+
+/** Gris bilinéaire (bords tronqués). */
+function grayAt(g: Gray, x: number, y: number): number {
+  const x0 = Math.floor(x), y0 = Math.floor(y);
+  if (x0 < 0 || y0 < 0 || x0 + 1 >= g.width || y0 + 1 >= g.height) return NaN;
+  const fx = x - x0, fy = y - y0, i = y0 * g.width + x0, d = g.data;
+  return (d[i] * (1 - fx) + d[i + 1] * fx) * (1 - fy) + (d[i + g.width] * (1 - fx) + d[i + g.width + 1] * fx) * fy;
+}
+
+/** Passage au mi-niveau métal / fond en descendant depuis le fond (interpolé), ou null si le contraste est trop faible. */
+function midLevelCrossing(gray: Gray, axis: Point, n: Point, tMask: number, scale: number): number | null {
+  const v = (t: number) => grayAt(gray, axis[0] + t * n[0], axis[1] + t * n[1]);
+  const off = Math.max(3, 2 / scale);
+  const reach = 3 / scale + 3;
+  const bgV = [v(tMask + off), v(tMask + off + 1), v(tMask + off + 2)].filter(Number.isFinite).sort((a, b) => a - b);
+  const mtV = [v(tMask - reach - 1), v(tMask - reach - 2), v(tMask - reach - 3)].filter(Number.isFinite).sort((a, b) => a - b);
+  if (bgV.length < 2 || mtV.length < 2) return null;
+  const bg = bgV[bgV.length >> 1], metal = mtV[mtV.length >> 1];
+  if (Math.abs(bg - metal) < 20) return null;
+  const mid = (bg + metal) / 2;
+  const isMetal = (x: number) => (bg > metal ? x < mid : x > mid);
+  let prevT = tMask + off, prevV = v(prevT);
+  for (let t = prevT - 0.25; t >= tMask - reach; t -= 0.25) {
+    const cur = v(t);
+    if (!Number.isFinite(cur)) return null;
+    if (isMetal(cur)) {
+      const f = prevV === cur ? 0 : (prevV - mid) / (prevV - cur);
+      return prevT - f * (prevT - t);
+    }
+    prevT = t;
+    prevV = cur;
+  }
+  return null;
+}
+
+/**
+ * Creux par proéminence topographique (et non par simple seuil) : un minimum local du profil lissé est un creux si
+ * - il est sous la hauteur nominale − seuil ;
+ * - sa proéminence (remontée minimale de part et d'autre avant de trouver plus bas) dépasse max(seuil, 6 % de la
+ *   hauteur nominale) — le grain et les petites bosses ne comptent pas (moins de faux creux) ;
+ * - il est fermé des deux côtés (l'épaulement et le biseau de la pointe, qui ne remontent pas, sont écartés).
+ * Deux coupes qui se touchent sans palier entre elles restent deux creux (la bosse entre elles est proéminente).
+ * Deux minima à moins de 30 % de la hauteur de lame l'un de l'autre sont fusionnés (le plus bas reste).
+ * Bornes : là où le profil remonte aux trois quarts de la proéminence.
+ */
+export function findCreux(sm: number[], useTo: number, nominal: number, thr: number, step: number, bladeH = nominal) {
+  const minProm = Math.max(thr, 0.06 * bladeH);
+  const cands: Array<{ i: number; prom: number }> = [];
+  for (let i = 1; i < useTo - 1; i++) {
+    const v = sm[i];
+    if (v >= nominal - thr) continue;
+    if (!(v <= sm[i - 1] && v <= sm[i + 1])) continue;
+    // Plateau : seul le premier point du fond plat est candidat.
+    if (v === sm[i - 1]) continue;
+    let lp = v, l = i - 1;
+    for (; l >= 0 && sm[l] >= v; l--) lp = Math.max(lp, sm[l]);
+    let rp = v, r = i + 1;
+    for (; r < useTo && sm[r] >= v; r++) rp = Math.max(rp, sm[r]);
+    // Ouvert (n'atteint pas un point plus bas ni le bout avec une remontée) : la remontée de ce côté compte telle quelle.
+    const prom = Math.min(lp, rp) - v;
+    if (r >= useTo && rp < nominal - thr) continue; // biseau de la pointe : ne remonte pas
+    if (l < 0 && lp < nominal - thr) continue; // épaulement : ne remonte pas
+    if (prom >= minProm) cands.push({ i, prom });
+  }
+  // Fusion des minima trop proches (le plus bas gagne).
+  const minSep = Math.max(3, (0.3 * bladeH) / step);
+  const kept: Array<{ i: number; prom: number }> = [];
+  for (const c of cands) {
+    const prev = kept[kept.length - 1];
+    if (prev && c.i - prev.i < minSep) {
+      if (sm[c.i] < sm[prev.i]) kept[kept.length - 1] = c;
+    } else kept.push(c);
+  }
+  return kept.map(({ i, prom }) => {
+    // Centre du fond plat éventuel.
+    let j = i;
+    while (j + 1 < useTo && sm[j + 1] <= sm[i] + 0.25) j++;
+    const bottom = Math.round((i + j) / 2);
+    const level = sm[i] + 0.75 * prom;
+    let start = i, end = j;
+    while (start > 0 && sm[start - 1] < level) start--;
+    while (end < useTo - 1 && sm[end + 1] < level) end++;
+    let area = 0;
+    for (let k = start; k <= end; k++) area += Math.max(0, nominal - sm[k]) * step;
+    return { bottom, start, end, depth: nominal - sm[i], prom, area };
+  });
+}
+

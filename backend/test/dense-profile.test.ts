@@ -86,3 +86,35 @@ test('profil dense : ombre gardée sous la lame traversée, pied du repère au v
   const off = mid.filter((l) => Math.abs(l.base[1] - 480) > 2);
   assert.ok(off.length <= mid.length * 0.05, `${off.length}/${mid.length} pieds hors du vrai bord (ex. y=${off[0]?.base[1]})`);
 });
+
+test('creux qui se touchent (sans palier entre eux) : deux creux, pas un', () => {
+  // Deux coupes en V espacées de 60 px, profondeurs 25 et 20 : la bosse entre elles ne remonte pas à la nominale.
+  const [w, h] = [1600, 900];
+  const cut = (x: number) => Math.max(0, 25 - Math.abs(x - 800) * 0.75, 20 - Math.abs(x - 860) * 0.75, 15 - Math.abs(x - 1100) * 0.9);
+  const inKey = (x: number, y: number) => (x >= 300 && x < 620 && y >= 300 && y < 480) || (x >= 620 && x < 1420 && y >= 380 + cut(x) && y < 480);
+  const rgb = new Uint8Array(w * h * 3);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) rgb.fill(inKey(x, y) ? 90 : 205, (y * w + x) * 3, (y * w + x) * 3 + 3);
+  const seg = segment(maskOf(rgb, w, h), w, h);
+  const res = denseProfile(seg, rgbToGray(rgb, w, h), { origin: [620, 480], u: [1, 0], n: [0, -1], lengthPx: 800 });
+  assert.ok(res);
+  assert.equal(res.stats.count, 3, res.creux.map((c) => `${c.xBottomPx + 620}:${c.depthPx}`).join(' '));
+  assert.ok(Math.abs(res.creux[0].xBottomPx + 620 - 800) < 4 && Math.abs(res.creux[1].xBottomPx + 620 - 860) < 4);
+});
+
+test('contour granuleux sans taille : aucun faux creux, repères lissés', () => {
+  const [w, h] = [1600, 900];
+  // Haut de lame irrégulier (± 2 px, pseudo-aléatoire) mais aucune coupe.
+  const jit = (x: number) => Math.round(2 * Math.sin(x * 1.7) * Math.cos(x * 0.31));
+  const inKey = (x: number, y: number) => (x >= 300 && x < 620 && y >= 300 && y < 480) || (x >= 620 && x < 1420 && y >= 380 + jit(x) && y < 480);
+  const rgb = new Uint8Array(w * h * 3);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) rgb.fill(inKey(x, y) ? 90 : 205, (y * w + x) * 3, (y * w + x) * 3 + 3);
+  const seg = segment(maskOf(rgb, w, h), w, h);
+  const res = denseProfile(seg, rgbToGray(rgb, w, h), { origin: [620, 480], u: [1, 0], n: [0, -1], lengthPx: 800 });
+  assert.ok(res);
+  assert.equal(res.stats.count, 0, res.message);
+  // Repères lissés : d'un repère au suivant, le haut ne saute pas de plus de 1,5 px.
+  const mid = res.lines.slice(20, -80);
+  let jumps = 0;
+  for (let i = 1; i < mid.length; i++) if (Math.abs(mid[i].heightPx - mid[i - 1].heightPx) > 1.5) jumps++;
+  assert.ok(jumps <= 2, `${jumps} sauts`);
+});
