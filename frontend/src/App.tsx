@@ -38,7 +38,6 @@ import FolderOpenIcon from '@mui/icons-material/FolderOpen';
 import ImageIcon from '@mui/icons-material/Image';
 import KeyIcon from '@mui/icons-material/Key';
 import LinearScaleIcon from '@mui/icons-material/LinearScale';
-import StraightenIcon from '@mui/icons-material/Straighten';
 import PaletteIcon from '@mui/icons-material/Palette';
 import MenuIcon from '@mui/icons-material/Menu';
 import OpenWithIcon from '@mui/icons-material/OpenWith';
@@ -1080,11 +1079,6 @@ export default function App() {
           <Typography variant="h6" noWrap sx={{ flex: 1, fontSize: { xs: 16, sm: 20 }, fontWeight: 700, letterSpacing: 0.5 }}>
             Analyse Photo clé plate
           </Typography>
-          <Tooltip title="Profondeur des creux (app dédiée)">
-            <IconButton color="inherit" component="a" href="/profondeur/" target="_blank" rel="noopener">
-              <StraightenIcon />
-            </IconButton>
-          </Tooltip>
           <Tooltip title="Prendre une photo">
             <IconButton color="inherit" onClick={() => cameraInput.current?.click()}>
               <CameraAltIcon />

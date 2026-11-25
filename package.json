@@ -5,16 +5,14 @@
   "description": "Maison Bouvet — contrôle photographique et calibration indicative (React + NestJS)",
   "workspaces": [
     "backend",
-    "frontend",
-    "profondeur"
+    "frontend"
   ],
   "scripts": {
-    "build": "npm run build -w frontend && npm run build -w profondeur && npm run build -w backend",
+    "build": "npm run build -w frontend && npm run build -w backend",
     "start": "npm run start:prod -w backend",
     "dev:backend": "npm run start:dev -w backend",
     "dev:frontend": "npm run dev -w frontend",
-    "dev:profondeur": "npm run dev -w profondeur",
-    "test": "npm test -w backend && npm test -w profondeur"
+    "test": "npm test -w backend"
   },
   "engines": {
     "node": ">=20"
