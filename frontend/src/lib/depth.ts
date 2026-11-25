@@ -10,7 +10,8 @@ export function depthMm([a, b]: Annotation, axes: Axes | null | undefined): numb
   const { origin, n } = axes.frame;
   const ln = Math.hypot(n[0], n[1]) || 1;
   const y = (p: Point) => ((p[0] - origin[0]) * n[0] + (p[1] - origin[1]) * n[1]) / ln;
-  return Math.max(y(a), y(b)) * axes.mmPerPx;
+  // Échelle Y : hauteur réelle de la butée saisie, sinon l'échelle des axes.
+  return Math.max(y(a), y(b)) * (axes.mmPerPxY ?? axes.mmPerPx);
 }
 
 /** Position X d'un repère (en mm, depuis l'origine des axes) : milieu du repère projeté sur l'axe X. */

@@ -112,6 +112,10 @@ export interface Axes {
   unit?: 'px' | 'mm';
   /** Échelle recalculée à partir des longueurs réelles saisies : nombre de repères utilisés. */
   fromMarkers?: number;
+  /** Échelle de l'axe Y (mm/px) : hauteur réelle de la butée saisie ÷ hauteur du repère Butée ; sinon mmPerPx. */
+  mmPerPxY?: number;
+  /** Hauteur du repère Butée (px), modifiable ; défaut : hauteur de la clé au cran de butée. */
+  buteeHeightPx?: number;
 }
 
 export interface View {

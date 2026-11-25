@@ -34,6 +34,8 @@ interface Props {
 const AXES_COLOR = '#00b7ff';
 /** Tracé des axes en perspective (désactivé : axes parallèles au bas de la clé dans l'image). */
 const PERSPECTIVE_AXES = false;
+/** Valeurs des graduations et échelle à l'origine : masquées (seules les profondeurs des repères s'affichent). */
+const SHOW_SCALE_VALUES = false;
 
 /** Croix latine graduée : X le long de la lame (long), Y perpendiculaire (court), graduations en mm (px sans échelle). */
 const projectors = new WeakMap<object, (x: number, y: number) => Point>();
@@ -110,7 +112,8 @@ function drawAxes(ctx: CanvasRenderingContext2D, view: View, axes: Axes, factorX
       const v = k * stepPx;
       const [a, b] = along === 'x' ? [P(v, -len), P(v, len)] : [P(-len, v), P(len, v)];
       seg(a, b);
-      if (major && showLabels) {
+      // Seules les profondeurs des repères sont affichées : pas de valeurs sur les graduations.
+      if (major && showLabels && SHOW_SCALE_VALUES) {
         // Échelle X affichée chiffrée (× facteur X) ; Y (profondeur) en clair.
         const mm = k * stepMm * (along === 'x' && unit !== 'px' ? factorX : 1);
         const value = unit === 'px' ? String(+mm.toFixed(2)) : (+mm.toFixed(2)).toLocaleString('fr-FR');
@@ -126,15 +129,16 @@ function drawAxes(ctx: CanvasRenderingContext2D, view: View, axes: Axes, factorX
   ctx.arc(o[0], o[1], 4, 0, Math.PI * 2);
   ctx.fill();
   ctx.font = 'bold 12px Arial';
-  ctx.fillText(
-    unit === 'px'
-      ? '0 — repère image (px), sans échelle'
-      : pose
-        ? `0 — perspective : caméra ${pose.distanceMm} mm, ${pose.tiltDeg}°`
-        : factorX !== 1 ? '0 — échelle chiffrée' : `0 — échelle ${(mmPerPx * 1000).toFixed(1)} µm/px`,
-    o[0] + 8,
-    o[1] + 16,
-  );
+  if (SHOW_SCALE_VALUES)
+    ctx.fillText(
+      unit === 'px'
+        ? '0 — repère image (px), sans échelle'
+        : pose
+          ? `0 — perspective : caméra ${pose.distanceMm} mm, ${pose.tiltDeg}°`
+          : factorX !== 1 ? '0 — échelle chiffrée' : `0 — échelle ${(mmPerPx * 1000).toFixed(1)} µm/px`,
+      o[0] + 8,
+      o[1] + 16,
+    );
   ctx.restore();
 }
 
