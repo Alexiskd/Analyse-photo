@@ -93,6 +93,8 @@ export default function App() {
   const [bitmap, setBitmap] = useState<ImageBitmap | null>(null);
   const [calib, setCalib] = useState<Calibration>(EMPTY_CALIBRATION);
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
+  /** Longueur réelle saisie par l'utilisateur pour chaque repère (mm), même indice que annotations ; null = non saisie. */
+  const [markerMm, setMarkerMm] = useState<Array<number | null>>([]);
   const [mode, setMode] = useState<Mode>('pan');
   const [annotationStart, setAnnotationStart] = useState<Point | null>(null);
   const [brightness, setBrightness] = useState(0);
@@ -370,6 +372,7 @@ export default function App() {
       setImage(img);
       setCalib(EMPTY_CALIBRATION);
       setAnnotations([]);
+      setMarkerMm([]);
       setSelected(new Set());
       setMode('pan');
       setAnnotationStart(null);
@@ -397,6 +400,7 @@ export default function App() {
     setImage(snap.image);
     setCalib(snap.calib);
     setAnnotations(snap.annotations);
+    setMarkerMm(snap.markerMm ?? []);
     setAxes(snap.axes);
     setSelected(new Set());
     setMode('pan');
@@ -409,7 +413,7 @@ export default function App() {
   /** Bascule recto ↔ verso en conservant l'état de la face quittée. */
   const switchFace = (target: Face) => {
     if (!faces || !image || target === face) return;
-    const saved = { ...faces, [face]: { image, calib, annotations, axes } };
+    const saved = { ...faces, [face]: { image, calib, annotations, axes, markerMm } };
     setFaces(saved);
     setFace(target);
     void withBusy(() => loadFace(saved[target], true));
@@ -503,7 +507,10 @@ export default function App() {
 
   const undoAnnotation = () => {
     if (annotationStart) setAnnotationStart(null);
-    else if (annotations.length) setAnnotations(annotations.slice(0, -1));
+    else if (annotations.length) {
+      setAnnotations(annotations.slice(0, -1));
+      setMarkerMm(markerMm.slice(0, annotations.length - 1));
+    }
     setSelected(new Set());
     setMode('pan');
     setInfo('Dernier repère annulé.');
@@ -513,6 +520,7 @@ export default function App() {
     if (!annotations.length && !annotationStart) return;
     if (!confirm('Effacer tous les repères visuels ?')) return;
     setAnnotations([]);
+    setMarkerMm([]);
     setSelected(new Set());
     setAnnotationStart(null);
     setMode('pan');
@@ -521,6 +529,7 @@ export default function App() {
   const deleteSelected = () => {
     if (!selected.size) return;
     setAnnotations(annotations.filter((_, i) => !selected.has(i)));
+    setMarkerMm(annotations.map((_, i) => markerMm[i] ?? null).filter((_, i) => !selected.has(i)));
     setSelected(new Set());
   };
 
@@ -709,6 +718,44 @@ export default function App() {
   };
 
   /**
+   * Échelle recalculée à partir des longueurs réelles saisies pour les repères : mm/px par moindres carrés
+   * (Σ mm·px / Σ px²). Les profondeurs des crans, positions X et longueurs suivent la nouvelle échelle.
+   */
+  const recalibrateFromMarkers = (values: Array<number | null>) =>
+    image &&
+    withBusy(async () => {
+      const pairs = annotations
+        .map((a, i) => [dist(a[0], a[1]), values[i] ?? null] as const)
+        .filter((p): p is readonly [number, number] => p[1] !== null && p[1] > 0 && p[0] > 0);
+      if (!pairs.length) return;
+      let num = 0, den = 0;
+      for (const [px, mm] of pairs) { num += mm * px; den += px * px; }
+      const mmPerPx = num / den;
+      try {
+        const frame = axes?.frame ?? toBottomEdge(await api.keyFrame(image));
+        const stepMm = axes && axes.unit !== 'px' ? axes.stepMm : 1;
+        // Échelle uniforme issue des repères : la perspective estimée avec l'ancienne échelle n'est plus utilisée.
+        setAxes({ frame, keyLengthMm: Math.round(frame.lengthPx * mmPerPx * 100) / 100, stepMm, mmPerPx, pose: null, unit: 'mm', fromMarkers: pairs.length });
+        const worst = Math.max(...pairs.map(([px, mm]) => Math.abs(px * mmPerPx - mm)));
+        setInfo(
+          `Échelle recalculée sur ${pairs.length} repère(s) saisi(s) : ${mmPerPx.toFixed(5)} mm/px (${(mmPerPx * 1000).toFixed(2)} µm/px). ` +
+            (pairs.length > 1 ? `Écart max. entre saisie et mesure : ${worst.toFixed(3).replace('.', ',')} mm. ` : '') +
+            'Profondeurs des crans, positions X et longueurs recalculées.',
+        );
+      } catch (e) {
+        setInfo(errorText(e));
+      }
+    });
+
+  /** Longueur réelle d'un repère saisie (mm) ou effacée (null) : l'échelle est recalculée aussitôt. */
+  const setMarkerLength = (i: number, mm: number | null) => {
+    const next = annotations.map((_, k) => (k === i ? mm : markerMm[k] ?? null));
+    setMarkerMm(next);
+    if (next.some((v) => v !== null)) void recalibrateFromMarkers(next);
+    else setInfo('Longueur saisie effacée : échelle inchangée (posez les axes X,Y pour la refaire).');
+  };
+
+  /**
    * Allonge ou raccourcit les repères sélectionnés (sinon le dernier) de deltaMm, par le haut (Y croissant)
    * ou par le bas, le long de l'axe Y, selon l'échelle des axes.
    */
@@ -811,6 +858,7 @@ export default function App() {
         setImage(img);
         setCalib(session.calib);
         setAnnotations(session.annotations);
+        setMarkerMm([]);
         setAxes(session.axes);
         setFaces(null);
         setPendingRecto(null);
@@ -947,7 +995,9 @@ export default function App() {
   const mmAxes = axes && axes.unit !== 'px' ? axes : null;
   const umPerPx = mmAxes ? mmAxes.mmPerPx * 1000 : null;
   const toMm = useMemo(() => (mmAxes?.pose ? makeImageToModel(mmAxes.pose) : null), [mmAxes?.pose]);
-  const scaleSource = mmAxes
+  const scaleSource = mmAxes?.fromMarkers
+    ? `Échelle : longueurs saisies de ${mmAxes.fromMarkers} repère(s) — ${umPerPx!.toFixed(2)} µm/px.`
+    : mmAxes
     ? `Échelle : axes X,Y (clé de ${mmAxes.keyLengthMm} mm)` +
       (mmAxes.pose ? ` — perspective : caméra à ${mmAxes.pose.distanceMm} mm, inclinée de ${mmAxes.pose.tiltDeg}°.` : ` — ${umPerPx!.toFixed(1)} µm/px, indicative.`)
     : 'Aucune échelle : bouton « Identifier » (cotes catalogue) ou « X,Y » (dimension saisie) pour obtenir les longueurs en mm.';
@@ -1178,7 +1228,7 @@ export default function App() {
                     </ButtonGroup>
                   </Box>
                 )}
-                <MeasureTable annotations={annotations} selected={selected} onSelect={setSelected} umPerPx={umPerPx} scaleSource={scaleSource} toMm={toMm} axes={mmAxes} />
+                <MeasureTable annotations={annotations} realMm={markerMm} onRealMm={setMarkerLength} selected={selected} onSelect={setSelected} umPerPx={umPerPx} scaleSource={scaleSource} toMm={toMm} axes={mmAxes} />
               </>
             )}
           </Box>
@@ -1304,6 +1354,8 @@ interface FaceSnap {
   calib: Calibration;
   annotations: Annotation[];
   axes: Axes | null;
+  /** Longueurs réelles saisies (mm) des repères. */
+  markerMm?: Array<number | null>;
 }
 
 interface DrawerItem {

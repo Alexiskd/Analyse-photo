@@ -108,6 +108,8 @@ export interface Axes {
    * 'mm' = échelle connue (catalogue ou dimension saisie). Défaut 'mm'.
    */
   unit?: 'px' | 'mm';
+  /** Échelle recalculée à partir des longueurs réelles saisies : nombre de repères utilisés. */
+  fromMarkers?: number;
 }
 
 export interface View {
