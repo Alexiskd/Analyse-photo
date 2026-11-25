@@ -4,15 +4,18 @@ interface Props {
   profile: Float64Array;
   nominal: number;
   cuts: Cut[];
-  mmPerPx: number | null;
+  mmPerPxX: number | null;
+  mmPerPxY: number | null;
   onAddCut: (xPx: number) => void;
 }
 
 const W = 640, H = 200, L = 44, R = 10, T = 12, B = 26;
 
 /** Profil de la lame (hauteur le long de X) ; clic = coupe ajoutée à cet endroit. */
-export default function ProfileChart({ profile, nominal, cuts, mmPerPx, onAddCut }: Props) {
-  const k = mmPerPx ?? 1;
+export default function ProfileChart({ profile, nominal, cuts, mmPerPxX, mmPerPxY, onAddCut }: Props) {
+  const mmPerPx = mmPerPxX;
+  const k = mmPerPxX ?? 1;
+  const ky = mmPerPxY ?? 1;
   const unit = mmPerPx ? 'mm' : 'px';
   const n = profile.length;
   const yMax = Math.max(nominal * 1.15, 1);
@@ -44,7 +47,7 @@ export default function ProfileChart({ profile, nominal, cuts, mmPerPx, onAddCut
         );
       })}
       <text x={W - R} y={H - 2} textAnchor="end">X ({unit}, depuis la butée)</text>
-      <text x={4} y={sy(nominal) + 4}>{(nominal * k).toFixed(mmPerPx ? 2 : 0)}</text>
+      <text x={4} y={sy(nominal) + 4}>{(nominal * ky).toFixed(mmPerPx ? 2 : 0)}</text>
       <text x={4} y={sy(0) + 4}>0</text>
       <line x1={L} x2={W - R} y1={sy(nominal)} y2={sy(nominal)} className="nominal" />
       <path d={d} className="profile" />

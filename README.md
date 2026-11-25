@@ -62,6 +62,8 @@ tout le calcul est fait dans le navigateur.
 6. **Résultats** : par coupe, X, hauteur restante (dos → fond) et **profondeur** (hauteur de lame − hauteur restante),
    en mm dès qu'une échelle est donnée (longueur butée → pointe, hauteur de lame de l'ébauche ou mm/px) ;
    niveau et code si le pas de profondeur du fabricant est saisi. Export CSV (séparateur `;`).
+7. **Échelle X / Échelle Y** : deux boutons ouvrent un réglage en direct de l'échelle de chaque axe (− / + maintenus,
+   curseur ± 20 %, saisie en µm/px) ; X corrige les positions, Y les hauteurs et profondeurs, recalculées à chaque pas.
 
 Tests : `npm test -w profondeur` (clé synthétique : fonds plats et en V, rotations, clé claire ou sombre,
 profondeurs retrouvées à ± 0,6 px).
