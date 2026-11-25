@@ -71,6 +71,9 @@ export const setRemoveShadow = (id: string, remove: boolean) =>
 export const removeTexture = (id: string, point: Point | null) =>
   request<ImageInfo & { removedAreaPx: number }>(`/api/images/${id}/remove-texture`, json({ point }));
 
+/** Facteurs X / Y d'une photo : le serveur déchiffre le jeton (les clés ne sont jamais envoyées en clair). */
+export const resolveFactors = (token: string) => request<{ x: number; y: number }>('/api/factors/resolve', json({ token }));
+
 export const blankPngUrl = (img: ImageInfo) => `/api/images/${img.id}/blank/png?v=${img.version}`;
 
 /** Identification recto / verso + calibrage automatique par les cotes catalogue de l'ébauche. */

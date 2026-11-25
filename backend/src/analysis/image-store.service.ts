@@ -5,6 +5,8 @@ import { Gray, glareAndDark, laplacianVariance, rgbToGray } from './vision';
 import { Segmentation, Work, alphaMask, alphaToWork, keyFrame, prepareWork, segment } from './segmentation';
 import { alignKey } from './align';
 import { textureCutFromSeeds, textureFeatures } from './texture';
+import { encryptJwt } from '../security/jwe';
+import { randomQuadratic } from '../security/quadratic';
 import { ScaleEnds, metalAlongLine, scaleFromEnds } from './scale-ends';
 import { Palette, colorPalette } from './palette';
 import { removeBackground, rotateMask } from './background-removal';
@@ -44,6 +46,11 @@ interface StoredImage {
   /** Textures à supprimer du détourage : points choisis par l'utilisateur (coordonnées de la photo). */
   removeTextures: Array<[number, number]>;
   palette?: Palette;
+  /**
+   * Jeton JWT chiffré (JWE) propre à la photo : coefficients a, b, c d'une équation du second degré tirée
+   * au hasard ; ses racines réelles sont les facteurs des échelles X et Y. Les coefficients ne sortent jamais en clair.
+   */
+  factorsToken: string;
   /** Encodages déjà faits pour la version courante (affichage JPEG, détourage PNG) : renvoyés sans réencoder. */
   encoded?: { version: number; jpeg?: Buffer; cutout?: Buffer; mask?: Buffer };
 }
@@ -107,7 +114,10 @@ export class ImageStoreService {
       touched: Date.now(),
       removeShadow,
       removeTextures: [],
+      factorsToken: '',
     };
+    // Nouvelle photo : nouvelle équation, chiffrée dans un jeton JWE (24 h).
+    image.factorsToken = encryptJwt({ img: image.id, ...randomQuadratic(), iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 86400 });
     // Arrière-plan retiré automatiquement dès le chargement (rembg, comme remove.bg).
     image.alpha = (await removeBackground(image.rgb, image.width, image.height)) ?? undefined;
     this.images.set(image.id, image);
@@ -133,6 +143,7 @@ export class ImageStoreService {
       shadow: image.seg?.shadow ? { present: image.seg.shadow.present, removed: image.seg.shadow.removed } : undefined,
       filters: image.seg?.filters,
       removedTextures: image.removeTextures.length,
+      factorsToken: image.factorsToken,
     };
   }
 

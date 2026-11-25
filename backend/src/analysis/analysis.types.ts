@@ -15,6 +15,8 @@ export interface ImageInfo {
   filters?: { used: string[]; agreement: Record<string, number>; rejectedObjects: number; seed: string };
   /** Nombre de textures supprimées du détourage par l'utilisateur (filtre « supprimer une texture »). */
   removedTextures?: number;
+  /** Jeton JWT chiffré (JWE) des facteurs d'échelle X / Y de la photo (équation du second degré). */
+  factorsToken?: string;
 }
 
 export interface DetectCoinResult {

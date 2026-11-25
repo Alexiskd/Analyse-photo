@@ -3,6 +3,7 @@ import { ServeStaticModule } from '@nestjs/serve-static';
 import { join } from 'node:path';
 import { AnalysisModule } from './analysis/analysis.module';
 import { ConfigController } from './config.controller';
+import { FactorsController } from './security/factors.controller';
 
 @Module({
   imports: [
@@ -13,6 +14,6 @@ import { ConfigController } from './config.controller';
       exclude: ['/api/{*path}'],
     }),
   ],
-  controllers: [ConfigController],
+  controllers: [ConfigController, FactorsController],
 })
 export class AppModule {}

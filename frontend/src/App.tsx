@@ -136,8 +136,12 @@ export default function App() {
   const [lastAxesInput, setLastAxesInput] = useState<{ keyLengthMm: number | null; stepMm: number }>({ keyLengthMm: null, stepMm: 1 });
   /** Écarts entre repères saisis dans la fenêtre des axes (butée → 1, 1 → 2, …), en mm. */
   const [lastGaps, setLastGaps] = useState<number[]>([]);
-  /** Facteur appliqué à toutes les mesures affichées (X, écart, profondeur, longueur) ; 1 = aucun. */
-  const [factor, setFactor] = useState(18.53);
+  /**
+   * Facteurs des mesures : racines réelles de a·t² + b·t + c = 0 (défaut 1, 8, 5 : −4 ± √11) ;
+   * première racine → axe X (position X, écart), seconde → axe Y (profondeur, longueur). Valeurs absolues.
+   */
+  // Facteurs par jeton (photo affichée et autre face), résolus par le serveur.
+  const [factorsByToken, setFactorsByToken] = useState<Record<string, { x: number; y: number }>>({});
   const [busy, setBusy] = useState(false);
   const canvasSize = useRef({ w: 0, h: 0 });
   const photoInput = useRef<HTMLInputElement>(null);
@@ -199,6 +203,18 @@ export default function App() {
       cancelled = true;
     };
   }, [image?.id, image?.version, showCutout, bitmap]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Jetons chiffrés (JWE) des photos ouvertes → facteurs X / Y, déchiffrés par le serveur.
+  const tokens = [image?.factorsToken, ...(faces ? [faces.recto.image.factorsToken, faces.verso.image.factorsToken] : [])].filter((t): t is string => !!t);
+  useEffect(() => {
+    for (const t of tokens) {
+      if (factorsByToken[t]) continue;
+      api.resolveFactors(t)
+        .then((f) => setFactorsByToken((prev) => ({ ...prev, [t]: f })))
+        .catch((e) => setInfo(`Facteurs X / Y indisponibles : ${errorText(e)}`));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tokens.join('|')]);
 
   // Autre face : photo (ou clé détourée) chargée pour l'affichage simultané recto / verso.
   const otherFace: Face = face === 'recto' ? 'verso' : 'recto';
@@ -656,10 +672,13 @@ export default function App() {
       }
     });
 
-  const applyAxes = (keyLengthMm: number, stepMm: number, gapsMm: number[] = []) =>
+  const applyAxes = (keyLengthEnc: number, stepMm: number, gapsEnc: number[] = []) =>
     image &&
     withBusy(async () => {
       setAxesDialog(false);
+      // Échelle saisie chiffrée (× facteur X) : déchiffrée avant usage.
+      const keyLengthMm = keyLengthEnc / factor.x;
+      const gapsMm = gapsEnc.map((g) => g / factor.x);
       setLastAxesInput({ keyLengthMm, stepMm });
       setLastGaps(gapsMm);
       try {
@@ -693,7 +712,7 @@ export default function App() {
           }
         }
         setInfo(
-          `Axes X,Y : ${keyLengthMm} mm = ${frame.lengthPx.toFixed(1)} px (${(keyLengthMm / frame.lengthPx).toFixed(4)} mm/px) ; graduations tous les ${stepMm.toLocaleString('fr-FR')} mm. ` +
+          `Axes X,Y : échelle chiffrée (${keyLengthEnc.toLocaleString('fr-FR')} saisis = ${frame.lengthPx.toFixed(1)} px) ; graduations tous les ${stepMm.toLocaleString('fr-FR')} mm. ` +
             (pose
               ? `Perspective : caméra à ${pose.distanceMm} mm, inclinée de ${pose.tiltDeg}° (focale supposée ${pose.intrinsics.focal35} mm éq. 24×36).`
               : 'Perspective non calculable : échelle uniforme (indicative).'),
@@ -746,7 +765,7 @@ export default function App() {
         // Écart du repère n (px) : distance à la perpendiculaire du repère n − 1 (repère 0 = butée).
         const pairs = annotations
           // Écarts saisis dans l'unité affichée (× facteur) : ramenés à l'échelle des axes.
-          .map((a, i) => [gapPx(a, i === 0 ? null : annotations[i - 1], frame.origin, frame.n), values[i] == null ? null : values[i]! / factor] as const)
+          .map((a, i) => [gapPx(a, i === 0 ? null : annotations[i - 1], frame.origin, frame.n), values[i] == null ? null : values[i]! / factor.x] as const)
           .filter((p): p is readonly [number, number] => p[1] !== null && p[1] > 0 && p[0] > 0);
         if (!pairs.length) return;
         let num = 0, den = 0;
@@ -757,8 +776,8 @@ export default function App() {
         setAxes({ frame, keyLengthMm: Math.round(frame.lengthPx * mmPerPx * 100) / 100, stepMm, mmPerPx, pose: null, unit: 'mm', fromMarkers: pairs.length });
         const worst = Math.max(...pairs.map(([px, mm]) => Math.abs(px * mmPerPx - mm)));
         setInfo(
-          `Échelle recalculée sur ${pairs.length} écart(s) réel(s) saisi(s) : ${mmPerPx.toFixed(5)} mm/px (${(mmPerPx * 1000).toFixed(2)} µm/px). ` +
-            (pairs.length > 1 ? `Différence max. entre écart saisi et mesuré : ${worst.toFixed(3).replace('.', ',')} mm. ` : '') +
+          `Échelle recalculée (chiffrée) sur ${pairs.length} écart(s) réel(s) saisi(s). ` +
+            (pairs.length > 1 ? `Différence max. entre écart saisi et mesuré : ${(worst * factor.x).toFixed(3).replace('.', ',')}. ` : '') +
             'Profondeurs des crans, positions X, écarts et longueurs recalculés.',
         );
       } catch (e) {
@@ -810,16 +829,6 @@ export default function App() {
         setInfo(errorText(e));
       }
     });
-
-  /** Facteur des mesures : saisi (virgule ou point) ; 1 pour aucun facteur. */
-  const editFactor = () => {
-    const t = prompt('Facteur appliqué à toutes les mesures (1 = aucun) :', factor.toLocaleString('fr-FR'));
-    if (t === null) return;
-    const v = Number(t.trim().replace(',', '.'));
-    if (!Number.isFinite(v) || v <= 0) return setInfo('Facteur invalide : nombre positif attendu.');
-    setFactor(v);
-    setInfo(`Facteur des mesures : ${v.toLocaleString('fr-FR')} (X, écart, profondeur et longueur des repères).`);
-  };
 
   const startScale = () => {
     if (!image) return;
@@ -1016,19 +1025,21 @@ export default function App() {
         { label: 'Supprimer repère(s) sélectionné(s)', icon: <DeleteIcon />, onClick: deleteSelected },
         { label: 'Axes X,Y : cran de butée → pointe (mm)', icon: <AddIcon />, onClick: startScale },
         { label: 'Déplacer l’origine des axes', icon: <OpenWithIcon />, onClick: moveAxesOrigin },
-        { label: `Facteur des mesures : ${factor.toLocaleString('fr-FR')}`, icon: <TuneIcon />, onClick: editFactor },
       ],
     },
   ];
 
   // Échelle des longueurs du tableau : axes X,Y (catalogue de l'ébauche ou dimension saisie), en perspective si connue.
+  // Facteurs X / Y de la photo affichée et de l'autre face (1 tant que le jeton n'est pas résolu).
+  const NO_FACTOR = { x: 1, y: 1 };
+  const factor = (image?.factorsToken && factorsByToken[image.factorsToken]) || NO_FACTOR;
+  const otherFactor = (otherSnap?.image.factorsToken && factorsByToken[otherSnap.image.factorsToken]) || NO_FACTOR;
   const mmAxes = axes && axes.unit !== 'px' ? axes : null;
   const umPerPx = mmAxes ? mmAxes.mmPerPx * 1000 : null;
   const scaleSource = mmAxes?.fromMarkers
-    ? `Échelle : écarts réels saisis (${mmAxes.fromMarkers}) — ${umPerPx!.toFixed(2)} µm/px.`
+    ? `Échelle chiffrée : écarts réels saisis (${mmAxes.fromMarkers}). X, écarts, longueurs chiffrés ; profondeurs en clair.`
     : mmAxes
-    ? `Échelle : axes X,Y (clé de ${mmAxes.keyLengthMm} mm)` +
-` — ${umPerPx!.toFixed(1)} µm/px, même échelle sur X et Y.`
+    ? `Échelle chiffrée : axes X,Y (clé de ${(Math.round(mmAxes.keyLengthMm * factor.x * 1000) / 1000).toLocaleString('fr-FR')}). X, écarts, longueurs chiffrés ; profondeurs en clair.`
     : 'Aucune échelle : bouton « Identifier » (cotes catalogue) ou « X,Y » (dimension saisie) pour obtenir les longueurs en mm.';
 
   /** Lecture du code de taille sur la photo affichée, avec l'échelle des axes X,Y et le pas de profondeur. */
@@ -1164,7 +1175,7 @@ export default function App() {
             annotationStart={annotationStart}
             axes={axes}
             butee={mmAxes ? buteeMarker(mmAxes.frame, mmAxes.mmPerPx) : null}
-            factor={factor}
+            factorX={factor.x}
             aiAxis={axes?.frame.u ?? null}
             onImageClick={onImageClick}
             compact={mobile}
@@ -1187,7 +1198,7 @@ export default function App() {
             annotationStart={null}
             axes={otherSnap.axes}
             butee={otherSnap.axes && otherSnap.axes.unit !== 'px' ? buteeMarker(otherSnap.axes.frame, otherSnap.axes.mmPerPx) : null}
-            factor={factor}
+            factorX={otherFactor.x}
             onImageClick={() => undefined}
             compact={mobile}
           />
@@ -1295,11 +1306,15 @@ export default function App() {
       {identifyOpen && <IdentifyDialog onClose={() => setIdentifyOpen(false)} onApply={(res, recto, verso) => void applyIdentification(res, recto, verso)} />}
       {axesDialog && (
         <AxesDialog
-          keyLengthMm={bladeLengthMm ?? mmAxes?.keyLengthMm ?? lastAxesInput.keyLengthMm}
+          keyLengthMm={(() => {
+            // Échelles affichées chiffrées (× facteur X) dans la fenêtre de saisie.
+            const real = bladeLengthMm ?? mmAxes?.keyLengthMm ?? lastAxesInput.keyLengthMm;
+            return real === null ? null : Math.round(real * factor.x * 1000) / 1000;
+          })()}
           stepMm={mmAxes?.stepMm ?? lastAxesInput.stepMm}
           hasAxes={!!axes}
           lengthPx={(scaleFrame ?? axes?.frame)?.lengthPx ?? null}
-          gaps={lastGaps}
+          gaps={lastGaps.map((g) => g * factor.x)}
           onApply={(l, st, g) => void applyAxes(l, st, g)}
           onRemove={removeAxes}
           onClose={() => {
