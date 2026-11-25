@@ -26,6 +26,7 @@ import {
   useTheme,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
+import AutoFixHighIcon from '@mui/icons-material/AutoFixHigh';
 import AddPhotoAlternateIcon from '@mui/icons-material/AddPhotoAlternate';
 import AnalyticsIcon from '@mui/icons-material/Analytics';
 import CameraAltIcon from '@mui/icons-material/CameraAlt';
@@ -370,6 +371,8 @@ export default function App() {
       setInfo(`${file.name} — recto chargé, photo complète${angle === null ? '' : `, affichée dents au nord (tournée de ${angle}°)`}. Ajoutez le VERSO (bouton « Verso ») : les deux faces sont toujours analysées ensemble.`);
       setAxes(await pixelAxes(img));
       await runAnalyze(img, EMPTY_CALIBRATION, 0);
+      // Cran de butée et pointe placés automatiquement dès l'ouverture.
+      await autoPlaceEnds(img);
     });
 
   /** Repère X,Y dans le plan de l'image, gradué en pixels (pas d'échelle) : posé dès l'ouverture d'une photo. */
@@ -775,6 +778,29 @@ export default function App() {
     setInfo(`${nb === 1 ? 'Repère' : `${nb} repères`} ${deltaMm > 0 ? 'allongé' : 'raccourci'}${nb > 1 ? 's' : ''} de ${Math.abs(deltaMm).toLocaleString('fr-FR')} mm vers le ${end}.`);
   };
 
+  /**
+   * Cran de butée et pointe placés automatiquement (moteur key-ends) : mêmes axes X,Y qu'après deux appuis,
+   * axe Y sur le cran de butée trouvé ; il reste à saisir la longueur cran de butée → pointe en mm.
+   */
+  const autoPlaceEnds = async (img: LoadedImage | null = image) => {
+    if (!img) return;
+    try {
+      const r = await api.autoKeyEnds(img);
+      const res = { ...r.ends, ...originAt(r.ends, r.butee) };
+      setMode('pan');
+      setAnnotationStart(null);
+      setScaleFrame(res);
+      setAxesDialog(true);
+      setInfo(
+        `Cran de butée et pointe placés automatiquement : ${res.lengthPx.toFixed(1)} px` +
+          (r.shoulderFound ? ` (confiance ${Math.round(r.confidence * 100)} %).` : ' — épaulement peu net, cran de butée estimé : vérifiez ou utilisez « X,Y » manuel.') +
+          ' Saisissez la longueur cran de butée → pointe en mm.',
+      );
+    } catch (e) {
+      setInfo(`Placement automatique impossible : ${errorText(e)} Utilisez « X,Y » pour placer le cran de butée et la pointe à la main.`);
+    }
+  };
+
   const startScale = () => {
     if (!image) return;
     setMode('scale');
@@ -921,7 +947,8 @@ export default function App() {
   const actions: Array<{ label: string; short: string; icon: ReactNode; onClick: () => unknown; primary?: boolean; always?: boolean }> = [
     { label: 'Ouvrir recto + verso', short: 'Ouvrir', icon: <AddPhotoAlternateIcon />, onClick: openPhotos, primary: true, always: true },
     { label: 'Tracer repère', short: 'Repère', icon: <LinearScaleIcon />, onClick: startAnnotation, primary: true },
-    { label: 'X,Y : cran de butée → pointe', short: 'X,Y', icon: <AddIcon />, onClick: startScale, primary: true },
+    { label: 'X,Y auto : butée + pointe', short: 'X,Y auto', icon: <AutoFixHighIcon />, onClick: () => withBusy(() => autoPlaceEnds()), primary: true },
+    { label: 'X,Y : cran de butée → pointe', short: 'X,Y', icon: <AddIcon />, onClick: startScale },
     { label: 'Annuler repère', short: 'Annuler', icon: <UndoIcon />, onClick: undoAnnotation },
     { label: 'Effacer repères', short: 'Effacer', icon: <DeleteSweepIcon />, onClick: clearAnnotations },
     { label: 'Enregistrer image', short: 'Image', icon: <SaveIcon />, onClick: saveAnnotated },

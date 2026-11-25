@@ -1,0 +1,105 @@
+/**
+ * Placement automatique du cran de butée et de la pointe de la clé (sans appui de l'utilisateur).
+ *
+ * Dans le repère de la clé (keyFrame : X de la tête vers la pointe, Y du dos vers les entailles), la silhouette
+ * détourée est découpée en colonnes de 1 px le long de X ; pour chaque colonne on garde le haut (côté entailles).
+ * - Pointe : colonne la plus avancée vers la pointe ; point = milieu de la silhouette sur ses 0,5 % finaux.
+ * - Cran de butée : en remontant de la pointe vers la tête, première position où le haut de la clé dépasse
+ *   nettement (≥ 20 % de la hauteur de lame, sur 3 colonnes de suite) le haut nominal de la lame : c'est
+ *   l'épaulement côté entailles, qui bute contre le cylindre. Le haut nominal est le 90e centile des colonnes
+ *   de lame (les entailles, plus basses, ne le tirent pas vers le bas).
+ * Les deux points sont ensuite donnés au moteur d'axes X,Y (scaleFromEnds, mode « butée ») : mêmes accroches
+ * et même axe X collé au bas de la tête qu'un placement manuel.
+ */
+import { Point } from './analysis.types';
+import { ScaleEnds, scaleFromEnds } from './scale-ends';
+import { Segmentation, keyFrame } from './segmentation';
+
+export interface KeyEnds {
+  /** Axes X,Y du cran de butée à la pointe (comme après deux appuis manuels). */
+  ends: ScaleEnds;
+  /** Cran de butée et pointe trouvés, en pixels de la photo originale. */
+  butee: Point;
+  tip: Point;
+  /** Épaulement net trouvé (sinon cran de butée estimé au tiers de la longueur, côté tête). */
+  shoulderFound: boolean;
+  /** Confiance 0 → 1 (netteté de l'épaulement). */
+  confidence: number;
+}
+
+const percentile = (v: number[], p: number) => {
+  const s = [...v].sort((a, b) => a - b);
+  return s.length ? s[Math.min(s.length - 1, Math.max(0, Math.round((s.length - 1) * p)))] : NaN;
+};
+
+export function autoKeyEnds(seg: Segmentation): KeyEnds | null {
+  const f = keyFrame(seg);
+  if (!f) return null;
+  const { width: w, height: h, labels, scale } = seg;
+  const [ux, uy] = f.u;
+  const [nx, ny] = f.n;
+  const ox = f.origin[0] * scale, oy = f.origin[1] * scale;
+  // Silhouette dans le repère de la clé (px de travail).
+  let sMin = Infinity, sMax = -Infinity;
+  const ss: number[] = [], ts: number[] = [];
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (labels[y * w + x] !== f.componentId) continue;
+      const s = (x - ox) * ux + (y - oy) * uy;
+      const t = (x - ox) * nx + (y - oy) * ny;
+      ss.push(s);
+      ts.push(t);
+      if (s < sMin) sMin = s;
+      if (s > sMax) sMax = s;
+    }
+  }
+  const L = sMax - sMin;
+  if (!(L > 20)) return null;
+  const nb = Math.floor(L) + 1;
+  const hi = new Float64Array(nb).fill(-Infinity), lo = new Float64Array(nb).fill(Infinity);
+  for (let i = 0; i < ss.length; i++) {
+    const k = Math.min(nb - 1, Math.floor(ss[i] - sMin));
+    if (ts[i] > hi[k]) hi[k] = ts[i];
+    if (ts[i] < lo[k]) lo[k] = ts[i];
+  }
+  const toImg = (s: number, t: number): Point => [(ox + s * ux + t * nx) / scale, (oy + s * uy + t * ny) / scale];
+
+  // Pointe : milieu de la silhouette sur les 0,5 % finaux (au moins 2 px).
+  const tipFrom = sMax - Math.max(2, 0.005 * L);
+  let tSum = 0, tN = 0;
+  for (let i = 0; i < ss.length; i++) if (ss[i] >= tipFrom) { tSum += ts[i]; tN++; }
+  const tip = toImg(sMax, tN ? tSum / tN : 0);
+
+  // Lame : 50 % à 88 % de la longueur depuis la tête.
+  const bladeHi: number[] = [], bladeLo: number[] = [];
+  for (let k = Math.floor(0.5 * nb); k < Math.floor(0.88 * nb); k++) {
+    if (!Number.isFinite(hi[k])) continue;
+    bladeHi.push(hi[k]);
+    bladeLo.push(lo[k]);
+  }
+  const top = percentile(bladeHi, 0.9);
+  const bottom = percentile(bladeLo, 0.5);
+  const H = top - bottom;
+  let shoulder = -1;
+  let rise = 0;
+  if (Number.isFinite(H) && H > 2) {
+    const above = (k: number) => Number.isFinite(hi[k]) && hi[k] > top + 0.2 * H;
+    for (let k = Math.floor(0.88 * nb); k >= Math.floor(0.03 * nb) + 2; k--) {
+      if (above(k) && above(k - 1) && above(k - 2)) {
+        shoulder = k + 1;
+        // Netteté : hauteur de la tête au-dessus de la lame, sur 5 % de longueur après l'épaulement.
+        const headTop = Math.max(...Array.from(hi.subarray(Math.max(0, k - Math.ceil(0.05 * nb)), k + 1)).filter(Number.isFinite));
+        rise = (headTop - top) / H;
+        break;
+      }
+    }
+  }
+  const shoulderFound = shoulder > 0.05 * nb && shoulder < 0.7 * nb;
+  const sButee = shoulderFound ? sMin + shoulder : sMin + L / 3;
+  const butee = toImg(sButee, Number.isFinite(top) ? top : 0);
+
+  const ends = scaleFromEnds(seg, butee, tip, null, 'butee');
+  if (!ends) return null;
+  const confidence = shoulderFound ? Math.round(Math.min(1, 0.5 + rise) * 100) / 100 : 0.3;
+  return { ends, butee, tip, shoulderFound, confidence };
+}

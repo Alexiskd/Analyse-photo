@@ -174,6 +174,18 @@ de points IA passent par l'homographie inverse, et une **vue 3D** (orbitale) mon
 caméra. Limite : l'inclinaison se déduit de la convergence des bords de la lame — peu précise sur une
 photo prise presque à la verticale.
 
+### Cran de butée et pointe placés automatiquement
+
+`backend/src/analysis/key-ends.ts` — `GET /api/images/:id/key-ends` (bouton **X,Y auto**, lancé aussi à l'ouverture d'une photo).
+Dans le repère de la clé, la silhouette est découpée en colonnes de 1 px le long de X :
+- **Pointe** : colonne la plus avancée ; point = milieu de la silhouette sur ses 0,5 % finaux.
+- **Cran de butée** : en remontant de la pointe vers la tête, première position où le haut de la clé (côté entailles)
+  dépasse le haut nominal de la lame (90e centile, les entailles ne le tirent pas vers le bas) d'au moins 20 % de la
+  hauteur de lame sur 3 colonnes : l'épaulement qui bute contre le cylindre. Sans épaulement net : tiers de la longueur,
+  confiance basse.
+- Les deux points passent ensuite par le moteur d'axes X,Y (mode butée) : mêmes accroches et même axe X qu'à la main ;
+  il reste à saisir la longueur cran de butée → pointe en mm. Réponse : `{ ends, butee, tip, shoulderFound, confidence }`.
+
 ### Axes X,Y : cran de butée → pointe (mm)
 
 Un seul bouton, **X,Y** (l'ancien bouton **Échelle** est fusionné avec lui). On appuie d'abord sur le **cran de butée**
