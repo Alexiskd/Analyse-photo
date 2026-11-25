@@ -268,6 +268,12 @@ apprenait « ne pas couper » à chaque colonne (biais −0,6 → −1,05, bord 
 - Au premier démarrage v2 : poids d'ombre remis aux valeurs de départ, biais décalé par le bilan des avis enregistrés,
   tracé dans `ponderations` (source « recalibrage »). Questionnaires : `GET /api/learning/questionnaires`.
 
+### Butée apprise des questionnaires (v4)
+
+La réponse « Repère 0 · Butée » du questionnaire règle maintenant le placement automatique : « trop vers la tête »
+décale le cran de butée de + 1,5 % de la longueur butée → pointe (vers la pointe), « trop vers la pointe » de − 1,5 %,
+borné à ± 8 % (`reglages[4]`). Au démarrage v4, le décalage est recalculé sur toute la table `scan_feedback`.
+
 ### Recalibrage v3 (toute la table des questionnaires)
 
 6 questionnaires (25 nov. 2026) : retrait d'ombre juste sur les 6 avec les seuils v2 (IMG_0984 rescannée : bande
