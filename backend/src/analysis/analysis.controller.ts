@@ -137,6 +137,19 @@ export class AnalysisController {
     return { image, palette: this.store.palette(id) };
   }
 
+  /**
+   * Filtre « supprimer une texture » : body { point: [x, y] } ajoute la texture au point choisi aux textures
+   * retirées du détourage ; body { point: null } annule tous ces filtres. Renvoie la photo (nouvelle version).
+   */
+  @Post(':id/remove-texture')
+  removeTexture(@Param('id', ParseUUIDPipe) id: string, @Body() body: { point?: unknown }): ImageInfo & { removedAreaPx: number } {
+    const p = body?.point;
+    if (p === null) return this.store.removeTexture(id, null);
+    if (!Array.isArray(p) || p.length !== 2 || !p.every((v) => typeof v === 'number' && Number.isFinite(v)))
+      throw new BadRequestException('point [x, y] (ou null pour tout annuler) attendu.');
+    return this.store.removeTexture(id, [p[0], p[1]]);
+  }
+
   @Get(':id')
   async image(
     @Param('id', ParseUUIDPipe) id: string,

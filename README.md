@@ -133,6 +133,13 @@ Chaque pixel reçoit un score métal − fond, lissé sur 5 × 5 px.
 - **Découpe** : la texture décide quelles zones sont du métal (elle écarte un fond texturé gardé à tort et rend le métal lisse oublié). La gomme garde le bord exact : métal = (gomme ∩ texture élargie) ∪ texture rétrécie.
 - **Échelle tête → pointe** : le métal est appris sur la ligne cliquée (60 % central, ± 2 px). Les appuis s'accrochent sur la **séparation entre la texture du métal et celle du fond**, même si la clé et le fond ont la même luminosité. Si la texture ne sépare pas, c'est le détourage qui sert (`engine`).
 
+### Supprimer une texture (filtre)
+
+Bouton **Texture** (ou menu Affichage › « Supprimer une texture ») : un appui sur la photo choisit une texture à retirer du détourage (ombre, support, autre objet…).
+- Les 6 descripteurs de texture (luminosité, teinte, grain fin / large, cohérence, énergie), lissés sur 7 px, sont appris sur une fenêtre de 11 px autour du point ; tous les pixels du détourage à moins de 2,2 écarts-types (moyenne quadratique) sont retirés, partout dans la photo, puis le masque est nettoyé (ouverture).
+- Les filtres s'ajoutent (un par appui) ; « Annuler les textures supprimées » rétablit le détourage. Ils sont remis à zéro si la photo est alignée, tournée ou redimensionnée.
+- Route : `POST /api/images/:id/remove-texture { point: [x, y] }` (ou `{ point: null }` pour tout annuler).
+
 ### Contour de la clé et repères accrochés (sans IA)
 
 Le fond est supprimé automatiquement par la **gomme de fond locale** (`backend/src/analysis/bg-eraser.ts`, sans IA) :

@@ -32,6 +32,8 @@ interface StoredImage {
   alpha?: Uint8Array;
   /** Retirer l'ombre portée du détourage si elle est présente (booléen, défaut : true). */
   removeShadow: boolean;
+  /** Textures à supprimer du détourage : points choisis par l'utilisateur (coordonnées de la photo). */
+  removeTextures: Array<[number, number]>;
   palette?: Palette;
   /** Encodages déjà faits pour la version courante (affichage JPEG, détourage PNG) : renvoyés sans réencoder. */
   encoded?: { version: number; jpeg?: Buffer; cutout?: Buffer };
@@ -78,6 +80,7 @@ export class ImageStoreService {
       version: 1,
       touched: Date.now(),
       removeShadow,
+      removeTextures: [],
     };
     // Arrière-plan retiré automatiquement dès le chargement (rembg, comme remove.bg).
     image.alpha = (await removeBackground(image.rgb, image.width, image.height)) ?? undefined;
@@ -103,6 +106,7 @@ export class ImageStoreService {
       removeShadow: image.removeShadow,
       shadow: image.seg?.shadow ? { present: image.seg.shadow.present, removed: image.seg.shadow.removed } : undefined,
       filters: image.seg?.filters,
+      removedTextures: image.removeTextures.length,
     };
   }
 
@@ -156,7 +160,7 @@ export class ImageStoreService {
     const image = this.get(id);
     // Masque rembg (s'il existe) = filtre IA des trois filtres (IA, texture, palette).
     const aiMask = image.alpha ? alphaToWork(image.alpha, image.width, image.height) : null;
-    image.seg ??= segment(image.rgb, image.width, image.height, { removeShadow: image.removeShadow, aiMask });
+    image.seg ??= segment(image.rgb, image.width, image.height, { removeShadow: image.removeShadow, aiMask, removeTextures: image.removeTextures });
     return image.seg;
   }
 
@@ -194,6 +198,25 @@ export class ImageStoreService {
     }
     this.segmentation(id);
     return this.info(image);
+  }
+
+  /**
+   * Filtre « supprimer une texture » : la texture au point choisi est retirée du détourage (partout où
+   * elle se retrouve). point = null : tous les filtres de texture sont annulés. Détourage recalculé.
+   */
+  removeTexture(id: string, point: Point | null): ImageInfo & { removedAreaPx: number } {
+    const image = this.get(id);
+    if (point) {
+      if (point[0] < 0 || point[1] < 0 || point[0] >= image.width || point[1] >= image.height) throw new BadRequestException('Point hors de la photo.');
+      image.removeTextures = [...image.removeTextures, [point[0], point[1]]];
+    } else {
+      if (!image.removeTextures.length) return { ...this.info(image), removedAreaPx: 0 };
+      image.removeTextures = [];
+    }
+    image.seg = image.palette = undefined;
+    image.version++;
+    const seg = this.segmentation(id);
+    return { ...this.info(image), removedAreaPx: seg.removedTextures?.areaPx ?? 0 };
   }
 
   /** PNG détouré : photo d'origine avec fond transparent (mêmes dimensions, mêmes coordonnées). */
@@ -241,6 +264,7 @@ export class ImageStoreService {
     const res = alignKey(image.rgb, image.width, image.height, frame, image.alpha);
     Object.assign(image, { rgb: res.rgb, width: res.width, height: res.height, alpha: res.alpha, version: image.version + 1 });
     image.gray = image.stats = image.seg = image.palette = undefined;
+    image.removeTextures = [];
     return { image: this.info(image), angleDeg: res.angleDeg };
   }
 
@@ -268,6 +292,7 @@ export class ImageStoreService {
       version: image.version + 1,
     });
     image.gray = image.stats = image.seg = image.palette = undefined;
+    image.removeTextures = [];
     return this.info(image);
   }
 
@@ -290,6 +315,7 @@ export class ImageStoreService {
     const alpha = image.alpha ? rotateMask(image.alpha, w, h, clockwise) : undefined;
     Object.assign(image, { rgb: out, width: h, height: w, version: image.version + 1, alpha });
     image.gray = image.stats = image.seg = image.palette = undefined;
+    image.removeTextures = [];
     return this.info(image);
   }
 

@@ -11,6 +11,8 @@ export interface ImageInfo {
   /** Retrait de l'ombre portée demandé (booléen). */
   removeShadow?: boolean;
   shadow?: { present: boolean; removed: boolean };
+  /** Nombre de textures supprimées du détourage (filtre « supprimer une texture »). */
+  removedTextures?: number;
 }
 
 export interface LoadedImage extends ImageInfo {
@@ -60,7 +62,7 @@ export interface AnalyzeResult {
 }
 
 /** 'scale' : échelle posée comme un repère (appui sur la tête, puis sur la pointe de la clé). */
-export type Mode = 'pan' | 'manual' | 'annotate' | 'origin' | 'scale';
+export type Mode = 'pan' | 'manual' | 'annotate' | 'origin' | 'scale' | 'texture';
 
 /** Repère X,Y de la clé (croix latine), en pixels de la photo originale. */
 export interface KeyFrame {
