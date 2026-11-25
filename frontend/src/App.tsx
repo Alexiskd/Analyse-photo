@@ -57,6 +57,7 @@ import { makeImageToModel } from './lib/perspective';
 import { buildReport, buildSession, download, readSession, renderAnnotated } from './lib/files';
 import { shrinkPhoto } from './lib/photo';
 import { composeCutout } from './lib/cutout';
+import { gapPx } from './lib/depth';
 import { adjustImage } from './lib/adjust';
 import { viewStore } from './lib/viewStore';
 import { connectDrive, disconnectDrive, downloadDrivePhoto, isDriveConnected, pickDrivePhotos, prepareDrive } from './lib/drive';
@@ -732,8 +733,8 @@ export default function App() {
   };
 
   /**
-   * Échelle recalculée à partir des écarts réels saisis entre repères : écart mesuré en px le long de X
-   * (repère précédent, ou butée X = 0 pour le premier), mm/px par moindres carrés (Σ mm·px / Σ px²).
+   * Échelle recalculée à partir des écarts réels saisis entre repères : écart mesuré en px entre repères
+   * parallèles, perpendiculairement (repère précédent, ou butée pour le premier), mm/px par moindres carrés (Σ mm·px / Σ px²).
    * Les profondeurs des crans, positions X, écarts et longueurs suivent la nouvelle échelle.
    */
   const recalibrateFromMarkers = (values: Array<number | null>) =>
@@ -741,12 +742,9 @@ export default function App() {
     withBusy(async () => {
       try {
         const frame = axes?.frame ?? toBottomEdge(await api.keyFrame(image));
-        const lu = Math.hypot(frame.u[0], frame.u[1]) || 1;
-        // Position X (px) d'un repère : son milieu projeté sur l'axe X depuis l'origine (cran de butée).
-        const xPx = ([a, b]: Annotation) =>
-          (((a[0] + b[0]) / 2 - frame.origin[0]) * frame.u[0] + ((a[1] + b[1]) / 2 - frame.origin[1]) * frame.u[1]) / lu;
+        // Écart entre repères parallèles (px) : distance perpendiculaire au précédent (le premier : à la butée).
         const pairs = annotations
-          .map((a, i) => [Math.abs(xPx(a) - (i === 0 ? 0 : xPx(annotations[i - 1]))), values[i] ?? null] as const)
+          .map((a, i) => [gapPx(a, i === 0 ? null : annotations[i - 1], frame.origin), values[i] ?? null] as const)
           .filter((p): p is readonly [number, number] => p[1] !== null && p[1] > 0 && p[0] > 0);
         if (!pairs.length) return;
         let num = 0, den = 0;

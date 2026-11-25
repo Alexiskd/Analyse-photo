@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
 import type { Annotation, Axes, Point } from '../types';
 import { dist } from '../lib/geometry';
-import { depthMm, mm3, positionMm } from '../lib/depth';
+import { depthMm, gapMm, mm3, positionMm } from '../lib/depth';
 
 interface Props {
   annotations: Annotation[];
@@ -70,10 +70,9 @@ export function MeasureTable({ annotations, realMm, onRealMm, selected, onSelect
               <TableCell align="center">{i + 1}</TableCell>
               <TableCell align="center">{(() => { const v = positionMm([a, b], axes); return v === null ? '—' : mm3(v); })()}</TableCell>
               <TableCell align="center">{(() => {
-                // Écart avec le repère précédent (le premier : avec la butée, X = 0).
-                const v = positionMm([a, b], axes);
-                const prev = i === 0 ? (v === null ? null : 0) : positionMm(annotations[i - 1], axes);
-                return v === null || prev === null ? '—' : mm3(v - prev);
+                // Écart entre repères parallèles : distance perpendiculaire au précédent (le premier : à la butée).
+                const v = gapMm(annotations, i, axes);
+                return v === null ? '—' : mm3(v);
               })()}</TableCell>
               <TableCell align="center">{(() => { const v = depthMm([a, b], axes); return v === null ? '—' : mm3(v); })()}</TableCell>
               <TableCell align="center">
