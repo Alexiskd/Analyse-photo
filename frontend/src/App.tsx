@@ -37,6 +37,7 @@ import FitScreenIcon from '@mui/icons-material/FitScreen';
 import FolderOpenIcon from '@mui/icons-material/FolderOpen';
 import ImageIcon from '@mui/icons-material/Image';
 import KeyIcon from '@mui/icons-material/Key';
+import LinearScaleIcon from '@mui/icons-material/LinearScale';
 import PaletteIcon from '@mui/icons-material/Palette';
 import MenuIcon from '@mui/icons-material/Menu';
 import OpenWithIcon from '@mui/icons-material/OpenWith';
@@ -496,6 +497,17 @@ export default function App() {
       }
     });
 
+  const startAnnotation = () => {
+    if (!image) return;
+    setMode('annotate');
+    setAnnotationStart(null);
+    setInfo(
+      snapToEdge
+        ? 'Repère accroché au contour : cliquez sur la lame à l’endroit voulu ; le repère se place droit, d’un bord à l’autre. Échap pour terminer.'
+        : 'Repère visuel : cliquez sur le premier point puis sur le second. Deux clics, sans glisser.',
+    );
+  };
+
   const undoAnnotation = () => {
     if (annotationStart) setAnnotationStart(null);
     else if (annotations.length) {
@@ -939,6 +951,7 @@ export default function App() {
 
   const actions: Array<{ label: string; short: string; icon: ReactNode; onClick: () => unknown; primary?: boolean; always?: boolean }> = [
     { label: drive.enabled ? 'Ouvrir recto + verso (Drive)' : 'Ouvrir recto + verso', short: 'Ouvrir', icon: drive.enabled ? <AddToDriveIcon /> : <AddPhotoAlternateIcon />, onClick: openPhotos, primary: true, always: true },
+    { label: 'Tracer repère', short: 'Repère', icon: <LinearScaleIcon />, onClick: startAnnotation, primary: true },
     { label: 'X,Y : cran de butée → pointe', short: 'X,Y', icon: <AddIcon />, onClick: startScale, primary: true },
     { label: 'Annuler repère', short: 'Annuler', icon: <UndoIcon />, onClick: undoAnnotation },
     { label: 'Effacer repères', short: 'Effacer', icon: <DeleteSweepIcon />, onClick: clearAnnotations },

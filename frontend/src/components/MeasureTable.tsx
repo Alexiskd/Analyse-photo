@@ -31,7 +31,7 @@ export function MeasureTable({ annotations, realMm, onRealMm, selected, onSelect
   if (!annotations.length) {
     return (
       <Typography variant="body2" color="text.secondary" sx={{ p: 2 }}>
-        Aucun repère. Bouton « X,Y » : cran de butée, pointe, puis écarts entre repères (mm).
+        Aucun repère. Bouton « Repère » puis appui sur la lame, ou écarts entre repères dans la fenêtre « X,Y ».
       </Typography>
     );
   }
