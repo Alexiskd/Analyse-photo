@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { segment } from '../src/analysis/segmentation';
 import { rotateMask } from '../src/analysis/background-removal';
 
-/** Masque alpha type rembg : clé plate (tête + lame) sur fond retiré. */
+/** Masque alpha type remove.bg : clé plate (tête + lame) sur fond retiré. */
 function keyAlpha(w: number, h: number) {
   const inKey = (x: number, y: number) => (x >= 300 && x < 600 && y >= 320 && y < 560) || (x >= 600 && x < 1400 && y >= 400 && y < 470);
   const alpha = new Uint8Array(w * h);
@@ -11,7 +11,7 @@ function keyAlpha(w: number, h: number) {
   return { alpha, inKey };
 }
 
-test('masque rembg : une seule clé, axe de la lame horizontal', () => {
+test('masque remove.bg : une seule clé, axe de la lame horizontal', () => {
   const [w, h] = [1600, 900];
   const { alpha, inKey } = keyAlpha(w, h);
   const seg = segment(alpha, w, h);
@@ -32,4 +32,32 @@ test('rotation du masque : 4 quarts de tour reviennent au départ', () => {
     [cw, ch] = [ch, cw];
   }
   assert.deepEqual(m, src);
+});
+
+test('remove.bg (Leonardo) : requête remove-bg en base64, masque tiré du PNG RGBA', async () => {
+  const { removeBackground } = await import('../src/analysis/background-removal');
+  const { fakeRemoveBgFetchFn } = await import('./helpers');
+  const [w, h] = [400, 240];
+  const rgb = new Uint8Array(w * h * 3).fill(210);
+  for (let y = 100; y < 140; y++) for (let x = 60; x < 340; x++) rgb.fill(90, (y * w + x) * 3, (y * w + x) * 3 + 3);
+  process.env.LEONARDO_API_KEY = 'cle-test';
+  try {
+    const { f, calls } = await fakeRemoveBgFetchFn();
+    const alpha = await removeBackground(rgb, w, h, f);
+    assert.equal(alpha.length, w * h);
+    assert.ok(alpha[120 * w + 200] > 200 && alpha[20 * w + 20] < 50);
+    const req = calls[0];
+    assert.equal((req.init.headers as Record<string, string>).Authorization, 'Bearer cle-test');
+    const body = JSON.parse(String(req.init.body));
+    assert.equal(body.model, 'remove-bg');
+    assert.equal(body.parameters.format, 'png');
+    assert.equal(body.parameters.guidances.image_reference[0].image.type, 'BASE64');
+  } finally {
+    delete process.env.LEONARDO_API_KEY;
+  }
+});
+
+test('remove.bg (Leonardo) : sans clé, erreur explicite', async () => {
+  const { removeBackground } = await import('../src/analysis/background-removal');
+  await assert.rejects(removeBackground(new Uint8Array(12), 2, 2), /LEONARDO_API_KEY/);
 });

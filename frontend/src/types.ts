@@ -6,7 +6,7 @@ export interface ImageInfo {
   width: number;
   height: number;
   version: number;
-  /** Arrière-plan retiré par rembg : fait (removed-ai), en cours (pending) ou en échec (error). */
+  /** Arrière-plan retiré par remove.bg : fait (removed-ai), en cours (pending) ou en échec (error). */
   background?: 'removed-ai' | 'pending' | 'error';
   /** Message d'erreur du détourage. */
   backgroundError?: string;
