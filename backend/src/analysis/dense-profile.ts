@@ -19,6 +19,8 @@ export interface DenseRequest {
   mmPerPx?: number | null;
   /** Échelle de l'axe Y (profondeurs) ; défaut mmPerPx. */
   mmPerPxY?: number | null;
+  /** Sensibilité des creux apprise du questionnaire (× seuil de proéminence ; défaut 1). */
+  creuxSensitivity?: number;
 }
 
 export interface DenseLine {
@@ -157,7 +159,7 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
   const mmX = req.mmPerPx && req.mmPerPx > 0 ? req.mmPerPx : null;
   const mmY = req.mmPerPxY && req.mmPerPxY > 0 ? req.mmPerPxY : mmX;
 
-  const creux: Creux[] = findCreux(sm, useTo, nominal, thr, step, bladeH).map((c, k) => {
+  const creux: Creux[] = findCreux(sm, useTo, nominal, thr, step, bladeH, req.creuxSensitivity ?? 1).map((c, k) => {
     const line = lines[c.bottom];
     const width = lines[c.end].x - lines[c.start].x + step;
     return {
@@ -280,8 +282,9 @@ function midLevelCrossing(gray: Gray, axis: Point, n: Point, tEdge: number, scal
  * Deux minima à moins de 30 % de la hauteur de lame l'un de l'autre sont fusionnés (le plus bas reste).
  * Bornes : là où le profil remonte aux trois quarts de la proéminence.
  */
-export function findCreux(sm: number[], useTo: number, nominal: number, thr: number, step: number, bladeH = nominal) {
-  const minProm = Math.max(thr, 0.06 * bladeH);
+export function findCreux(sm: number[], useTo: number, nominal: number, thr: number, step: number, bladeH = nominal, sensitivity = 1) {
+  // Sensibilité apprise (questionnaire des scans) : > 1 = seuil plus haut (moins de faux creux), < 1 = plus de creux.
+  const minProm = Math.max(thr, 0.06 * bladeH) * Math.max(0.5, Math.min(2, sensitivity));
   const cands: Array<{ i: number; prom: number }> = [];
   for (let i = 1; i < useTo - 1; i++) {
     const v = sm[i];

@@ -183,6 +183,10 @@ export const shadowFeedback = (img: ImageInfo, verdict: 'ok' | 'ombre' | 'rogne'
 export const keyKind = (img: ImageInfo, body: { creux: number; depthMax: number; depthStd: number; nominal: number; removedPercent: number; info?: Record<string, string | number | boolean> }) =>
   request<{ kind: 'taillee' | 'ebauche'; creux: number; confidence: number; updates: number }>(`/api/learning/${img.id}/kind`, json(body));
 
+/** Questionnaire d'un scan : enregistré (table scan_feedback) et appliqué au modèle ; renvoie les réglages modifiés. */
+export const sendScanForm = (img: ImageInfo, reponses: object, stats?: { creux: number; depthMax: number; depthStd: number; nominal: number; removedPercent: number }) =>
+  request<{ effets: string[]; reglages: { updates: number; creuxSensibilite: number } }>(`/api/learning/${img.id}/form`, json({ reponses, stats }));
+
 /** Scan enregistré dans cleservia (journal des derniers scans). */
 export interface ScanRecord {
   id: string;

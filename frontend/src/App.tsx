@@ -79,6 +79,8 @@ import { DenseProfileCard } from './components/DenseProfileCard';
 import { KeyScanner } from './components/KeyScanner';
 import { KeyKindBadge, type KeyKindInfo, keyKindOf } from './components/KeyKindBadge';
 import { ScanLog } from './components/ScanLog';
+import { ScanForm, type ScanAnswers } from './components/ScanForm';
+import QuizIcon from '@mui/icons-material/Quiz';
 import { MobileBar } from './components/MobileBar';
 import {
   EMPTY_CALIBRATION,
@@ -175,6 +177,9 @@ export default function App() {
   const [scanner, setScanner] = useState(false);
   const [sheet, setSheet] = useState<'outils' | 'resultats' | null>(null);
   const [scanLogOpen, setScanLogOpen] = useState(false);
+  // Questionnaire après chaque scan (une fois par photo, à l'apparition du type de clé) ; « Plus tard » le referme.
+  const [formOpen, setFormOpen] = useState(false);
+  const formAsked = useRef(new Set<string>());
   const [tab, setTab] = useState(0);
   const theme = useTheme();
   const mobile = useMediaQuery(theme.breakpoints.down('md'));
@@ -294,6 +299,23 @@ export default function App() {
       cancelled = true;
     };
   }, [dense]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!image || !keyKind || formAsked.current.has(image.id)) return;
+    formAsked.current.add(image.id);
+    const t = window.setTimeout(() => setFormOpen(true), 1500);
+    return () => window.clearTimeout(t);
+  }, [image?.id, keyKind]); // eslint-disable-line react-hooks/exhaustive-deps
+  const submitScanForm = async (a: ScanAnswers) => {
+    if (!image) return;
+    const s = dense?.stats;
+    try {
+      const r = await api.sendScanForm(image, a, s ? { creux: s.count, depthMax: s.depthMax, depthStd: s.depthStd, nominal: s.nominal, removedPercent: s.removedPercent } : undefined);
+      setFormOpen(false);
+      setInfo(`Merci, questionnaire enregistré dans cleservia : ${r.effets.join(' ; ')}.`);
+    } catch (e) {
+      setInfo(`Questionnaire non enregistré : ${errorText(e)}`);
+    }
+  };
   const buteeFromDense = dense?.lines.length && dense.lines[0].x < 1 ? dense.lines[0].heightPx : undefined;
 
   // Clé détourée (fond transparent), chargée à la demande.
@@ -1127,6 +1149,7 @@ export default function App() {
       items: [
         { label: 'Ouvrir depuis l’ordinateur', icon: <ComputerIcon />, onClick: () => photoInput.current?.click() },
         { label: 'Scanner une clé (caméra)', icon: <CameraAltIcon />, onClick: () => setScanner(true) },
+        { label: 'Questionnaire du scan (améliorer cleservia)', icon: <QuizIcon />, onClick: () => (image && keyKind ? setFormOpen(true) : setInfo('Ouvrez ou scannez une clé : le questionnaire porte sur le scan affiché.')) },
         { label: 'Journal des derniers scans (cleservia)', icon: <HistoryIcon />, onClick: () => setScanLogOpen(true) },
         { label: 'Appareil photo du téléphone', icon: <CameraAltIcon />, onClick: () => cameraInput.current?.click() },
         { label: 'Identifier la clé (recto / verso)', icon: <KeyIcon />, onClick: () => setIdentifyOpen(true) },
@@ -1499,6 +1522,7 @@ export default function App() {
           </SwipeableDrawer>
         </>
       )}
+      {formOpen && keyKind && <ScanForm key={image?.id} detected={{ kind: keyKind.kind, creux: keyKind.creux }} onSubmit={submitScanForm} onClose={() => setFormOpen(false)} />}
       {scanLogOpen && <ScanLog onClose={() => setScanLogOpen(false)} />}
       {scanner && <KeyScanner onCapture={onScan} onGallery={scanFallback} onClose={() => setScanner(false)} />}
 

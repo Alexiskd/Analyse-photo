@@ -238,6 +238,21 @@ automatiques, échelle alignée sur l'inclinaison de l'image et collée au bas d
 toujours tracé sur l'origine de l'échelle (X = 0), en pixels comme en mm, jusqu'au haut de la clé mesuré par le profil
 dense au cran : il est aligné avec l'axe Y et avec le premier repère du profil.
 
+### Questionnaire après chaque scan (réglage du modèle)
+
+Après chaque scan (une fois par photo, 1,5 s après l'apparition du type de clé), un questionnaire
+(`components/ScanForm.tsx`, aussi dans le menu) demande : type réel (taillée / ébauche), nombre réel de creux,
+détourage, ombre, butée, pointe, repères des creux, qualité de la photo, éléments à optimiser en priorité et
+observations. Les réponses vont dans la nouvelle table **`scan_feedback`** de cleservia
+(`POST /api/learning/:imageId/form`) et règlent le modèle :
+
+- **type réel** → apprentissage supervisé du perceptron « taille » (pas 0,3) ;
+- **creux réels ≠ détectés** → **sensibilité des creux** (ligne `reglages` de `shadow_model`, × 1,06 s'il y a trop
+  de creux, × 0,94 s'il en manque, entre 0,5 et 2), appliquée au seuil de proéminence du profil dense ;
+- **ombre restée / clé rognée** → seuil du perceptron d'ombre.
+
+Les autres réponses (butée, pointe, repères, détourage, qualité, priorités, commentaire) sont gardées pour l'analyse.
+
 ### Journal des derniers scans (cleservia)
 
 Menu **Journal des derniers scans (cleservia)** (`components/ScanLog.tsx`, `GET /api/learning/photos?limit=30`) : pour
