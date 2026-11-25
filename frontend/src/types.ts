@@ -6,7 +6,7 @@ export interface ImageInfo {
   width: number;
   height: number;
   version: number;
-  /** Arrière-plan : retiré par remove.bg (removed-ai), en cours (pending), en échec (error) ou retiré par couleur seulement (color). */
+  /** Arrière-plan : retiré par la gomme locale (removed-ai), en cours (pending), en échec (error) ou retiré par couleur seulement (color). */
   background?: 'removed-ai' | 'pending' | 'error' | 'color';
   /** Nombre de couleurs retirées du détourage (moteur de suppression de couleur). */
   colorRemovals?: number;
