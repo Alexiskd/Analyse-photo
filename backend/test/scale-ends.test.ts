@@ -7,7 +7,8 @@ import { scaleFromEnds } from '../src/analysis/scale-ends';
  * Clé synthétique tournée de `deg` autour de (cx, cy). Repère clé : tête x ∈ [0, 320), lame jusqu'à
  * x = 1120 ; dos (bas) de la lame à y = 100, entailles en haut (y décroissants).
  */
-function rotatedKey(deg: number) {
+/** headDrop : la tête descend sous le dos de la lame de headDrop px (bas de la tête plus bas que la lame). */
+function rotatedKey(deg: number, headDrop = 0) {
   const [w, h] = [1600, 1200];
   const [cx, cy] = [800, 600];
   const a = (deg * Math.PI) / 180;
@@ -23,7 +24,7 @@ function rotatedKey(deg: number) {
   };
   const notch = (kx: number) => (kx > 420 && kx < 1060 ? Math.max(0, 18 - Math.abs(((kx - 420) % 80) - 40) * 0.9) : 0);
   const inKey = (kx: number, ky: number) =>
-    (kx >= 0 && kx < 320 && ky >= -180 && ky < 100) || (kx >= 320 && kx < 1120 && ky >= 0 + notch(kx) && ky < 100);
+    (kx >= 0 && kx < 320 && ky >= -180 && ky < 100 + headDrop) || (kx >= 320 && kx < 1120 && ky >= 0 + notch(kx) && ky < 100);
   const rgb = new Uint8Array(w * h * 3);
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
@@ -93,5 +94,18 @@ test('axes X,Y : axe X parallèle au bas de la clé même si les appuis sont de 
   const toKeyY = (p: [number, number]) => { const X = p[0] - 800, Y = p[1] - 600, a = Math.PI / 6; return -X * Math.sin(a) + Y * Math.cos(a) + 50; };
   assert.ok(Math.abs(toKeyY(res.origin) - 100) < 2.5, `origine à y=${toKeyY(res.origin).toFixed(1)} (bord bas y=100)`);
   assert.ok(Math.abs(toKeyY(res.tip) - 100) < 2.5, `pointe à y=${toKeyY(res.tip).toFixed(1)} (bord bas y=100)`);
+  assert.ok(Math.abs(res.lengthPx - 800) < 10, `longueur ${res.lengthPx.toFixed(1)}`);
+});
+
+test('axes X,Y : axe X collé au bas de la TÊTE (tête plus basse que la lame), parallèle à la lame', () => {
+  const { rgb, w, h, toImg } = rotatedKey(30, 30);
+  const seg = segment(rgb, w, h);
+  const res = scaleFromEnds(seg, toImg(335, 50), toImg(1095, 50), null, 'butee');
+  assert.ok(res);
+  const ang = (Math.atan2(res.u[1], res.u[0]) * 180) / Math.PI;
+  assert.ok(Math.abs(ang - 30) < 0.3, `angle de X ${ang.toFixed(2)}° (30° attendu)`);
+  const toKeyY = (p: [number, number]) => { const X = p[0] - 800, Y = p[1] - 600, a = Math.PI / 6; return -X * Math.sin(a) + Y * Math.cos(a) + 50; };
+  assert.ok(Math.abs(toKeyY(res.origin) - 130) < 2.5, `origine à y=${toKeyY(res.origin).toFixed(1)} (bas de la tête y=130)`);
+  assert.ok(Math.abs(toKeyY(res.tip) - 130) < 2.5, `pointe sur l'axe à y=${toKeyY(res.tip).toFixed(1)} (130)`);
   assert.ok(Math.abs(res.lengthPx - 800) < 10, `longueur ${res.lengthPx.toFixed(1)}`);
 });

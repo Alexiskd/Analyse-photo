@@ -3,7 +3,7 @@
  * Chaque appui est accroché à l'extrémité réelle de la clé (point le plus avancé du métal dans
  * la direction tête → pointe, au voisinage de l'appui), c'est-à-dire sur la ligne de séparation entre
  * la texture du métal et celle du fond (moteur de texture appris sur la ligne cliquée). L'axe X va du cran (0) à la pointe,
- * PARALLÈLE au bord bas de la clé (dos de la lame, côté opposé aux entailles) et collé à lui.
+ * PARALLÈLE au bord bas de la lame (dos, côté opposé aux entailles), donc perpendiculaire à Y, et collé au bas de la tête.
  */
 import { Point } from './analysis.types';
 import { KeyFrame, Segmentation, keyFrame } from './segmentation';
@@ -137,6 +137,11 @@ export function scaleFromEnds(
     if (!Number.isFinite(tLine)) tLine = 0;
   }
   if (!Number.isFinite(tTop)) tTop = tLine;
+  // Axe X collé au BAS DE LA TÊTE (point le plus bas de la tête, côté opposé aux entailles), toujours
+  // parallèle au bord bas de la lame donc perpendiculaire à Y. Minimum robuste : 3e plus basse colonne
+  // (un pixel isolé, reste d'ombre ou de fond, ne déplace pas l'axe).
+  const headBottom = headBottomT(pts, sOf, tOf, start === 'butee' ? s0 : s0 + 0.25 * (s1 - s0), 1 / seg.scale);
+  if (headBottom !== null) tLine = headBottom;
 
   const at = (sv: number, tv: number): Point => [headTap[0] + sv * u2[0] + tv * n2[0], headTap[1] + sv * u2[1] + tv * n2[1]];
   const origin = at(s0, tLine);
@@ -155,6 +160,28 @@ export function scaleFromEnds(
     tip: at(s1, tLine),
     snapped: [headHit, tipHit],
   };
+}
+
+/** Bas de la tête (t' minimal robuste sur les colonnes côté tête, s' < sLimit), ou null sans tête visible. */
+export function headBottomT(
+  pts: Array<[number, number]>,
+  sOf: (s: number, t: number) => number,
+  tOf: (s: number, t: number) => number,
+  sLimit: number,
+  bin = 1,
+): number | null {
+  const cols = new Map<number, number>();
+  for (const [sv, tv] of pts) {
+    const s2 = sOf(sv, tv);
+    if (s2 >= sLimit) continue;
+    const k = Math.floor(s2 / bin);
+    const t2 = tOf(sv, tv);
+    const prev = cols.get(k);
+    if (prev === undefined || t2 < prev) cols.set(k, t2);
+  }
+  if (cols.size < 5) return null;
+  const mins = [...cols.values()].sort((a, b) => a - b);
+  return mins[Math.min(2, mins.length - 1)];
 }
 
 /**
