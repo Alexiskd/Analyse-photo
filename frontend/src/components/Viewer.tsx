@@ -19,6 +19,8 @@ interface Props {
   annotations: Annotation[];
   annotationStart: Point | null;
   axes: Axes | null;
+  /** Repère « Butée » (non numéroté) au cran de butée. */
+  butee?: Annotation | null;
   /** Nuage de points IA (cuvettes, alvéoles, perçages) et direction horizontale du cadre (axe X). */
   aiPoints?: AiPoint[];
   aiAxis?: Point | null;
@@ -212,6 +214,18 @@ export function Viewer(p: Props) {
       });
     }
     ctx.font = 'bold 14px Arial';
+    const { butee } = latest.current;
+    if (butee) {
+      const [x1, y1] = toScreen(view, butee[0]);
+      const [x2, y2] = toScreen(view, butee[1]);
+      ctx.strokeStyle = ctx.fillStyle = '#ff8a00';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+      ctx.fillText('Butée', x2 + 7, y2 - 2);
+    }
     annotations.forEach(([a, b], i) => {
       const [x1, y1] = toScreen(view, a);
       const [x2, y2] = toScreen(view, b);

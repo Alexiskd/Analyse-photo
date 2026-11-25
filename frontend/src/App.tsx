@@ -37,7 +37,6 @@ import FitScreenIcon from '@mui/icons-material/FitScreen';
 import FolderOpenIcon from '@mui/icons-material/FolderOpen';
 import ImageIcon from '@mui/icons-material/Image';
 import KeyIcon from '@mui/icons-material/Key';
-import LinearScaleIcon from '@mui/icons-material/LinearScale';
 import PaletteIcon from '@mui/icons-material/Palette';
 import MenuIcon from '@mui/icons-material/Menu';
 import OpenWithIcon from '@mui/icons-material/OpenWith';
@@ -52,7 +51,7 @@ import ComputerIcon from '@mui/icons-material/Computer';
 import FormatColorResetIcon from '@mui/icons-material/FormatColorReset';
 import RestartAltIcon from '@mui/icons-material/RestartAlt';
 import * as api from './lib/api';
-import { alongY, dist, extendAlongY, fitPlaced, parallelToY, placeOf, toBottomEdge, yDir } from './lib/geometry';
+import { alongY, buteeMarker, dist, extendAlongY, fitPlaced, markersFromGaps, parallelToY, placeOf, toBottomEdge, yDir } from './lib/geometry';
 import { makeImageToModel } from './lib/perspective';
 import { buildReport, buildSession, download, readSession, renderAnnotated } from './lib/files';
 import { shrinkPhoto } from './lib/photo';
@@ -134,6 +133,8 @@ export default function App() {
   const [faces, setFaces] = useState<Record<Face, FaceSnap> | null>(null);
   const [face, setFace] = useState<Face>('recto');
   const [lastAxesInput, setLastAxesInput] = useState<{ keyLengthMm: number | null; stepMm: number }>({ keyLengthMm: null, stepMm: 1 });
+  /** Écarts entre repères saisis dans la fenêtre des axes (butée → 1, 1 → 2, …), en mm. */
+  const [lastGaps, setLastGaps] = useState<number[]>([]);
   const [busy, setBusy] = useState(false);
   const canvasSize = useRef({ w: 0, h: 0 });
   const photoInput = useRef<HTMLInputElement>(null);
@@ -495,17 +496,6 @@ export default function App() {
       }
     });
 
-  const startAnnotation = () => {
-    if (!image) return;
-    setMode('annotate');
-    setAnnotationStart(null);
-    setInfo(
-      snapToEdge
-        ? 'Repère accroché au contour : cliquez sur la lame à l’endroit voulu ; le repère se place droit, d’un bord à l’autre. Échap pour terminer.'
-        : 'Repère visuel : cliquez sur le premier point puis sur le second. Deux clics, sans glisser.',
-    );
-  };
-
   const undoAnnotation = () => {
     if (annotationStart) setAnnotationStart(null);
     else if (annotations.length) {
@@ -649,11 +639,12 @@ export default function App() {
       }
     });
 
-  const applyAxes = (keyLengthMm: number, stepMm: number) =>
+  const applyAxes = (keyLengthMm: number, stepMm: number, gapsMm: number[] = []) =>
     image &&
     withBusy(async () => {
       setAxesDialog(false);
       setLastAxesInput({ keyLengthMm, stepMm });
+      setLastGaps(gapsMm);
       try {
         // Axes posés cran de butée → pointe s'ils viennent d'être placés, sinon axes existants, sinon repère automatique.
         const frame = scaleFrame ?? axes?.frame ?? toBottomEdge(await api.keyFrame(image));
@@ -662,6 +653,13 @@ export default function App() {
         // Perspective : position de la caméra estimée sur la lame (échelle saisie, sans pièce de référence).
         const pose = await api.pose(image, { mmPerPx }).catch(() => null);
         setAxes({ frame, keyLengthMm, stepMm, mmPerPx, pose, unit: 'mm' });
+        // Repères créés à partir des écarts saisis (butée → 1, 1 → 2, …), parallèles à Y.
+        if (gapsMm.length) {
+          setAnnotations(markersFromGaps(frame, mmPerPx, gapsMm));
+          setMarkerMm([]);
+          setSelected(new Set());
+          setTab(1);
+        }
         // Recto / verso : la même dimension de clé calibre aussi l'autre face (sa propre longueur en pixels).
         if (faces) {
           const other: Face = face === 'recto' ? 'verso' : 'recto';
@@ -938,7 +936,6 @@ export default function App() {
 
   const actions: Array<{ label: string; short: string; icon: ReactNode; onClick: () => unknown; primary?: boolean; always?: boolean }> = [
     { label: drive.enabled ? 'Ouvrir recto + verso (Drive)' : 'Ouvrir recto + verso', short: 'Ouvrir', icon: drive.enabled ? <AddToDriveIcon /> : <AddPhotoAlternateIcon />, onClick: openPhotos, primary: true, always: true },
-    { label: 'Tracer repère', short: 'Repère', icon: <LinearScaleIcon />, onClick: startAnnotation, primary: true },
     { label: 'X,Y : cran de butée → pointe', short: 'X,Y', icon: <AddIcon />, onClick: startScale, primary: true },
     { label: 'Annuler repère', short: 'Annuler', icon: <UndoIcon />, onClick: undoAnnotation },
     { label: 'Effacer repères', short: 'Effacer', icon: <DeleteSweepIcon />, onClick: clearAnnotations },
@@ -1135,6 +1132,7 @@ export default function App() {
             annotations={annotations}
             annotationStart={annotationStart}
             axes={axes}
+            butee={mmAxes ? buteeMarker(mmAxes.frame, mmAxes.mmPerPx) : null}
             aiAxis={axes?.frame.u ?? null}
             onImageClick={onImageClick}
             compact={mobile}
@@ -1156,6 +1154,7 @@ export default function App() {
             annotations={otherSnap.annotations}
             annotationStart={null}
             axes={otherSnap.axes}
+            butee={otherSnap.axes && otherSnap.axes.unit !== 'px' ? buteeMarker(otherSnap.axes.frame, otherSnap.axes.mmPerPx) : null}
             onImageClick={() => undefined}
             compact={mobile}
           />
@@ -1267,7 +1266,8 @@ export default function App() {
           stepMm={mmAxes?.stepMm ?? lastAxesInput.stepMm}
           hasAxes={!!axes}
           lengthPx={(scaleFrame ?? axes?.frame)?.lengthPx ?? null}
-          onApply={(l, st) => void applyAxes(l, st)}
+          gaps={lastGaps}
+          onApply={(l, st, g) => void applyAxes(l, st, g)}
           onRemove={removeAxes}
           onClose={() => {
             setAxesDialog(false);
