@@ -1,9 +1,10 @@
+import { fetchImage } from './api';
 /**
  * Clé détourée composée dans le navigateur : la photo déjà chargée + le masque du serveur (PNG de quelques Ko,
  * à la taille de travail), agrandi à la taille de la photo. Évite de télécharger un PNG détouré de toute la photo.
  */
 export async function composeCutout(photo: ImageBitmap, maskUrl: string): Promise<ImageBitmap> {
-  const r = await fetch(maskUrl);
+  const r = await fetchImage(maskUrl);
   if (!r.ok) throw new Error('Détourage impossible');
   const mask = await createImageBitmap(await r.blob());
   const { width: w, height: h } = photo;

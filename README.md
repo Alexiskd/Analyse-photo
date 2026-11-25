@@ -90,6 +90,13 @@ sur une face. Seules les profondeurs sont affichées ; les positions X servent u
   (`ImageInfo.background` vaut `pending`, puis `removed-ai` ou `error` avec `backgroundError`).
   Les routes `/api/images/:id/...` qui ont besoin du détourage attendent sa fin ; la photo elle-même (`GET /api/images/:id`) non.
 
+### Photo perdue par le serveur : renvoyée automatiquement
+
+Les photos sont gardées en mémoire sur le serveur : un redéploiement ou une mise en veille (offre gratuite de Render) les
+efface, et les requêtes répondaient « Photo inconnue ou expirée : rouvrez-la » (404). Le navigateur garde le fichier envoyé
+(`lib/api.ts`) : sur un 404, il renvoie la photo une seule fois, note le nouvel identifiant (les URL et requêtes suivantes
+l'utilisent) et rejoue la requête. Un message signale le rechargement.
+
 ### Visionneuse rapide
 
 - **Deux calques** : la photo (dessous) n'est redessinée que si la vue, l'image ou son placement changent ; les axes et
