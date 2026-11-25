@@ -206,6 +206,9 @@ Dans le repère de la clé, la silhouette est découpée en colonnes de 1 px le 
 La photo n'est jamais tournée pour suivre l'échelle : c'est l'échelle (axes X,Y en pixels) qui est alignée sur l'inclinaison
 de l'image affichée (`alignFrameToDisplay`, `lib/geometry.ts`) — X horizontal et Y vertical à l'écran, origine gardée au cran
 de butée sur le bas de la tête, longueur = projection de la pointe sur X. Réalignée après une rotation de 90° de l'affichage.
+L'axe X est ensuite **collé à la clé** : décalé le long de Y jusqu'à être tangent au bas de la tête (3e plus basse colonne,
+côté tête du cran de butée ; l'ombre sous la lame n'entre pas en compte) — `POST /api/images/:id/axis-tangent { origin, u, n }`
+→ `{ offset }` (`bottomTangent`, `key-ends.ts`).
 
 ### Profil dense : repères du cran de butée à la pointe, creux et statistiques
 

@@ -407,8 +407,7 @@ export default function App() {
   /** Repère X,Y dans le plan de l'image, gradué en pixels (pas d'échelle) : posé dès l'ouverture d'une photo. */
   const pixelAxes = async (img: LoadedImage): Promise<Axes | null> => {
     try {
-      const frame = alignFrameToDisplay(toHeadBottom(await api.keyFrame(img)), placeOf(img).angle);
-      return { frame, keyLengthMm: Math.round(frame.lengthPx), stepMm: 10, mmPerPx: 1, unit: 'px', pose: null };
+      return await pxAxesOf(toHeadBottom(await api.keyFrame(img)), img);
     } catch {
       return null;
     }
@@ -624,7 +623,7 @@ export default function App() {
           const res = { ...snapped, ...originAt(snapped, head) };
           // Échelle de l'image (px) : aucune dimension à saisir.
           setScaleFrame(null);
-          setAxes(pxAxesOf(res));
+          setAxes(await pxAxesOf(res));
           setAnnotationStart(null);
           setMode('pan');
           // Seule la pointe est accrochée : l'axe Y suit le point placé au cran de butée.
@@ -680,7 +679,10 @@ export default function App() {
     const img = { ...image, place: { ...pl, angle: pl.angle + (clockwise ? Math.PI / 2 : -Math.PI / 2) } };
     setImage(img);
     // Échelle en pixels : réalignée sur la nouvelle inclinaison de l'affichage.
-    if (axes && axes.unit === 'px') setAxes({ ...axes, frame: alignFrameToDisplay(axes.frame, img.place.angle) });
+    if (axes && axes.unit === 'px') {
+      const a = axes;
+      void glueToKey(img, alignFrameToDisplay(a.frame, img.place.angle)).then((frame) => setAxes({ ...a, frame }));
+    }
     fit(img);
     setInfo('Affichage tourné de 90°. Photo, repères et axes inchangés.');
   };
@@ -852,10 +854,27 @@ export default function App() {
   };
 
   /** Axes X,Y en pixels de l'image (aucune dimension saisie) sur un repère cran de butée → pointe. */
-  const pxAxesOf = (frame: KeyFrame, img: LoadedImage | null = image): Axes => {
+  const pxAxesOf = async (frame: KeyFrame, img: LoadedImage | null = image): Promise<Axes> => {
     // Échelle alignée sur l'inclinaison de l'image affichée (X horizontal, Y vertical à l'écran) ; la photo ne tourne pas.
-    const f = img ? alignFrameToDisplay(frame, placeOf(img).angle) : frame;
+    let f = img ? alignFrameToDisplay(frame, placeOf(img).angle) : frame;
+    if (img) f = await glueToKey(img, f);
     return { frame: f, keyLengthMm: Math.round(f.lengthPx), stepMm: 10, mmPerPx: 1, unit: 'px', pose: null };
+  };
+
+  /** Axe X collé à la clé : décalé le long de Y jusqu'à toucher le bas de la tête (tangent), sans la couper. */
+  const glueToKey = async (img: LoadedImage, f: KeyFrame): Promise<KeyFrame> => {
+    try {
+      const { offset } = await api.axisTangent(img.id, f.origin, f.u, f.n);
+      if (!Number.isFinite(offset) || Math.abs(offset) < 0.05) return f;
+      return {
+        ...f,
+        origin: [f.origin[0] + offset * f.n[0], f.origin[1] + offset * f.n[1]],
+        yMin: Math.min(0, f.yMin - offset),
+        yMax: f.yMax - offset,
+      };
+    } catch {
+      return f;
+    }
   };
 
   /**
@@ -870,7 +889,7 @@ export default function App() {
       setMode('pan');
       setAnnotationStart(null);
       setScaleFrame(null);
-      setAxes(pxAxesOf(res, img));
+      setAxes(await pxAxesOf(res, img));
       setInfo(
         `Cran de butée et pointe placés automatiquement : ${res.lengthPx.toFixed(1)} px (échelle de l'image)` +
           (r.shoulderFound ? `, confiance ${Math.round(r.confidence * 100)} %.` : ' — épaulement peu net, cran de butée estimé : vérifiez ou utilisez « X,Y » manuel.'),

@@ -100,6 +100,10 @@ export const matchBlank = (img: ImageInfo) =>
 export const learnBlank = (img: ImageInfo, reference: string, brand?: string, face: 'recto' | 'verso' = 'recto') =>
   request<{ reference: string; samples: number }>('/api/blanks/learn', json({ imageId: img.id, reference, brand, face }));
 
+/** Axe X collé à la clé : décalage le long de n (px) qui rend l'axe (origin, u) tangent au bas de la tête. */
+export const axisTangent = (id: string, origin: Point, u: Point, n: Point) =>
+  request<{ offset: number }>(`/api/images/${id}/axis-tangent`, json({ origin, u, n }));
+
 /** Profil dense : un repère par pas du cran de butée (origine) à la pointe (lengthPx), creux et statistiques. */
 export const denseProfile = (
   id: string,
