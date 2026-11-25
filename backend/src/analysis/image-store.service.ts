@@ -18,6 +18,14 @@ sharp.concurrency(1);
 
 export type ImageFormat = 'jpeg' | 'png';
 
+/** HEIC → RGBA (heic-decode, libheif en JavaScript : sans bibliothèque système). */
+async function heicToRgba(buffer: Buffer): Promise<{ data: Uint8Array; width: number; height: number }> {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const decodeHeic = require('heic-decode') as (o: { buffer: Uint8Array }) => Promise<{ width: number; height: number; data: Uint8ClampedArray }>;
+  const img = await decodeHeic({ buffer: new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.length) });
+  return { data: new Uint8Array(img.data.buffer, img.data.byteOffset, img.data.length), width: img.width, height: img.height };
+}
+
 interface StoredImage {
   id: string;
   rgb: Uint8Array;
@@ -49,26 +57,43 @@ export class ImageStoreService {
   /** Budget mémoire total des photos stockées (RGB + niveaux de gris). */
   private readonly maxBytes = Number(process.env.MAX_STORE_MB ?? 120) * 1024 * 1024;
 
+  /** Décodage sharp : orientation EXIF, réduction à maxEdge, RGB sRGB brut. */
+  private decode(input: Buffer | { data: Uint8Array; width: number; height: number }): Promise<{ data: Buffer; info: sharp.OutputInfo }> {
+    const src = Buffer.isBuffer(input)
+      ? sharp(input, { limitInputPixels: 120_000_000 }).rotate() // rotate() sans argument applique l'orientation EXIF
+      : sharp(Buffer.from(input.data.buffer, input.data.byteOffset, input.data.length), { raw: { width: input.width, height: input.height, channels: 4 } });
+    return src
+      .resize(this.maxEdge, this.maxEdge, { fit: 'inside', withoutEnlargement: true })
+      .removeAlpha()
+      .toColourspace('srgb')
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+  }
+
   async add(buffer: Buffer, removeShadow = process.env.REMOVE_SHADOW !== '0'): Promise<ImageInfo> {
-    let decoded: { data: Buffer; info: sharp.OutputInfo };
+    let decoded: { data: Buffer; info: sharp.OutputInfo } | undefined;
+    // HEIC (photo d'iPhone) : sharp précompilé ne lit que l'AVIF dans la famille HEIF ; décodé par heic-decode.
+    const brand = buffer.length >= 12 && buffer.toString('ascii', 4, 8) === 'ftyp' ? buffer.toString('ascii', 8, 12) : '';
+    const heic = /^(heic|heix|hevc|hevx|heim|heis|mif1|msf1)$/.test(brand);
+    let err: unknown;
     try {
-      // rotate() sans argument applique l'orientation EXIF, comme cv2.imdecode(IMREAD_COLOR).
-      decoded = await sharp(buffer, { limitInputPixels: 120_000_000 })
-        .rotate()
-        .resize(this.maxEdge, this.maxEdge, { fit: 'inside', withoutEnlargement: true })
-        .removeAlpha()
-        .toColourspace('srgb')
-        .raw()
-        .toBuffer({ resolveWithObject: true });
+      decoded = await this.decode(buffer);
     } catch (e) {
-      // HEIC (photo d'iPhone) : sharp précompilé ne lit que l'AVIF dans la famille HEIF.
-      const brand = buffer.length >= 12 && buffer.toString('ascii', 4, 8) === 'ftyp' ? buffer.toString('ascii', 8, 12) : '';
-      const heic = /^(heic|heix|hevc|hevx|heim|heis|mif1|msf1)$/.test(brand);
-      console.warn(`[images] décodage impossible (${buffer.length} octets${brand ? `, ftyp ${brand}` : ''}) : ${e instanceof Error ? e.message : e}`);
+      err = e;
+      if (heic) {
+        try {
+          decoded = await this.decode(await heicToRgba(buffer));
+        } catch (e2) {
+          err = e2;
+        }
+      }
+    }
+    if (!decoded) {
+      console.warn(`[images] décodage impossible (${buffer.length} octets${brand ? `, ftyp ${brand}` : ''}) : ${err instanceof Error ? err.message : err}`);
       throw new BadRequestException(
         heic
-          ? 'Image illisible : format HEIC (iPhone) non pris en charge. Choisissez « Le plus compatible » (JPEG) dans Réglages › Appareil photo › Formats, ou envoyez la photo depuis Safari.'
-          : 'Image illisible : format non reconnu (JPEG, PNG ou WebP attendus).',
+          ? 'Image illisible : photo HEIC (iPhone) impossible à décoder. Choisissez « Le plus compatible » (JPEG) dans Réglages › Appareil photo › Formats.'
+          : 'Image illisible : format non reconnu (JPEG, PNG, WebP ou HEIC attendus).',
       );
     }
     if (decoded.info.channels !== 3) throw new BadRequestException('Image illisible');
