@@ -31,7 +31,7 @@ import { AutoScale, MeasureOptions, autoScale, measure } from './measure';
 import { Pose, estimatePose } from './pose';
 import { KeyFrame, keyFrame, snapMarker } from './segmentation';
 import { ScaleEnds } from './scale-ends';
-import { KeyEnds, headBottomOffset } from './key-ends';
+import { KeyEnds, bottomTangent, headBottomOffset } from './key-ends';
 import { DenseProfile } from './dense-profile';
 import { Palette } from './palette';
 import { AnalyzeRequest, AnalyzeResult, DetectCoinResult, ImageInfo, Point } from './analysis.types';
@@ -154,6 +154,19 @@ export class AnalysisController {
     const lengthPx = num(body?.lengthPx);
     if (!pt(origin) || !pt(u) || !pt(n) || !lengthPx || lengthPx <= 0) throw new BadRequestException('origin, u, n ([x, y]) et lengthPx attendus.');
     return this.store.dense(id, { origin, u, n, lengthPx, stepPx: num(body.stepPx), mmPerPx: num(body.mmPerPx) ?? null, mmPerPxY: num(body.mmPerPxY) ?? null });
+  }
+
+  /**
+   * Axe X collé à la clé : body { origin, u, n } → décalage le long de n (px) qui rend l'axe tangent au bas de la tête.
+   */
+  @Post(':id/axis-tangent')
+  axisTangent(@Param('id', ParseUUIDPipe) id: string, @Body() body: Record<string, unknown>): { offset: number } {
+    const pt = (v: unknown): v is Point => Array.isArray(v) && v.length === 2 && v.every((c) => typeof c === 'number' && Number.isFinite(c));
+    const { origin, u, n } = body ?? {};
+    if (!pt(origin) || !pt(u) || !pt(n)) throw new BadRequestException('origin, u, n ([x, y]) attendus.');
+    const offset = bottomTangent(this.store.segmentation(id), origin, u, n);
+    if (offset === null) throw new UnprocessableEntityException('Aucune clé détectée sur la photo.');
+    return { offset: Math.round(offset * 100) / 100 };
   }
 
   @Get(':id')

@@ -84,3 +84,22 @@ test('bas de la tête : l’ombre sous la lame ne le déplace pas', async () => 
   // Bas de la tête (y = 100 du repère clé, soit y = 650 dans la photo), pas le bas de l'ombre (y = 675).
   assert.ok(Math.abs(p[1] - toImg(0, 100)[1]) < 3, `bas de la tête à y=${p[1].toFixed(1)} (${toImg(0, 100)[1]} attendu)`);
 });
+
+test('axe X collé : tangent au bas de la tête, même pour un axe incliné de quelques degrés', async () => {
+  const { bottomTangent } = await import('../src/analysis/key-ends');
+  const { rgb, w, h, toImg } = rotatedKey(0);
+  const seg = segment(maskOf(rgb, w, h), w, h);
+  // Axe horizontal passant 30 px sous le cran de butée : décalage ≈ +30 vers le haut... ici n = (0, −1).
+  const butee = toImg(320, 130);
+  const off = bottomTangent(seg, butee, [1, 0], [0, -1])!;
+  assert.ok(Math.abs(off - 30) < 2, `décalage ${off} (30 attendu)`);
+  // Axe incliné de 3° : la droite décalée touche le bas de la tête (y = 650 dans la photo) sans la couper.
+  const a = (3 * Math.PI) / 180;
+  const u: [number, number] = [Math.cos(a), Math.sin(a)], n: [number, number] = [Math.sin(a), -Math.cos(a)];
+  const off2 = bottomTangent(seg, butee, u, n)!;
+  const o: [number, number] = [butee[0] + off2 * n[0], butee[1] + off2 * n[1]];
+  // Coin bas-gauche de la tête (x clé = 0, y = 100) : le plus bas pour un axe qui monte vers la droite.
+  const corner = toImg(0, 100);
+  const tCorner = (corner[0] - o[0]) * n[0] + (corner[1] - o[1]) * n[1];
+  assert.ok(Math.abs(tCorner) < 2.5, `coin de la tête à ${tCorner.toFixed(2)} px de l'axe`);
+});

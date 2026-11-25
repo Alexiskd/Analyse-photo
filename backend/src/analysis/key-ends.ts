@@ -161,3 +161,33 @@ export function shoulderIndex(hi: Float64Array, lo: Float64Array, nb: number): n
   return -1;
 }
 
+
+/**
+ * Axe X collé à la clé : pour un axe de direction u (normale n, vers les entailles) passant par `origin`, décalage
+ * le long de n qui rend l'axe tangent au bas de la tête de la clé (côté s < 0 du cran de butée ; toute la clé s'il
+ * n'y a pas de tête de ce côté). Minimum robuste : 3e plus basse colonne de 1 px (un pixel isolé ne compte pas).
+ * L'ombre portée sous la lame (côté s > 0) n'est pas prise en compte.
+ */
+export function bottomTangent(seg: Segmentation, origin: [number, number], u: [number, number], n: [number, number]): number | null {
+  const f = keyFrame(seg);
+  if (!f) return null;
+  const { width: w, height: h, labels, scale } = seg;
+  const lu = Math.hypot(u[0], u[1]) || 1, ln = Math.hypot(n[0], n[1]) || 1;
+  const [ux, uy] = [u[0] / lu, u[1] / lu];
+  const [nx, ny] = [n[0] / ln, n[1] / ln];
+  const head = new Map<number, number>(), all = new Map<number, number>();
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (labels[y * w + x] !== f.componentId) continue;
+      const px = x / scale - origin[0], py = y / scale - origin[1];
+      const s = px * ux + py * uy, t = px * nx + py * ny;
+      const k = Math.floor(s);
+      if (!(all.get(k)! <= t)) all.set(k, t);
+      if (s < 0 && !(head.get(k)! <= t)) head.set(k, t);
+    }
+  }
+  const cols = head.size >= 5 ? head : all;
+  if (cols.size < 5) return null;
+  const mins = [...cols.values()].sort((a, b) => a - b);
+  return mins[Math.min(2, mins.length - 1)];
+}
