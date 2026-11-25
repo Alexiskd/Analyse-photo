@@ -180,8 +180,22 @@ export const shadowFeedback = (img: ImageInfo, verdict: 'ok' | 'ombre' | 'rogne'
   request<{ backend: string; updates: number; weights: number[] }>(`/api/learning/${img.id}/feedback`, json({ verdict }));
 
 /** Clé taillée ou ébauche (au moins un creux ?) : enregistré dans cleservia, le perceptron « taille » apprend. */
-export const keyKind = (img: ImageInfo, body: { creux: number; depthMax: number; depthStd: number; nominal: number; removedPercent: number }) =>
+export const keyKind = (img: ImageInfo, body: { creux: number; depthMax: number; depthStd: number; nominal: number; removedPercent: number; info?: Record<string, string | number | boolean> }) =>
   request<{ kind: 'taillee' | 'ebauche'; creux: number; confidence: number; updates: number }>(`/api/learning/${img.id}/kind`, json(body));
+
+/** Scan enregistré dans cleservia (journal des derniers scans). */
+export interface ScanRecord {
+  id: string;
+  createdAt: string;
+  width: number;
+  height: number;
+  params: Record<string, unknown>;
+  rendu: Record<string, unknown>;
+  thumbnail?: string;
+  feedback?: 'ok' | 'ombre' | 'rogne';
+}
+/** Derniers scans enregistrés (plus récents d'abord). */
+export const recentScans = (limit = 20) => request<ScanRecord[]>(`/api/learning/photos?limit=${limit}`);
 
 /** Axe X collé à la clé : décalage le long de n (px) qui rend l'axe (origin, u) tangent au bas de la tête. */
 export const axisTangent = (id: string, origin: Point, u: Point, n: Point) =>

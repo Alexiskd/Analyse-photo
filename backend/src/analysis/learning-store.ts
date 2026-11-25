@@ -129,7 +129,7 @@ class LearningStore {
    * logistique « taille » (nouveaux poids de cleservia) prédit le même type à partir du profil dense, puis apprend
    * de l'écart (descente de gradient, pas 0,1). Type et nombre de creux sont enregistrés avec la photo.
    */
-  async kind(id: string, k: KindInput) {
+  async kind(id: string, k: KindInput, info: Record<string, unknown> = {}) {
     await this.load();
     const h = k.nominal > 0 ? k.nominal : 1;
     const f = [1, Math.min(10, Math.max(0, k.creux)) / 10, Math.min(1, Math.max(0, k.depthMax / h)), Math.min(100, Math.max(0, k.removedPercent)) / 100, Math.min(1, Math.max(0, k.depthStd / h))];
@@ -140,14 +140,16 @@ class LearningStore {
     this.kindModel.updates++;
     this.saving = this.saving.then(async () => {
       if (this.pg) {
+        // Infos accompagnant la photo (nom, origine scan / import, cotes du profil…) fusionnées dans le rendu.
         await this.pg.query(
-          'INSERT INTO photos (id, cle_type, creux) VALUES ($1, $2, $3) ON CONFLICT (id) DO UPDATE SET cle_type = $2, creux = $3',
-          [id, kind, Math.round(k.creux)],
+          `INSERT INTO photos (id, cle_type, creux, rendu) VALUES ($1, $2, $3, $4::jsonb)
+           ON CONFLICT (id) DO UPDATE SET cle_type = $2, creux = $3, rendu = COALESCE(photos.rendu, '{}'::jsonb) || $4::jsonb`,
+          [id, kind, Math.round(k.creux), JSON.stringify({ ...info, cleType: kind, creux: Math.round(k.creux) })],
         );
         await this.saveModel();
       } else if (this.file) {
         const rec = this.file.photos.find((x) => x.id === id);
-        if (rec) rec.rendu = { ...rec.rendu, cleType: kind, creux: Math.round(k.creux) };
+        if (rec) rec.rendu = { ...rec.rendu, ...info, cleType: kind, creux: Math.round(k.creux) };
         await this.saveFile();
       }
     }).catch((e: Error) => console.warn(`[cleservia] type de clé non enregistré : ${e.message}`));
@@ -185,6 +187,29 @@ class LearningStore {
     }).catch((e: Error) => console.warn(`[cleservia] avis non enregistré : ${e.message}`));
     await this.saving;
     return this.info();
+  }
+
+  /** Journal des derniers scans (plus récents d'abord), avec vignette, paramètres, rendu, type de clé et avis. */
+  async recent(limit = 20): Promise<PhotoRecord[]> {
+    await this.load();
+    const n = Math.max(1, Math.min(100, Math.round(limit) || 20));
+    if (this.pg) {
+      const { rows } = await this.pg.query(
+        'SELECT id, created_at, width, height, params, rendu, thumbnail, feedback, cle_type, creux FROM photos ORDER BY created_at DESC LIMIT $1',
+        [n],
+      );
+      return rows.map((r) => ({
+        id: String(r.id),
+        createdAt: new Date(r.created_at as string).toISOString(),
+        width: Number(r.width) || 0,
+        height: Number(r.height) || 0,
+        params: (r.params as Record<string, unknown>) ?? {},
+        rendu: { ...((r.rendu as Record<string, unknown>) ?? {}), ...(r.cle_type ? { cleType: r.cle_type, creux: r.creux } : {}) },
+        thumbnail: (r.thumbnail as string) ?? undefined,
+        feedback: (r.feedback as Verdict) ?? undefined,
+      }));
+    }
+    return [...(this.file?.photos ?? [])].reverse().slice(0, n);
   }
 
   private persist(rec: PhotoRecord) {
