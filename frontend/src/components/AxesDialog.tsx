@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Button, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, InputAdornment, TextField } from '@mui/material';
+import { Box, Button, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, InputAdornment, TextField, Typography } from '@mui/material';
 
 interface Props {
   keyLengthMm: number | null;
@@ -9,13 +9,15 @@ interface Props {
   lengthLabel?: string;
   /** Distance cran de butée → pointe en pixels (après les deux appuis) : relie la longueur et l'échelle. */
   lengthPx?: number | null;
-  onApply: (keyLengthMm: number, stepMm: number) => void;
+  /** Écarts entre repères (mm) déjà saisis : butée → repère 1, puis repère 1 → 2, etc. */
+  gaps?: number[];
+  onApply: (keyLengthMm: number, stepMm: number, gapsMm: number[]) => void;
   onRemove: () => void;
   onClose: () => void;
 }
 
 /** Saisie des axes X,Y : longueur cran de butée → pointe (mm) ou échelle (µm/px), liées entre elles, et pas des graduations. */
-export function AxesDialog({ keyLengthMm, stepMm, hasAxes, lengthLabel, lengthPx, onApply, onRemove, onClose }: Props) {
+export function AxesDialog({ keyLengthMm, stepMm, hasAxes, lengthLabel, lengthPx, gaps: initialGaps = [], onApply, onRemove, onClose }: Props) {
   const px = lengthPx && lengthPx > 0 ? lengthPx : null;
   const fmt = (v: number, d: number) => String(+v.toFixed(d)).replace('.', ',');
   const [length, setLength] = useState(keyLengthMm ? String(keyLengthMm) : '');
@@ -37,7 +39,12 @@ export function AxesDialog({ keyLengthMm, stepMm, hasAxes, lengthLabel, lengthPx
   const st = Number(step.replace(',', '.').replace(/\s/g, ''));
   const lengthOk = Number.isFinite(l) && l > 0 && l <= 500;
   const stepOk = Number.isFinite(st) && st > 0 && (!lengthOk || st <= l);
-  const valid = lengthOk && stepOk;
+  // Écarts entre repères : la première ligne part du cran de butée.
+  const [gaps, setGaps] = useState<string[]>(initialGaps.map((g) => fmt(g, 3)));
+  const gapVals = gaps.map((g) => Number(g.replace(',', '.')));
+  const gapOk = (i: number) => gaps[i].trim() === '' || (Number.isFinite(gapVals[i]) && gapVals[i] > 0);
+  const gapsOk = gaps.every((_, i) => gapOk(i)) && (!lengthOk || gapVals.filter((v) => v > 0).reduce((a, b) => a + b, 0) <= l);
+  const valid = lengthOk && stepOk && gapsOk;
   return (
     <Dialog
       open
@@ -49,7 +56,7 @@ export function AxesDialog({ keyLengthMm, stepMm, hasAxes, lengthLabel, lengthPx
           component: 'form',
           onSubmit: (e: React.FormEvent) => {
             e.preventDefault();
-            if (valid) onApply(l, st);
+            if (valid) onApply(l, st, gapVals.filter((v, i) => gaps[i].trim() !== '' && v > 0));
           },
         },
       }}
@@ -87,6 +94,40 @@ export function AxesDialog({ keyLengthMm, stepMm, hasAxes, lengthLabel, lengthPx
           error={!stepOk}
           slotProps={{ input: { endAdornment: <InputAdornment position="end">mm</InputAdornment> }, htmlInput: { inputMode: 'decimal' } }}
         />
+        <Typography variant="subtitle2" sx={{ mt: 2 }}>
+          Écarts entre repères (mm)
+        </Typography>
+        <Typography variant="caption" color="text.secondary">
+          Un repère « Butée » est posé au cran de butée ; chaque écart crée le repère suivant, parallèle à Y.
+        </Typography>
+        {gaps.map((g, i) => (
+          <TextField
+            key={i}
+            fullWidth
+            size="small"
+            margin="dense"
+            label={i === 0 ? 'Butée → repère 1' : `Repère ${i} → repère ${i + 1}`}
+            value={g}
+            onChange={(e) => setGaps(gaps.map((v, k) => (k === i ? e.target.value : v)))}
+            error={!gapOk(i)}
+            slotProps={{ input: { endAdornment: <InputAdornment position="end">mm</InputAdornment> }, htmlInput: { inputMode: 'decimal' } }}
+          />
+        ))}
+        {!gapsOk && gaps.every((_, i) => gapOk(i)) && (
+          <Typography variant="caption" color="error">
+            La somme des écarts dépasse la longueur cran de butée → pointe.
+          </Typography>
+        )}
+        <Box sx={{ display: 'flex', gap: 1, mt: 0.5 }}>
+          <Button size="small" onClick={() => setGaps([...gaps, ''])}>
+            + Ajouter un repère
+          </Button>
+          {gaps.length > 0 && (
+            <Button size="small" color="inherit" onClick={() => setGaps(gaps.slice(0, -1))}>
+              − Retirer le dernier
+            </Button>
+          )}
+        </Box>
         <DialogContentText variant="body2" sx={{ mt: 1 }}>
           X suit la lame du cran de butée jusqu’à la pointe (dos rectiligne, ou axe central pour une clé réversible) ;
           Y la croise au cran de butée. Toute clé plate, toute orientation.

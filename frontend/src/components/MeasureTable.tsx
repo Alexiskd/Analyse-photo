@@ -31,7 +31,7 @@ export function MeasureTable({ annotations, realMm, onRealMm, selected, onSelect
   if (!annotations.length) {
     return (
       <Typography variant="body2" color="text.secondary" sx={{ p: 2 }}>
-        Aucun repère. Bouton « Repère » puis appui sur la lame.
+        Aucun repère. Bouton « X,Y » : cran de butée, pointe, puis écarts entre repères (mm).
       </Typography>
     );
   }
@@ -48,16 +48,33 @@ export function MeasureTable({ annotations, realMm, onRealMm, selected, onSelect
           <TableRow>
             <TableCell align="center">Repère</TableCell>
             <TableCell align="center">X (mm)</TableCell>
+            <TableCell align="center">Écart (mm)</TableCell>
             <TableCell align="center">Profondeur (mm)</TableCell>
             <TableCell align="center">Longueur (mm)</TableCell>
             {onRealMm && <TableCell align="center">Longueur réelle (mm)</TableCell>}
           </TableRow>
         </TableHead>
         <TableBody>
+          {axes && axes.unit !== 'px' && (
+            <TableRow>
+              <TableCell align="center" sx={{ color: '#ff8a00', fontWeight: 600 }}>Butée</TableCell>
+              <TableCell align="center">{mm3(0)}</TableCell>
+              <TableCell align="center">—</TableCell>
+              <TableCell align="center">—</TableCell>
+              <TableCell align="center">—</TableCell>
+              {onRealMm && <TableCell />}
+            </TableRow>
+          )}
           {annotations.map(([a, b], i) => (
             <TableRow key={i} hover selected={selected.has(i)} onClick={() => toggle(i)} sx={{ cursor: 'pointer' }}>
               <TableCell align="center">{i + 1}</TableCell>
               <TableCell align="center">{(() => { const v = positionMm([a, b], axes); return v === null ? '—' : mm3(v); })()}</TableCell>
+              <TableCell align="center">{(() => {
+                // Écart avec le repère précédent (le premier : avec la butée, X = 0).
+                const v = positionMm([a, b], axes);
+                const prev = i === 0 ? (v === null ? null : 0) : positionMm(annotations[i - 1], axes);
+                return v === null || prev === null ? '—' : mm3(v - prev);
+              })()}</TableCell>
               <TableCell align="center">{(() => { const v = depthMm([a, b], axes); return v === null ? '—' : mm3(v); })()}</TableCell>
               <TableCell align="center">
                 {lengthUm(a, b) !== null ? (lengthUm(a, b)! / 1000).toLocaleString('fr-FR', { minimumFractionDigits: 3, maximumFractionDigits: 3 }) : '—'}

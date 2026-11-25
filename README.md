@@ -275,6 +275,10 @@ les deux champs sont liés par la distance cran → pointe mesurée en pixels (l
 
 Onglet Repères, colonne **Longueur réelle (mm)** : l'utilisateur saisit sa propre longueur pour chaque repère (virgule ou point, validée par Entrée ou en quittant le champ). L'échelle est aussitôt recalculée par moindres carrés sur tous les repères saisis (mm/px = Σ mm·px / Σ px²), puis les **profondeurs des crans**, positions X et longueurs suivent la nouvelle échelle (échelle uniforme : la perspective n'est plus utilisée). Le message donne l'écart maximal entre saisie et mesure quand plusieurs repères sont saisis.
 
+### Repères créés par leurs écarts (fenêtre des axes X,Y)
+
+Le bouton « Tracer repère » est retiré : les repères se créent dans la fenêtre des axes X,Y, en même temps que la longueur cran de butée → pointe, l'échelle et le pas. Petit tableau d'**écarts (mm)** : « Butée → repère 1 », puis « Repère 1 → repère 2 », etc. (+ / − pour ajouter ou retirer une ligne). Un repère **Butée** (non numéroté, orange) est posé au cran de butée (X = 0) ; chaque écart crée le repère suivant le long de X, parallèle à Y, sur la largeur de lame. Le tableau sous la visionneuse a une colonne **Écart (mm)** (avec le repère précédent, le premier avec la butée).
+
 ### Code de taille (sans IA)
 
 `GET /api/images/:id/bitting?mmPerPx=&depthStepMm=&stepSource=catalogue|client` (ou `keyLengthMm=`) lit le

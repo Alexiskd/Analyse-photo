@@ -124,3 +124,36 @@ export function extendAlongY(seg: Annotation, n: Point, end: 'haut' | 'bas', px:
   out[k] = [s[k][0] + sign * step * n[0], s[k][1] + sign * step * n[1]];
   return out;
 }
+
+/** Hauteur d'un repère créé (px) : largeur de lame du repère, sinon 5 mm. */
+function markerHeightPx(f: KeyFrame, mmPerPx: number): number {
+  return f.yMax > f.yMin && f.yMax - f.yMin > 1 ? f.yMax - f.yMin : 5 / mmPerPx;
+}
+
+/** Repère « Butée » : au cran de butée (X = 0), parallèle à Y, du bas de la clé sur la largeur de lame. */
+export function buteeMarker(f: KeyFrame, mmPerPx: number): Annotation {
+  const n = yDir(f);
+  const hgt = markerHeightPx(f, mmPerPx);
+  const a: Point = [f.origin[0] + f.yMin * n[0], f.origin[1] + f.yMin * n[1]];
+  return [a, [a[0] + hgt * n[0], a[1] + hgt * n[1]]];
+}
+
+/**
+ * Repères créés à partir des écarts saisis (mm) : le premier à gaps[0] du cran de butée le long de X,
+ * chacun des suivants à gaps[k] du précédent ; tous parallèles à Y, de la même hauteur que la butée.
+ */
+export function markersFromGaps(f: KeyFrame, mmPerPx: number, gapsMm: number[]): Annotation[] {
+  const [a0, b0] = buteeMarker(f, mmPerPx);
+  const lu = Math.hypot(f.u[0], f.u[1]) || 1;
+  const u: Point = [f.u[0] / lu, f.u[1] / lu];
+  const out: Annotation[] = [];
+  let x = 0;
+  for (const g of gapsMm) {
+    x += g / mmPerPx;
+    out.push([
+      [a0[0] + x * u[0], a0[1] + x * u[1]],
+      [b0[0] + x * u[0], b0[1] + x * u[1]],
+    ]);
+  }
+  return out;
+}
