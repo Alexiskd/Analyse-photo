@@ -9,7 +9,7 @@ import { eraseBackground } from './bg-eraser';
 import { resizeArea, rgbToGray } from './vision';
 import { workChannels } from './segmentation';
 import { filterSurface, refineMaskEdges } from './surface-filter';
-import { cutShadow, ShadowReport } from './shadow-cut';
+import { cutShadow, ShadowOptions, ShadowReport } from './shadow-cut';
 
 const WORK_EDGE = 1200;
 
@@ -21,12 +21,12 @@ export interface BackgroundResult {
 }
 
 /** Masque alpha (0 = fond, 255 = clé) aux dimensions de la photo, par la gomme de fond locale. */
-export async function removeBackground(rgb: Uint8Array, width: number, height: number, weights?: number[]): Promise<Uint8Array> {
-  return (await removeBackgroundDetailed(rgb, width, height, weights)).alpha;
+export async function removeBackground(rgb: Uint8Array, width: number, height: number, weights?: number[], opts?: ShadowOptions): Promise<Uint8Array> {
+  return (await removeBackgroundDetailed(rgb, width, height, weights, opts)).alpha;
 }
 
 /** Détourage + rapport du retrait d'ombre (paramètres et rendu de la photo). */
-export async function removeBackgroundDetailed(rgb: Uint8Array, width: number, height: number, weights?: number[]): Promise<BackgroundResult> {
+export async function removeBackgroundDetailed(rgb: Uint8Array, width: number, height: number, weights?: number[], opts?: ShadowOptions): Promise<BackgroundResult> {
   // Calcul lourd (~0,5 s) laissé après l'envoi de la réponse : la photo s'affiche d'abord.
   await new Promise((r) => setImmediate(r));
   const scale = Math.min(1, WORK_EDGE / Math.max(width, height));
@@ -37,7 +37,7 @@ export async function removeBackgroundDetailed(rgb: Uint8Array, width: number, h
   refineMaskEdges(mask, gray, gray.width, gray.height);
   filterSurface(mask, gray.width, gray.height);
   // Ombre portée collée à la clé (bande lisse d'épaisseur régulière) : retirée, puis contour re-filtré.
-  const shadow = cutShadow(mask, gray, weights);
+  const shadow = cutShadow(mask, gray, weights, opts);
   if (shadow.removedPx) filterSurface(mask, gray.width, gray.height);
   const small = Buffer.alloc(mask.length);
   for (let i = 0; i < mask.length; i++) small[i] = mask[i] ? 255 : 0;

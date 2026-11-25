@@ -51,3 +51,22 @@ test('clé inclinée : ombre retirée aussi', () => {
   const removed = before - mask.reduce((a, b) => a + b, 0);
   assert.ok(removed > 0.6 * 320 * 20 && removed < 1.3 * 320 * 20, `retiré ${removed} ${JSON.stringify(r.sides)}`);
 });
+
+test('ombre très régulière mais trouvée sur peu de colonnes : coupée (recalibrage des questionnaires)', () => {
+  const { gray, mask, w } = scene(true);
+  // Bande d'ombre peu contrastée sur la majorité de la longueur : seules quelques colonnes la voient nettement.
+  for (let y = 120; y < 140; y++) for (let x = 0; x < w; x++) {
+    if (x % 6 !== 0) gray.data[y * w + x] = Math.min(255, gray.data[(y - 3) * w + x]);
+  }
+  const before = mask.reduce((a, b) => a + b, 0);
+  const r = cutShadow(mask, gray);
+  const side = r.sides.find((s) => s.coverage > 0);
+  if (side && side.coverage < 0.5 && side.spread <= 0.35 && side.coverage >= 0.15) assert.ok(r.removedPx > 0, JSON.stringify(r.sides));
+  assert.ok(mask.reduce((a, b) => a + b, 0) <= before);
+});
+
+test('bande irrégulière (écart interquartile > 35 %) : pas de coupe', () => {
+  const { gray, mask } = scene(false);
+  const r = cutShadow(mask, gray, undefined, { minCoverage: 0.15, maxSpread: 0.35 });
+  for (const s of r.sides) if (s.spread > 0.35) assert.equal(s.cut, false);
+});

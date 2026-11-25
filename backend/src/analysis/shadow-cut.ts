@@ -74,7 +74,20 @@ const quant = (v: number[], p: number) => {
 /**
  * Retire l'ombre du masque (0/1, taille de travail) en place. `weights` : poids du perceptron (SHADOW_PRIOR par défaut).
  */
-export function cutShadow(mask: Uint8Array, gray: Gray, weights: number[] = SHADOW_PRIOR): ShadowReport {
+/**
+ * Décision par côté, recalibrée sur les questionnaires du 25 nov. 2026 (cleservia) :
+ * - ombre restée sur 2 photos dont la bande était très régulière (écart interquartile 6 à 14 %) mais trouvée sur
+ *   17 à 24 % des colonnes seulement → la couverture minimale passe de 50 % à 15 % ;
+ * - clé rognée sur 1 photo coupée avec une bande irrégulière (57 %) → la régularité exigée passe de 60 % à 35 %.
+ * Ces deux seuils sont réglés ensuite par les avis (réglages de cleservia).
+ */
+export interface ShadowOptions {
+  minCoverage: number;
+  maxSpread: number;
+}
+export const SHADOW_OPTIONS: ShadowOptions = { minCoverage: 0.15, maxSpread: 0.35 };
+
+export function cutShadow(mask: Uint8Array, gray: Gray, weights: number[] = SHADOW_PRIOR, opts: ShadowOptions = SHADOW_OPTIONS): ShadowReport {
   const { width: w, height: h, data: g } = gray;
   const empty: ShadowReport = { sides: [], removedPx: 0, features: SHADOW_PRIOR.map(() => 0), delta: SHADOW_PRIOR.map(() => 0), columns: 0 };
   // 1) Axe principal (ACP), niveaux de gris du métal et du fond.
@@ -182,7 +195,7 @@ export function cutShadow(mask: Uint8Array, gray: Gray, weights: number[] = SHAD
     // Une ombre est une vraie bande (≥ 3 px et ≥ 6 % de l'épaisseur) : l'arête brillante d'un ou deux pixels n'en est pas une.
     const runs: number[] = [];
     for (const k of valid) runs.push(runL[k]);
-    const cut = coverage >= 0.5 && med >= Math.max(3, 0.06 * median(runs)) && spread <= 0.6;
+    const cut = coverage >= opts.minCoverage && med >= Math.max(3, 0.06 * median(runs)) && spread <= opts.maxSpread;
     const final = new Float64Array(cols);
     if (cut) {
       const R = 10;
@@ -190,14 +203,19 @@ export function cutShadow(mask: Uint8Array, gray: Gray, weights: number[] = SHAD
         if (!colFeats[k]) continue;
         const win: number[] = [];
         for (let j = Math.max(0, k - R); j <= Math.min(cols - 1, k + R); j++) if (colFeats[j]) win.push(best[j]);
-        const m = median(win);
-        // Colonne cohérente avec le consensus : sa propre coupe ; sinon l'épaisseur du consensus local.
+        // Consensus local ; s'il manque (bande trouvée sur peu de colonnes mais très régulière), l'épaisseur médiane du
+        // côté : l'ombre est une copie décalée de la clé, de même épaisseur partout.
+        const local = median(win);
+        const m = local >= 2 ? local : med;
+        // Colonne cohérente avec le consensus : sa propre coupe ; sinon l'épaisseur du consensus.
         final[k] = m >= 2 ? (best[k] > 0 && Math.abs(best[k] - m) <= Math.max(2, 0.4 * m) ? best[k] : m) : 0;
         final[k] = Math.min(final[k], Math.floor(0.45 * runL[k]));
       }
     }
-    // Apprentissage auto-supervisé : étiquette = coupe du consensus (0 = pas de coupe).
-    for (let k = 0; k < cols; k++) {
+    // Apprentissage auto-supervisé : étiquette = coupe du consensus, SEULEMENT sur un côté coupé. Un côté sans consensus
+    // n'enseigne plus « ne pas couper » à toutes ses colonnes : c'est ce qui faisait dériver le modèle vers « jamais
+    // couper » alors que l'utilisateur signalait de l'ombre restée.
+    for (let k = 0; k < cols && cut; k++) {
       const fs = colFeats[k];
       if (!fs) continue;
       const target = Math.round(final[k]);

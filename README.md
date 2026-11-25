@@ -253,6 +253,21 @@ observations. Les réponses vont dans la nouvelle table **`scan_feedback`** de c
 
 Les autres réponses (butée, pointe, repères, détourage, qualité, priorités, commentaire) sont gardées pour l'analyse.
 
+### Recalibrage sur les questionnaires (v2)
+
+Données du 25 nov. 2026 (4 scans, 4 avis) : 2 photos « ombre restée » avaient une bande d'ombre très régulière
+(écart interquartile 6–14 %) mais vue sur 17–24 % des colonnes seulement (seuil 50 %) ; 1 photo « clé rognée » avait
+été coupée sur une bande irrégulière (57 %, seuil 60 %). Et l'auto-apprentissage sur les côtés SANS consensus
+apprenait « ne pas couper » à chaque colonne (biais −0,6 → −1,05, bord net 2,2 → 1,6 malgré les avis).
+
+- Décision d'un côté : couverture ≥ **15 %** et irrégularité ≤ **35 %** (seuils appris dans `reglages`) ; à faible
+  couverture, l'épaisseur médiane du côté est appliquée à toute la bande.
+- Auto-apprentissage seulement sur les côtés coupés.
+- Avis « ombre restée » : biais + 0,15 et couverture × 0,9 ; « clé rognée » : biais − 0,15, irrégularité × 0,9,
+  couverture × 1,1.
+- Au premier démarrage v2 : poids d'ombre remis aux valeurs de départ, biais décalé par le bilan des avis enregistrés,
+  tracé dans `ponderations` (source « recalibrage »). Questionnaires : `GET /api/learning/questionnaires`.
+
 ### cleservia : historique des pondérations, placements et purge
 
 - **`ponderations`** (immuable, jamais purgée) : une ligne à chaque changement de poids d'un modèle (`ombre`, `taille`,
