@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { maskOf, fakeRemoveBgFetch } from './helpers';
+import { maskOf } from './helpers';
 import { segment, keyFrame } from '../src/analysis/segmentation';
 import { alignKey } from '../src/analysis/align';
 
@@ -43,7 +43,6 @@ for (const [deg, headRight] of [[35, false], [-120, true], [90, false], [170, tr
 test('recto / verso : alignement puis mise à la même échelle (même longueur de clé en pixels)', async () => {
   const sharp = (await import('sharp')).default;
   const { ImageStoreService } = await import('../src/analysis/image-store.service');
-  const restore = await fakeRemoveBgFetch(180);
   const store = new ImageStoreService();
   const png = async (deg: number, headRight: boolean, k: number) => {
     const { rgb, w, h } = photo(deg, headRight);
@@ -51,7 +50,7 @@ test('recto / verso : alignement puis mise à la même échelle (même longueur 
   };
   const recto = await store.add(await png(20, false, 1));
   const verso = await store.add(await png(-150, true, 0.8)); // photo prise de plus loin
-  assert.equal(recto.background, 'pending'); // réponse immédiate, détourage remove.bg en arrière-plan
+  assert.equal(recto.background, 'pending'); // réponse immédiate, détourage local en arrière-plan
   await store.ready(recto.id);
   await store.ready(verso.id);
   assert.equal(store.info(store.get(recto.id)).background, 'removed-ai');
@@ -64,5 +63,4 @@ test('recto / verso : alignement puis mise à la même échelle (même longueur 
   const fv = keyFrame(store.segmentation(verso.id))!;
   assert.ok(Math.abs(fv.lengthPx - lr) < 10, `verso ${fv.lengthPx.toFixed(1)} / recto ${lr.toFixed(1)}`);
   assert.ok(fv.n[1] < -0.999, 'verso : dents au nord');
-  restore();
 });

@@ -37,15 +37,15 @@ interface StoredImage {
   gray?: Gray;
   stats?: GlobalStats;
   seg?: Segmentation;
-  /** Masque alpha remove.bg, aux dimensions de la photo. */
+  /** Masque alpha de la gomme locale (bg-eraser), aux dimensions de la photo. */
   alpha?: Uint8Array;
-  /** Détourage remove.bg en cours (lancé à l'envoi, sans bloquer l'affichage de la photo). */
+  /** Détourage local en cours (lancé à l'envoi, sans bloquer l'affichage de la photo). */
   pending?: Promise<void>;
-  /** Erreur du détourage remove.bg (affichée à la place du détourage). */
+  /** Erreur du détourage local (affichée à la place du détourage). */
   bgError?: string;
   /** Couleurs retirées du détourage (moteur de suppression de couleur), dans l'ordre. */
   colorPicks: ColorPick[];
-  /** Masque final (remove.bg × couleurs retirées) de la version courante. */
+  /** Masque final (gomme × couleurs retirées) de la version courante. */
   colorAlpha?: { version: number; alpha: Uint8Array; lastRemovedPx: number };
   palette?: Palette;
   /**
@@ -120,14 +120,14 @@ export class ImageStoreService {
     // Nouvelle photo : nouvelle équation, chiffrée dans un jeton JWE (24 h).
     image.factorsToken = encryptJwt({ img: image.id, ...randomQuadratic(), iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 86400 });
     this.images.set(image.id, image);
-    // Arrière-plan retiré par remove.bg en arrière-plan : la réponse part tout de suite (photo affichée),
+    // Arrière-plan retiré par la gomme locale, après la réponse : la réponse part tout de suite (photo affichée),
     // les routes qui ont besoin du détourage attendent ready().
     this.startBackground(image);
     this.evict();
     return this.info(image);
   }
 
-  /** Lance remove.bg sur la version courante de la photo. */
+  /** Lance la gomme de fond locale sur la version courante de la photo. */
   private startBackground(image: StoredImage) {
     const { rgb, width, height } = image;
     image.bgError = undefined;
@@ -137,14 +137,14 @@ export class ImageStoreService {
       })
       .catch((e: Error) => {
         if (image.rgb === rgb) image.bgError = e.message;
-        console.warn(`[remove.bg] détourage impossible : ${e.message}`);
+        console.warn(`[gomme] détourage impossible : ${e.message}`);
       })
       .finally(() => {
         if (image.rgb === rgb) image.pending = undefined;
       });
   }
 
-  /** Attend la fin du détourage remove.bg de la photo (s'il est en cours). */
+  /** Attend la fin du détourage local de la photo (s'il est en cours). */
   async ready(id: string): Promise<void> {
     const image = this.images.get(id);
     while (image?.pending) await image.pending;
@@ -215,7 +215,7 @@ export class ImageStoreService {
       : pipeline.jpeg({ quality: 92, chromaSubsampling: '4:4:4' }).toBuffer();
   }
 
-  /** Préchauffage : détourage calculé dès que remove.bg a répondu. */
+  /** Préchauffage : détourage calculé dès que la gomme a fini. */
   warm(id: string): void {
     void this.ready(id).then(() => {
       try {
@@ -263,7 +263,7 @@ export class ImageStoreService {
   }
 
   /**
-   * Masque final : masque remove.bg (ou photo entière si remove.bg a échoué et qu'une couleur a été retirée),
+   * Masque final : masque de la gomme locale (ou photo entière si la gomme a échoué et qu'une couleur a été retirée),
    * puis couleurs retirées, dans l'ordre. Gardé pour la version courante.
    */
   private finalAlpha(image: StoredImage): Uint8Array | undefined {
@@ -335,7 +335,7 @@ export class ImageStoreService {
     if (!crop && this.encodedOf(image).cutout) return this.encodedOf(image).cutout!;
     const version = image.version;
     const seg = this.segmentation(id);
-    // Détourage remove.bg : masque de travail agrandi.
+    // Détourage local : masque de travail agrandi.
     const alpha = await sharp(Buffer.from(alphaMask(seg)), { raw: { width: seg.width, height: seg.height, channels: 1 } })
       .resize(image.width, image.height, { fit: 'fill', kernel: 'linear' })
       .extractChannel(0) // sharp renvoie sinon 3 canaux : le masque alpha doit n'en avoir qu'un

@@ -201,7 +201,7 @@ export default function App() {
     setCutout(null);
     if (!image || !showCutout || !bitmap) return;
     let cancelled = false;
-    setInfo('Détourage de la clé (remove.bg)…');
+    setInfo('Détourage de la clé (gomme locale)…');
     // Masque léger du serveur posé sur la photo déjà chargée (pas de PNG détouré de toute la photo).
     composeCutout(bitmap, api.maskUrl(image))
       .then((bmp) => {
@@ -211,7 +211,7 @@ export default function App() {
         setInfo(
           image.background === 'color'
             ? `Clé détourée par suppression de couleur (${n} couleur${n > 1 ? 's' : ''}).`
-            : `Clé détourée : arrière-plan retiré automatiquement (remove.bg)${n ? ` puis ${n} couleur${n > 1 ? 's' : ''} retirée${n > 1 ? 's' : ''}` : ''}.`,
+            : `Clé détourée : arrière-plan retiré automatiquement (gomme locale)${n ? ` puis ${n} couleur${n > 1 ? 's' : ''} retirée${n > 1 ? 's' : ''}` : ''}.`,
         );
       })
       .catch((e) => !cancelled && setInfo(errorText(e)));
@@ -313,7 +313,7 @@ export default function App() {
   };
 
   /**
-   * Recto + verso ouverts ensemble : les deux photos sont analysées (détourage remove.bg,
+   * Recto + verso ouverts ensemble : les deux photos sont analysées (détourage local,
    * repère X,Y, rapport) et alignées dents au nord.
    */
   const openPair = (recto: File, verso: File) =>

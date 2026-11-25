@@ -40,19 +40,12 @@ niveaux de gris, variance du Laplacien, médian 5×5, réduction INTER_AREA, Can
 | GET | `/api/images/:id/palette` | Palette couleur clé / fond (pour information) |
 | GET | `/api/images/:id/bitting` | Code de taille : profondeur et niveau de chaque coupe (sans IA) |
 
-### Suppression de l'arrière-plan (remove.bg via Leonardo.Ai)
+### Suppression de l'arrière-plan (moteur de base, local)
 
-Le fond est retiré par le **modèle remove.bg**, appelé via l'API Leonardo.Ai (l'API self-service de remove.bg ferme
-le 1er décembre 2026 et passe chez Leonardo) : `POST https://cloud.leonardo.ai/api/rest/v2/generationssync`,
-`model: "remove-bg"`, photo en base64, sortie PNG RGBA dont l'alpha devient le masque. C'est le **seul** moteur.
-
-| Variable | Défaut | Rôle |
-|---|---|---|
-| `LEONARDO_API_KEY` | — | Clé API Leonardo.Ai (menu API de leonardo.ai), obligatoire |
-| `REMOVEBG_MAX_EDGE` | `1500` | Côté le plus long de la photo envoyée (le masque est agrandi ensuite) |
-| `REMOVEBG_TIMEOUT_MS` | `60000` | Délai maximal |
-
-Coût : environ 0,10 $ par photo (facturé par Leonardo).
+Le fond est retiré par la **gomme de fond locale** (`backend/src/analysis/bg-eraser.ts`), sans API ni service externe :
+modèle couleur du fond par tuiles, teinte, reflets et texture du métal ; l'ombre portée lisse reste du fond.
+Le masque (taille de travail, 1 200 px) est agrandi à la taille de la photo, puis le **moteur de suppression de couleur**
+s'applique par-dessus.
 
 ### Moteur de suppression de couleur
 
@@ -64,7 +57,7 @@ quand une photo est ouverte) : pipette, puis la couleur choisie est retirée du 
   Table de 32 768 couleurs (RVB 5 bits) : ~50 ms pour 3 Mpx.
 - **Tolérance** (ΔE 2 à 60) et **bord adouci** (dégradé linéaire au-delà de la tolérance).
 - **Partout** ou **zone touchée** (remplissage 8-connexe depuis le point, à travers le cœur de la couleur).
-- Les couleurs s'empilent sur le masque remove.bg (alpha × (1 − poids)) ; sans remove.bg, elles partent de la photo entière :
+- Les couleurs s'empilent sur le masque de la gomme locale (alpha × (1 − poids)) ; si la gomme ne trouve rien, elles partent de la photo entière :
   le détourage fonctionne alors avec la seule suppression de couleur (`background: "color"`).
 - **Annuler la dernière** / **tout rétablir** ; avant un alignement, une rotation ou une mise à l'échelle, les couleurs sont intégrées au masque.
 
@@ -86,10 +79,9 @@ sur une face. Seules les profondeurs sont affichées ; les positions X servent u
 
 - Le navigateur réduit la photo à 2 000 px de côté et la recompresse en JPEG (qualité 0,88) avant l'envoi (`frontend/src/lib/photo.ts`) ;
   le serveur garde la même taille (`MAX_IMAGE_EDGE`, 2 000 par défaut).
-- `POST /api/images` répond **sans attendre remove.bg** : la photo s'affiche tout de suite ; le détourage tourne en arrière-plan
+- `POST /api/images` répond **sans attendre la gomme** : la photo s'affiche tout de suite ; le détourage tourne en arrière-plan
   (`ImageInfo.background` vaut `pending`, puis `removed-ai` ou `error` avec `backgroundError`).
   Les routes `/api/images/:id/...` qui ont besoin du détourage attendent sa fin ; la photo elle-même (`GET /api/images/:id`) non.
-- remove.bg reçoit une copie de 1 500 px en JPEG 88 (`REMOVEBG_MAX_EDGE`).
 
 ### Visionneuse rapide
 
@@ -121,11 +113,11 @@ Les outils agissent sur la face active (cadre bleu). On change de face avec la p
 
 ### Contour de la clé et repères accrochés
 
-Le fond est retiré **uniquement par remove.bg** : aucun filtre local (gomme de fond, texture,
-palette, moteur d'ombre, « supprimer une texture »). Le masque remove.bg est réduit à la taille de travail (1 200 px) ;
+Le fond est retiré par la **gomme locale** puis, au besoin, par le moteur de suppression de couleur ; pas de filtre de texture,
+palette, moteur d'ombre ni « supprimer une texture ». Le masque est réduit à la taille de travail (1 200 px) ;
 les objets assez grands qui ne touchent pas le bord de la photo sont gardés, puis l'axe de la lame et son dos
-rectiligne (RANSAC) sont calculés (`backend/src/analysis/segmentation.ts`). Sans remove.bg (clé absente, crédits épuisés,
-aucune clé trouvée), l'erreur est affichée à la place du détourage.
+rectiligne (RANSAC) sont calculés (`backend/src/analysis/segmentation.ts`). Si la gomme ne trouve
+aucune clé, l'erreur est affichée et « Supprimer une couleur » permet de détourer.
 
 `GET /api/images/:id/palette` renvoie toujours 6 teintes de clé et 3 de fond (k-moyennes) du détourage, pour information.
 
@@ -272,7 +264,7 @@ Les repères se tracent avec le bouton « Repère », ou se créent dans la fen�
 
 ### Performances
 
-- Détourage remove.bg lancé **dès l'envoi**, sans retarder l'affichage de la photo ; le détourage (objets, axe) est préparé dès que remove.bg répond.
+- Gomme locale lancée **dès l'envoi**, sans retarder l'affichage de la photo ; le détourage (objets, axe) est préparé dès qu'elle a fini.
 - Le navigateur reçoit un **masque** (`GET /api/images/:id/mask`, PNG de quelques Ko à la taille de travail) et le pose lui-même sur la photo, au lieu d'un PNG détouré de toute la photo (~1 Mo). `GET :id/cutout` reste pour l'export.
 - Morphologie (dilatation / érosion) en O(n) quel que soit le rayon ; réduction d'échelle sans copie des canaux.
 
