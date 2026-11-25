@@ -292,6 +292,12 @@ export class ImageStoreService {
   autoEnds(id: string): KeyEnds {
     const res = autoKeyEnds(this.segmentation(id));
     if (!res) throw new UnprocessableEntityException('Cran de butée et pointe introuvables : aucune clé détectée sur la photo.');
+    // Décalage du cran de butée appris des questionnaires (« trop vers la tête / la pointe ») : glissé le long de la clé.
+    const off = learning.buteeOffset();
+    if (off) {
+      const dx = res.tip[0] - res.butee[0], dy = res.tip[1] - res.butee[1];
+      res.butee = [res.butee[0] + off * dx, res.butee[1] + off * dy];
+    }
     return res;
   }
 

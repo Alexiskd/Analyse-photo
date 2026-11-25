@@ -43,15 +43,18 @@ export interface ScanForm {
 }
 
 /** Version du calibrage (stockée en [3] des réglages) : un calibrage plus récent est rejoué au démarrage. */
-export const CALIBRATION_VERSION = 3;
+export const CALIBRATION_VERSION = 4;
+/** Pas de correction de la butée par avis (fraction de la longueur butée → pointe). */
+const BUTEE_STEP = 0.015;
 /** Exposant de la correction de sensibilité : sens × (détectés / réels)^k. */
 const CREUX_EXPONENT = 0.35;
 
 /**
  * Réglages appris des questionnaires et avis : [0] sensibilité des creux (× seuil de proéminence), [1] couverture
- * minimale d'une bande d'ombre, [2] irrégularité maximale (écart interquartile / médiane) d'une bande d'ombre.
+ * minimale d'une bande d'ombre, [2] irrégularité maximale (écart interquartile / médiane) d'une bande d'ombre,
+ * [3] version du calibrage, [4] décalage appris du cran de butée (fraction de la longueur butée → pointe, + vers la pointe).
  */
-export const REGLAGES_PRIOR = [1, SHADOW_OPTIONS.minCoverage, SHADOW_OPTIONS.maxSpread, CALIBRATION_VERSION];
+export const REGLAGES_PRIOR = [1, SHADOW_OPTIONS.minCoverage, SHADOW_OPTIONS.maxSpread, CALIBRATION_VERSION, 0];
 
 export interface KindInput {
   creux: number;
@@ -223,7 +226,8 @@ class LearningStore {
       // Réglages d'avant la v2 (une seule valeur) : recalibrage du modèle d'ombre sur les avis enregistrés.
       const stored = reg.rows[0] ? (reg.rows[0].weights as number[]) : null;
       if (stored && stored.length < 3) await this.recalibrate();
-      if (stored && !(Number(stored[3]) >= CALIBRATION_VERSION)) await this.recalibrateV3();
+      if (stored && !(Number(stored[3]) >= 3)) await this.recalibrateV3();
+      if (stored && !(Number(stored[3]) >= 4)) await this.recalibrateV4();
       void this.prune();
     } else {
       const path = filePath();
@@ -252,7 +256,7 @@ class LearningStore {
       updates: this.model.updates,
       weights: this.weights(),
       taille: { updates: this.kindModel.updates, weights: [...this.kindModel.weights] },
-      reglages: { updates: this.reglages.updates, creuxSensibilite: this.creuxSensitivity(), ombre: this.shadowOptions() },
+      reglages: { updates: this.reglages.updates, creuxSensibilite: this.creuxSensitivity(), ombre: this.shadowOptions(), buteeDecalage: this.buteeOffset() },
     };
   }
 
@@ -271,8 +275,8 @@ class LearningStore {
     this.model.updates++;
     const [sens, cov, spr] = this.reglages.weights;
     this.reglages.weights = v === 'ombre'
-      ? [sens, Math.max(0.05, r3(cov * 0.9)), spr, this.reglages.weights[3]]
-      : [sens, Math.min(0.8, r3(cov * 1.1)), Math.max(0.15, r3(spr * 0.9)), this.reglages.weights[3]];
+      ? [sens, Math.max(0.05, r3(cov * 0.9)), spr, this.reglages.weights[3], this.reglages.weights[4] ?? 0]
+      : [sens, Math.min(0.8, r3(cov * 1.1)), Math.max(0.15, r3(spr * 0.9)), this.reglages.weights[3], this.reglages.weights[4] ?? 0];
     this.reglages.updates++;
   }
 
@@ -289,7 +293,7 @@ class LearningStore {
       for (const r of rows) net += (r.feedback === 'ombre' ? 1 : -1) * Number(r.n);
     }
     this.model = { weights: SHADOW_PRIOR.map((w, i) => (i === 0 ? clamp(w + net * FEEDBACK_STEP) : w)), updates: this.model.updates + 1 };
-    this.reglages = { weights: [this.reglages.weights[0], SHADOW_OPTIONS.minCoverage, SHADOW_OPTIONS.maxSpread, this.reglages.weights[3] ?? 0], updates: this.reglages.updates + 1 };
+    this.reglages = { weights: [this.reglages.weights[0], SHADOW_OPTIONS.minCoverage, SHADOW_OPTIONS.maxSpread, this.reglages.weights[3] ?? 0, this.reglages.weights[4] ?? 0], updates: this.reglages.updates + 1 };
     if (this.pg) await this.saveModel('recalibrage', null);
     console.log(`[cleservia] recalibrage v2 du modèle d'ombre (bilan des avis : ${net >= 0 ? '+' : ''}${net}).`);
   }
@@ -342,9 +346,30 @@ class LearningStore {
       if (samples.length) this.kindModel.updates++;
     }
     const [, cov, spr] = this.reglages.weights;
-    this.reglages = { weights: [r3(sens), cov, spr, CALIBRATION_VERSION], updates: this.reglages.updates + 1 };
+    this.reglages = { weights: [r3(sens), cov, spr, 3, this.reglages.weights[4] ?? 0], updates: this.reglages.updates + 1 };
     if (this.pg) await this.saveModel('recalibrage-v3', null);
     console.log(`[cleservia] recalibrage v3 : sensibilité des creux ${r3(sens)} (${n} questionnaires).`);
+  }
+
+  /**
+   * Recalibrage v4 : décalage du cran de butée appris de toute la table des questionnaires
+   * (+ 1,5 % de la longueur par « trop vers la tête », − 1,5 % par « trop vers la pointe »).
+   */
+  private async recalibrateV4() {
+    let net = 0;
+    if (this.pg) {
+      const { rows } = await this.pg.query("SELECT butee, count(*)::int AS n FROM scan_feedback WHERE butee IN ('trop-tete', 'trop-pointe') GROUP BY butee");
+      for (const r of rows) net += (r.butee === 'trop-tete' ? 1 : -1) * Number(r.n);
+    }
+    const w = this.reglages.weights;
+    this.reglages = { weights: [w[0], w[1], w[2], CALIBRATION_VERSION, clampOffset(net * BUTEE_STEP)], updates: this.reglages.updates + 1 };
+    if (this.pg) await this.saveModel('recalibrage-v4', null);
+    console.log(`[cleservia] recalibrage v4 : décalage de la butée ${this.buteeOffset()} (bilan ${net}).`);
+  }
+
+  /** Décalage appris du cran de butée (fraction de la longueur butée → pointe ; + = vers la pointe). */
+  buteeOffset(): number {
+    return this.reglages.weights[4] ?? 0;
   }
 
   /** Facteur appliqué au seuil de proéminence des creux (> 1 : moins de creux détectés ; < 1 : plus). */
@@ -377,9 +402,17 @@ class LearningStore {
       // Correction proportionnelle à l'écart (au lieu de ±6 % fixes) : 3 creux vus sur 6 → × 0,78 ; 6 sur 5 → × 1,07.
       const ratio = real > 0 && det > 0 ? det / real : det > real ? 1.5 : 0.5;
       const after = Math.max(0.5, Math.min(2, before * Math.pow(ratio, CREUX_EXPONENT)));
-      this.reglages.weights = [r3(after), this.reglages.weights[1], this.reglages.weights[2], this.reglages.weights[3]];
+      this.reglages.weights = [r3(after), this.reglages.weights[1], this.reglages.weights[2], this.reglages.weights[3], this.reglages.weights[4] ?? 0];
       this.reglages.updates++;
       effets.push(`sensibilité des creux ${before.toFixed(3)} → ${after.toFixed(3)} (${det} détectés, ${real} réels)`);
+    }
+    if (r.butee === 'trop-tete' || r.butee === 'trop-pointe') {
+      const before = this.buteeOffset();
+      const after = clampOffset(before + (r.butee === 'trop-tete' ? BUTEE_STEP : -BUTEE_STEP));
+      const w = this.reglages.weights;
+      this.reglages.weights = [w[0], w[1], w[2], w[3], after];
+      this.reglages.updates++;
+      effets.push(`cran de butée décalé ${r.butee === 'trop-tete' ? 'vers la pointe' : 'vers la tête'} (${(before * 100).toFixed(1)} % → ${(after * 100).toFixed(1)} % de la longueur)`);
     }
     if (r.ombre === 'ombre' || r.ombre === 'rogne') {
       this.applyShadowVerdict(r.ombre);
@@ -637,9 +670,11 @@ function kindFeatures(k: KindInput): number[] {
 function sanitizeReglages(m: Model): Model {
   const w = Array.isArray(m.weights) ? m.weights.map(Number) : [];
   const at = (i: number, lo: number, hi: number) => (Number.isFinite(w[i]) ? Math.max(lo, Math.min(hi, w[i])) : REGLAGES_PRIOR[i]);
-  return { weights: [at(0, 0.5, 2), at(1, 0.05, 0.8), at(2, 0.15, 0.6), Number.isFinite(w[3]) ? w[3] : 0], updates: Number.isFinite(m.updates) ? m.updates : 0 };
+  return { weights: [at(0, 0.5, 2), at(1, 0.05, 0.8), at(2, 0.15, 0.6), Number.isFinite(w[3]) ? w[3] : 0, Number.isFinite(w[4]) ? clampOffset(w[4]) : 0], updates: Number.isFinite(m.updates) ? m.updates : 0 };
 }
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
+/** Décalage de butée borné à ± 8 % de la longueur. */
+const clampOffset = (v: number) => Math.max(-0.08, Math.min(0.08, r3(v)));
 
 const filePath = () => process.env.CLESERVIA_FILE || join(process.cwd(), 'data', 'cleservia.json');
 const clamp = (v: number, lim = 6) => Math.max(-lim, Math.min(lim, Number.isFinite(v) ? v : 0));
