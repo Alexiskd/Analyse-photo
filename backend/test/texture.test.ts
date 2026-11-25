@@ -53,5 +53,8 @@ test('échelle : appuis tête / pointe → accroche sur la séparation des textu
   assert.ok(res);
   assert.deepEqual(res.snapped, [true, true]);
   assert.ok(Math.abs(res.lengthPx - 1100) < 12, `longueur ${res.lengthPx.toFixed(1)} (1100 attendu)`);
-  assert.ok(Math.abs(res.head[0] - 250) < 8 && Math.abs(res.tip[0] - 1350) < 8, `tête ${res.head[0].toFixed(1)}, pointe ${res.tip[0].toFixed(1)}`);
+  // Extrémités mesurées le long de l'axe X (l'axe est collé au bas de la tête : la hauteur ne compte pas).
+  const along = (p: [number, number], q: [number, number]) => (p[0] - q[0]) * res.u[0] + (p[1] - q[1]) * res.u[1];
+  const dh = along(res.head, [250, 460]), dt = along(res.tip, [1350, 460]);
+  assert.ok(Math.abs(dh) < 8 && Math.abs(dt) < 8, `tête ${dh.toFixed(1)}, pointe ${dt.toFixed(1)} (écart le long de X)`);
 });

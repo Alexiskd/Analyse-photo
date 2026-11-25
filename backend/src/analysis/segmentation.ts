@@ -188,10 +188,179 @@ function withShadow(mask: Uint8Array, rgb: Uint8Array, width: number, height: nu
     for (let i = 0; i < m.length; i++) m[i] = mask[i] && !removedPx[i] ? 1 : 0;
     m = morph(morph(m, w, h, 1, false), w, h, 1, true);
   }
-  const seg = fromMask(m, w, h, scale);
+  let seg = fromMask(m, w, h, scale);
+  let shadowPx = removedPx;
+  // Ombre restée sous la clé (côté sud, opposé aux entailles), surtout sous la tête : le contact y est
+  // très sombre et le détourage IA la garde avec l'objet. Elle abaissait le bas de la tête, donc l'axe X.
+  const south = peelSouthShadow(m, seg, rgb, width, height, gray, edges);
+  if (south) {
+    for (let i = 0; i < south.length; i++) area += south[i];
+    if (remove) {
+      const m2 = new Uint8Array(m.length);
+      for (let i = 0; i < m2.length; i++) m2[i] = m[i] && !south[i] ? 1 : 0;
+      seg = fromMask(m2, w, h, scale);
+    }
+    shadowPx = shadowPx ? shadowPx.map((v, i) => v | south[i]) : south;
+  }
   seg.shadow = { present: area > 0, removed: area > 0 && remove, areaPx: Math.round(area / (scale * scale)) };
-  if (removedPx) seg.shadowMask = removedPx;
+  if (shadowPx) seg.shadowMask = shadowPx;
   return seg;
+}
+
+/**
+ * Ombre portée SOUS la clé (côté opposé aux entailles, « sud » quand la clé est dents au nord).
+ * Colonne par colonne le long de la clé, on remonte depuis le bas du masque tant que le pixel ressemble
+ * à une ombre (plus sombre que le fond local, même teinte, peu texturé) et n'est pas un contour net ;
+ * l'ombre n'est retirée que si la remontée s'arrête sur un contour (bord réel du métal) avant la
+ * profondeur maximale (18 % de la hauteur de la clé). Les coupes sont lissées (médiane sur 9 colonnes) :
+ * une colonne isolée ne creuse jamais la clé.
+ */
+function peelSouthShadow(mask: Uint8Array, seg: Segmentation, rgb: Uint8Array, width: number, height: number, gray: Gray, edges: Uint8Array): Uint8Array | null {
+  const f = keyFrame(seg);
+  if (!f) return null;
+  const { width: w, height: h, data: g } = gray;
+  const n = w * h;
+  const { labels, scale } = seg;
+  const [ux, uy] = f.u;
+  const [nx, ny] = f.n;
+  const ox = f.origin[0] * scale, oy = f.origin[1] * scale;
+  // Étendue de la clé (travail) dans le repère (s le long de X, t vers les entailles).
+  let sMin = Infinity, sMax = -Infinity, tMin = Infinity, tMax = -Infinity;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    if (labels[y * w + x] !== f.componentId) continue;
+    const s = (x - ox) * ux + (y - oy) * uy, t = (x - ox) * nx + (y - oy) * ny;
+    if (s < sMin) sMin = s;
+    if (s > sMax) sMax = s;
+    if (t < tMin) tMin = t;
+    if (t > tMax) tMax = t;
+  }
+  if (!Number.isFinite(sMin) || sMax - sMin < 20) return null;
+  const nb = Math.ceil(sMax - sMin) + 1;
+  const bottom = new Float64Array(nb).fill(Infinity);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    if (labels[y * w + x] !== f.componentId) continue;
+    const s = (x - ox) * ux + (y - oy) * uy, t = (x - ox) * nx + (y - oy) * ny;
+    const k = Math.round(s - sMin);
+    if (t < bottom[k]) bottom[k] = t;
+  }
+  // Fond local (moyenne hors masque, large fenêtre) et texture (écart-type local, rayon 2).
+  const [R, G, B] = workChannels(rgb, width, height, scale);
+  const rb = Math.max(8, Math.round(Math.min(w, h) * 0.06));
+  const out = new Float64Array(n), gv = new Float64Array(n), rv = new Float64Array(n), grv = new Float64Array(n), bv = new Float64Array(n);
+  const one = new Float64Array(n), v1 = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    one[i] = 1;
+    v1[i] = g[i];
+    if (mask[i]) continue;
+    out[i] = 1;
+    gv[i] = g[i];
+    rv[i] = R[i];
+    grv[i] = G[i];
+    bv[i] = B[i];
+  }
+  const cnt = boxSum(out, w, h, rb), bgG = boxSum(gv, w, h, rb), bgR = boxSum(rv, w, h, rb), bgGr = boxSum(grv, w, h, rb), bgB = boxSum(bv, w, h, rb);
+  const c2 = boxSum(one, w, h, 2), s1 = boxSum(v1, w, h, 2);
+  // Texture « détendancée » (gris − moyenne locale) : la rampe d'une ombre de contact (sombre au pied de
+  // la clé, plus claire vers le fond) n'y compte pas, les stries et reflets du métal si.
+  const hp = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    const d = g[i] - s1[i] / c2[i];
+    hp[i] = d * d;
+  }
+  const sh = boxSum(hp, w, h, 2);
+  const sd = (i: number) => Math.sqrt(sh[i] / c2[i]);
+  const bgSd: number[] = [];
+  for (let i = 0; i < n; i += 7) if (!mask[i]) bgSd.push(sd(i));
+  bgSd.sort((a, b) => a - b);
+  // Texture : l'ombre a au plus le grain du fond (×3) ; le vrai tri se fait sur le bord net et la
+  // luminosité (le métal au-dessus de l'ombre est nettement plus clair qu'elle, ou d'une autre teinte).
+  const sdMax = Math.max(12, 3 * (bgSd[bgSd.length >> 1] ?? 0));
+  /** Teinte d'ombre : plus sombre que le fond local, même chromaticité (sans critère de texture). */
+  const shadowTone = (i: number) => {
+    if (cnt[i] < 20) return false;
+    const k = cnt[i];
+    const ratio = g[i] / Math.max(1, bgG[i] / k);
+    if (ratio < 0.08 || ratio > 0.95) return false;
+    const sum = R[i] + G[i] + B[i] + 1;
+    const bsum = (bgR[i] + bgGr[i] + bgB[i]) / k + 1;
+    const dc = Math.abs(R[i] / sum - bgR[i] / k / bsum) + Math.abs(G[i] / sum - bgGr[i] / k / bsum) + Math.abs(B[i] / sum - bgB[i] / k / bsum);
+    return dc <= 0.08;
+  };
+  const SKIP = 3;
+  const maxDepth = Math.max(SKIP + 4, Math.round((tMax - tMin) * 0.18));
+  const cut = new Float64Array(nb);
+  for (let k = 0; k < nb; k++) {
+    if (!Number.isFinite(bottom[k])) continue;
+    const s = sMin + k;
+    let r = 0;
+    let stopped = false;
+    let runSum = 0, runN = 0;
+    let stopAt = -1;
+    for (let d = 0; d <= maxDepth; d++) {
+      const t = bottom[k] + d;
+      const x = Math.round(ox + s * ux + t * nx), y = Math.round(oy + s * uy + t * ny);
+      if (x < 0 || y < 0 || x >= w || y >= h) break;
+      const i = y * w + x;
+      if (!mask[i]) continue; // trou du masque : on poursuit
+      // Bordure ombre / fond (SKIP premiers pixels) : ni contour ni texture n'y sont fiables, seule la teinte compte.
+      if (d < SKIP) {
+        if (!shadowTone(i)) break;
+        r = d + 1;
+        continue;
+      }
+      // Fin de l'ombre : teinte qui n'est plus celle d'une ombre, ou contour net / texture du métal sur un
+      // pixel nettement plus clair que l'ombre déjà parcourue (un contour DANS l'ombre, plus sombre, n'arrête pas).
+      const brighter = runN > 0 && g[i] > 1.15 * (runSum / runN);
+      if (!shadowTone(i) || ((edges[i] || sd(i) >= sdMax) && brighter)) {
+        stopped = true;
+        stopAt = d;
+        break;
+      }
+      runSum += g[i];
+      runN++;
+      r = d + 1;
+    }
+    // Au moins 2 pixels d'ombre au-delà de la bordure : une clé sans ombre n'est jamais rognée.
+    if (!stopped || r < SKIP + 2 || !runN) continue;
+    // Au-dessus de l'ombre, le métal : plus clair que l'ombre (×1,15), ou d'une autre teinte.
+    // Sinon (gravure, tête sombre en plastique), on ne coupe pas.
+    let mSum = 0, mN = 0, otherTone = false;
+    for (let d = stopAt; d < stopAt + 3; d++) {
+      const t = bottom[k] + d;
+      const x = Math.round(ox + s * ux + t * nx), y = Math.round(oy + s * uy + t * ny);
+      if (x < 0 || y < 0 || x >= w || y >= h) break;
+      const i = y * w + x;
+      if (!mask[i]) continue;
+      mSum += g[i];
+      mN++;
+      if (!shadowTone(i)) otherTone = true;
+    }
+    if (mN && (otherTone || mSum / mN > 1.15 * (runSum / runN))) cut[k] = r;
+  }
+  // Lissage : médiane sur 9 colonnes (une coupe doit être portée par ses voisines).
+  const smooth = new Float64Array(nb);
+  let any = false;
+  for (let k = 0; k < nb; k++) {
+    const win: number[] = [];
+    for (let j = Math.max(0, k - 4); j <= Math.min(nb - 1, k + 4); j++) win.push(cut[j]);
+    win.sort((a, b) => a - b);
+    smooth[k] = Math.min(cut[k] || win[win.length >> 1], win[win.length >> 1]);
+    if (smooth[k] >= SKIP + 2) any = true;
+  }
+  if (!any) return null;
+  const res = new Uint8Array(n);
+  let count = 0;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x;
+    if (labels[i] !== f.componentId) continue;
+    const s = (x - ox) * ux + (y - oy) * uy, t = (x - ox) * nx + (y - oy) * ny;
+    const k = Math.round(s - sMin);
+    if (smooth[k] >= SKIP + 2 && t < bottom[k] + smooth[k]) {
+      res[i] = 1;
+      count++;
+    }
+  }
+  return count >= 20 ? res : null;
 }
 
 /**
