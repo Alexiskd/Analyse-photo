@@ -266,6 +266,10 @@ les deux champs sont liés par la distance cran → pointe mesurée en pixels (l
 - Recto / verso : l'autre face est calibrée avec le même rapport de longueur de clé. **Repères → Déplacer l'origine des axes**
   fait glisser le croisement le long de X. Les axes sont enregistrés dans la session et dans le rapport JSON (`axes_xy`).
 
+### Même échelle sur X et Y
+
+Les axes sont tracés dans un repère orthonormé (X et Y unitaires et perpendiculaires) : une graduation vaut le même nombre de mm sur X et sur Y. Positions X, profondeurs (Y), écarts et longueurs des repères utilisent tous la même échelle uniforme (mm/px des axes) ; la perspective n'est plus utilisée pour les longueurs.
+
 ### Repères parallèles à l'axe Y, longueur au mm
 
 - Un repère est **toujours parallèle à l'axe Y** : tracé à la main, le second point est projeté sur l'axe Y passant par le premier ; accroché au contour, il est redressé autour de son milieu. Si l'axe Y change (nouvelles axes X,Y), les repères existants sont redressés.

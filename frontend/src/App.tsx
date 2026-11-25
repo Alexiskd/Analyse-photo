@@ -53,7 +53,6 @@ import FormatColorResetIcon from '@mui/icons-material/FormatColorReset';
 import RestartAltIcon from '@mui/icons-material/RestartAlt';
 import * as api from './lib/api';
 import { alongY, buteeMarker, dist, extendAlongY, fitPlaced, markersFromGaps, originAt, parallelToY, placeOf, toBottomEdge, yDir } from './lib/geometry';
-import { makeImageToModel } from './lib/perspective';
 import { buildReport, buildSession, download, readSession, renderAnnotated } from './lib/files';
 import { shrinkPhoto } from './lib/photo';
 import { composeCutout } from './lib/cutout';
@@ -1011,12 +1010,11 @@ export default function App() {
   // Échelle des longueurs du tableau : axes X,Y (catalogue de l'ébauche ou dimension saisie), en perspective si connue.
   const mmAxes = axes && axes.unit !== 'px' ? axes : null;
   const umPerPx = mmAxes ? mmAxes.mmPerPx * 1000 : null;
-  const toMm = useMemo(() => (mmAxes?.pose ? makeImageToModel(mmAxes.pose) : null), [mmAxes?.pose]);
   const scaleSource = mmAxes?.fromMarkers
     ? `Échelle : écarts réels saisis (${mmAxes.fromMarkers}) — ${umPerPx!.toFixed(2)} µm/px.`
     : mmAxes
     ? `Échelle : axes X,Y (clé de ${mmAxes.keyLengthMm} mm)` +
-      (mmAxes.pose ? ` — perspective : caméra à ${mmAxes.pose.distanceMm} mm, inclinée de ${mmAxes.pose.tiltDeg}°.` : ` — ${umPerPx!.toFixed(1)} µm/px, indicative.`)
+` — ${umPerPx!.toFixed(1)} µm/px, même échelle sur X et Y.`
     : 'Aucune échelle : bouton « Identifier » (cotes catalogue) ou « X,Y » (dimension saisie) pour obtenir les longueurs en mm.';
 
   /** Lecture du code de taille sur la photo affichée, avec l'échelle des axes X,Y et le pas de profondeur. */
@@ -1247,7 +1245,7 @@ export default function App() {
                     </ButtonGroup>
                   </Box>
                 )}
-                <MeasureTable annotations={annotations} realMm={markerMm} onRealMm={setMarkerLength} selected={selected} onSelect={setSelected} umPerPx={umPerPx} scaleSource={scaleSource} toMm={toMm} axes={mmAxes} />
+                <MeasureTable annotations={annotations} realMm={markerMm} onRealMm={setMarkerLength} selected={selected} onSelect={setSelected} umPerPx={umPerPx} scaleSource={scaleSource} axes={mmAxes} />
               </>
             )}
           </Box>
