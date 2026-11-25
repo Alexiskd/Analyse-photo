@@ -110,7 +110,63 @@ CREATE TABLE IF NOT EXISTS scan_feedback (
   reponses jsonb,
   effets jsonb
 );
-CREATE INDEX IF NOT EXISTS scan_feedback_photo ON scan_feedback (photo_id);`;
+CREATE INDEX IF NOT EXISTS scan_feedback_photo ON scan_feedback (photo_id);
+CREATE TABLE IF NOT EXISTS ponderations (
+  id bigserial PRIMARY KEY,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  modele text NOT NULL,
+  poids jsonb NOT NULL,
+  updates integer NOT NULL,
+  source text,
+  photo_id uuid
+);
+CREATE TABLE IF NOT EXISTS placements (
+  id bigserial PRIMARY KEY,
+  photo_id uuid NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  butee jsonb,
+  pointe jsonb,
+  origine jsonb,
+  axe_u jsonb,
+  axe_n jsonb,
+  longueur_px real,
+  angle_deg real,
+  miroir boolean,
+  hauteur_dents_px real,
+  cote_plat_px real,
+  creux jsonb,
+  reperes integer
+);
+CREATE INDEX IF NOT EXISTS placements_photo ON placements (photo_id);
+CREATE INDEX IF NOT EXISTS photos_created ON photos (created_at);
+CREATE INDEX IF NOT EXISTS scan_feedback_created ON scan_feedback (created_at);
+CREATE INDEX IF NOT EXISTS placements_created ON placements (created_at);`;
+
+/**
+ * Tables de journal purgées quand la base est pleine (les plus anciennes lignes d'abord). La table « ponderations »
+ * (historique des poids) et « shadow_model » (poids courants) ne sont JAMAIS purgées.
+ */
+const LOG_TABLES = ['photos', 'scan_feedback', 'placements'] as const;
+/** Taille max de la base avant purge (Mo) ; la base Render gratuite fait 1 Go. */
+const MAX_DB_BYTES = Math.max(50, Number(process.env.CLESERVIA_MAX_MB) || 900) * 1024 * 1024;
+/** Part des lignes les plus anciennes retirée à chaque passe de purge. */
+const PURGE_FRACTION = 0.1;
+
+/** Placement d'un scan : butée, pointe, axes, repères « dent la plus haute » / « côté plat » et creux. */
+export interface Placement {
+  butee?: number[] | null;
+  pointe?: number[] | null;
+  origine?: number[] | null;
+  u?: number[] | null;
+  n?: number[] | null;
+  longueurPx?: number | null;
+  angleDeg?: number | null;
+  miroir?: boolean;
+  hauteurDentsPx?: number | null;
+  cotePlatPx?: number | null;
+  creux?: Array<{ x: number; profondeur: number }>;
+  reperes?: number | null;
+}
 
 /** Pas d'apprentissage d'un avis utilisateur sur le biais (seuil de coupe). */
 const FEEDBACK_STEP = 0.15;
@@ -120,9 +176,13 @@ class LearningStore {
   private model: Model = { weights: [...SHADOW_PRIOR], updates: 0 };
   private kindModel: Model = { weights: [...KIND_PRIOR], updates: 0 };
   private reglages: Model = { weights: [...REGLAGES_PRIOR], updates: 0 };
+  /** Mises à jour déjà écrites dans l'historique « ponderations », par modèle. */
+  private logged: Record<string, number> = {};
+  private writes = 0;
+  private placementsFile: Array<{ photoId: string; createdAt: string } & Placement> = [];
   private forms: Array<{ photoId: string; createdAt: string; reponses: ScanForm; effets: string[] }> = [];
   private pg: PgClient | null = null;
-  private file: { model: Model; kindModel?: Model; reglages?: Model; forms?: LearningStore['forms']; photos: PhotoRecord[] } | null = null;
+  private file: { model: Model; kindModel?: Model; reglages?: Model; forms?: LearningStore['forms']; placements?: LearningStore['placementsFile']; photos: PhotoRecord[] } | null = null;
   private loading: Promise<void> | null = null;
   private saving = Promise.resolve();
   backend: 'postgres' | 'fichier' | 'mémoire' = 'mémoire';
@@ -152,6 +212,7 @@ class LearningStore {
       const reg = await this.pg.query('SELECT weights, updates FROM shadow_model WHERE name = $1', ['reglages']);
       if (reg.rows[0]) this.reglages = sanitizeReglages({ weights: reg.rows[0].weights as number[], updates: Number(reg.rows[0].updates) });
       this.backend = 'postgres';
+      void this.prune();
     } else {
       const path = filePath();
       try {
@@ -160,6 +221,7 @@ class LearningStore {
         if (this.file?.kindModel) this.kindModel = sanitize(this.file.kindModel, KIND_PRIOR);
         if (this.file?.reglages) this.reglages = sanitizeReglages(this.file.reglages);
         this.forms = this.file?.forms ?? [];
+        this.placementsFile = this.file?.placements ?? [];
       } catch {
         this.file = { model: this.model, photos: [] };
       }
@@ -229,7 +291,7 @@ class LearningStore {
           [id, r.cleTypeReel ?? null, real ?? null, det ?? null, r.ombre ?? null, r.butee ?? null, r.pointe ?? null, r.reperes ?? null, r.detourage ?? null, r.qualite ?? null, r.priorites ?? [], r.commentaire ?? null, JSON.stringify(r), JSON.stringify(effets)],
         );
         if (r.ombre && r.ombre !== 'sans') await this.pg.query('UPDATE photos SET feedback = $2 WHERE id = $1', [id, r.ombre]);
-        await this.saveModel();
+        await this.saveModel('questionnaire', id);
       } else if (this.file) {
         this.forms = [...this.forms, { photoId: id, createdAt, reponses: r, effets }].slice(-MAX_FILE_PHOTOS);
         const p = this.file.photos.find((x) => x.id === id);
@@ -262,7 +324,7 @@ class LearningStore {
            ON CONFLICT (id) DO UPDATE SET cle_type = $2, creux = $3, rendu = COALESCE(photos.rendu, '{}'::jsonb) || $4::jsonb`,
           [id, kind, Math.round(k.creux), JSON.stringify({ ...info, cleType: kind, creux: Math.round(k.creux) })],
         );
-        await this.saveModel();
+        await this.saveModel('taille', id);
       } else if (this.file) {
         const rec = this.file.photos.find((x) => x.id === id);
         if (rec) rec.rendu = { ...rec.rendu, ...info, cleType: kind, creux: Math.round(k.creux) };
@@ -294,7 +356,7 @@ class LearningStore {
     this.saving = this.saving.then(async () => {
       if (this.pg) {
         await this.pg.query('UPDATE photos SET feedback = $2 WHERE id = $1', [id, verdict]);
-        await this.saveModel();
+        await this.saveModel('avis', id);
       } else if (this.file) {
         const p = this.file.photos.find((x) => x.id === id);
         if (p) p.feedback = verdict;
@@ -303,6 +365,73 @@ class LearningStore {
     }).catch((e: Error) => console.warn(`[cleservia] avis non enregistré : ${e.message}`));
     await this.saving;
     return this.info();
+  }
+
+  /** Placement d'un scan (butée, pointe, axes, repères, creux) : table « placements » (journal, purgeable). */
+  async placement(id: string, p: Placement) {
+    await this.load();
+    this.saving = this.saving.then(async () => {
+      if (this.pg) {
+        const j = (v: unknown) => (v === undefined || v === null ? null : JSON.stringify(v));
+        await this.pg.query(
+          `INSERT INTO placements (photo_id, butee, pointe, origine, axe_u, axe_n, longueur_px, angle_deg, miroir, hauteur_dents_px, cote_plat_px, creux, reperes)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+          [id, j(p.butee), j(p.pointe), j(p.origine), j(p.u), j(p.n), p.longueurPx ?? null, p.angleDeg ?? null, !!p.miroir, p.hauteurDentsPx ?? null, p.cotePlatPx ?? null, j(p.creux ?? []), p.reperes ?? null],
+        );
+        if (++this.writes % 25 === 1) void this.prune();
+      } else if (this.file) {
+        this.placementsFile = [...this.placementsFile, { photoId: id, createdAt: new Date().toISOString(), ...p }].slice(-MAX_FILE_PHOTOS);
+        await this.saveFile();
+      }
+    }).catch((e: Error) => console.warn(`[cleservia] placement non enregistré : ${e.message}`));
+    await this.saving;
+    return { ok: true };
+  }
+
+  /** Historique des poids (table immuable « ponderations »), plus récents d'abord. */
+  async history(limit = 50) {
+    await this.load();
+    const n = Math.max(1, Math.min(500, Math.round(limit) || 50));
+    if (!this.pg) return [];
+    const { rows } = await this.pg.query('SELECT created_at, modele, poids, updates, source, photo_id FROM ponderations ORDER BY id DESC LIMIT $1', [n]);
+    return rows;
+  }
+
+  /** Taille de la base et nombre de lignes par table. */
+  async usage() {
+    await this.load();
+    if (!this.pg) return { backend: this.backend };
+    const size = await this.pg.query('SELECT pg_database_size(current_database())::bigint AS b');
+    const counts: Record<string, number> = {};
+    for (const t of [...LOG_TABLES, 'ponderations']) {
+      const { rows } = await this.pg.query(`SELECT count(*)::int AS n FROM ${t}`);
+      counts[t] = Number(rows[0].n);
+    }
+    return { backend: this.backend, tailleMo: Math.round(Number(size.rows[0].b) / 1048576), maxMo: Math.round(MAX_DB_BYTES / 1048576), lignes: counts };
+  }
+
+  /**
+   * Purge quand la base est pleine : tant qu'elle dépasse MAX_DB_BYTES (5 passes au plus), les 10 % de lignes les plus
+   * anciennes de chaque table de journal (photos, scan_feedback, placements) sont effacées, puis l'espace est rendu
+   * (VACUUM FULL de ces tables). Les poids (shadow_model) et leur historique (ponderations) ne sont jamais touchés.
+   */
+  async prune() {
+    if (!this.pg) return;
+    try {
+      for (let pass = 0; pass < 5; pass++) {
+        const { rows } = await this.pg.query('SELECT pg_database_size(current_database())::bigint AS b');
+        if (Number(rows[0].b) <= MAX_DB_BYTES) return;
+        for (const t of LOG_TABLES) {
+          await this.pg.query(
+            `DELETE FROM ${t} WHERE ctid IN (SELECT ctid FROM ${t} ORDER BY created_at ASC LIMIT GREATEST(1, (SELECT (count(*) * ${PURGE_FRACTION})::int FROM ${t})))`,
+          );
+          await this.pg.query(`VACUUM FULL ${t}`);
+        }
+        console.log(`[cleservia] base pleine : 10 % des plus anciennes lignes de journal effacées (passe ${pass + 1}).`);
+      }
+    } catch (e) {
+      console.warn(`[cleservia] purge impossible : ${(e as Error).message}`);
+    }
   }
 
   /** Journal des derniers scans (plus récents d'abord), avec vignette, paramètres, rendu, type de clé et avis. */
@@ -335,7 +464,7 @@ class LearningStore {
           'INSERT INTO photos (id, width, height, params, rendu, thumbnail) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (id) DO UPDATE SET params = $4, rendu = $5, thumbnail = $6',
           [rec.id, rec.width, rec.height, JSON.stringify(rec.params), JSON.stringify(rec.rendu), rec.thumbnail ?? null],
         );
-        await this.saveModel();
+        await this.saveModel('ombre', rec.id);
       } else if (this.file) {
         this.file.photos = [...this.file.photos.filter((p) => p.id !== rec.id), rec].slice(-MAX_FILE_PHOTOS);
         await this.saveFile();
@@ -344,7 +473,20 @@ class LearningStore {
     return this.saving;
   }
 
-  private async saveModel() {
+  private async saveModel(source = 'scan', photoId: string | null = null) {
+    // Historique immuable : une ligne par modèle dont les poids ont changé depuis la dernière écriture.
+    for (const [name, m] of [['ombre', this.model], ['taille', this.kindModel], ['reglages', this.reglages]] as const) {
+      if ((this.logged[name] ?? -1) === m.updates) continue;
+      await this.pg!.query('INSERT INTO ponderations (modele, poids, updates, source, photo_id) VALUES ($1, $2, $3, $4, $5)', [
+        name,
+        JSON.stringify(m.weights),
+        m.updates,
+        source,
+        photoId,
+      ]);
+      this.logged[name] = m.updates;
+    }
+    if (++this.writes % 25 === 1) void this.prune();
     await this.pg!.query(
       `INSERT INTO shadow_model (name, weights, updates, updated_at) VALUES ('ombre', $1, $2, now())
        ON CONFLICT (name) DO UPDATE SET weights = $1, updates = $2, updated_at = now()`,
@@ -367,6 +509,7 @@ class LearningStore {
     this.file!.kindModel = this.kindModel;
     this.file!.reglages = this.reglages;
     this.file!.forms = this.forms;
+    this.file!.placements = this.placementsFile;
     const path = filePath();
     await fs.mkdir(dirname(path), { recursive: true });
     await fs.writeFile(path, JSON.stringify(this.file));

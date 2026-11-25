@@ -187,6 +187,9 @@ export const keyKind = (img: ImageInfo, body: { creux: number; depthMax: number;
 export const sendScanForm = (img: ImageInfo, reponses: object, stats?: { creux: number; depthMax: number; depthStd: number; nominal: number; removedPercent: number }) =>
   request<{ effets: string[]; reglages: { updates: number; creuxSensibilite: number } }>(`/api/learning/${img.id}/form`, json({ reponses, stats }));
 
+/** Placement d'un scan (butée, pointe, axes, repères, creux) → table placements de cleservia. */
+export const sendPlacement = (img: ImageInfo, body: object) => request<{ ok: boolean }>(`/api/learning/${img.id}/placement`, json(body));
+
 /** Scan enregistré dans cleservia (journal des derniers scans). */
 export interface ScanRecord {
   id: string;

@@ -253,6 +253,16 @@ observations. Les réponses vont dans la nouvelle table **`scan_feedback`** de c
 
 Les autres réponses (butée, pointe, repères, détourage, qualité, priorités, commentaire) sont gardées pour l'analyse.
 
+### cleservia : historique des pondérations, placements et purge
+
+- **`ponderations`** (immuable, jamais purgée) : une ligne à chaque changement de poids d'un modèle (`ombre`, `taille`,
+  `reglages`), avec la source (scan, avis, questionnaire, type de clé) et la photo — `GET /api/learning/ponderations`.
+- **`placements`** (journal) : pour chaque scan, butée, pointe, origine et axes, longueur, angle, miroir, hauteurs des
+  repères « dent la plus haute » / « côté plat », creux (position, profondeur) — `POST /api/learning/:id/placement`.
+- **Purge** : quand la base dépasse `CLESERVIA_MAX_MB` (900 Mo par défaut, base gratuite de 1 Go), les 10 % de lignes
+  les plus anciennes de `photos`, `scan_feedback` et `placements` sont effacées (puis `VACUUM FULL`), jusqu'à repasser
+  sous la limite. `shadow_model` et `ponderations` ne sont jamais purgées. Taille et lignes : `GET /api/learning/usage`.
+
 ### Journal des derniers scans (cleservia)
 
 Menu **Journal des derniers scans (cleservia)** (`components/ScanLog.tsx`, `GET /api/learning/photos?limit=30`) : pour
