@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { segment } from '../src/analysis/segmentation';
 import { rotateMask } from '../src/analysis/background-removal';
 
-/** Masque alpha type Canva : clé plate (tête + lame) sur fond retiré. */
+/** Masque alpha type rembg : clé plate (tête + lame) sur fond retiré. */
 function keyAlpha(w: number, h: number) {
   const inKey = (x: number, y: number) => (x >= 300 && x < 600 && y >= 320 && y < 560) || (x >= 600 && x < 1400 && y >= 400 && y < 470);
   const alpha = new Uint8Array(w * h);
@@ -11,7 +11,7 @@ function keyAlpha(w: number, h: number) {
   return { alpha, inKey };
 }
 
-test('masque Canva : une seule clé, axe de la lame horizontal', () => {
+test('masque rembg : une seule clé, axe de la lame horizontal', () => {
   const [w, h] = [1600, 900];
   const { alpha, inKey } = keyAlpha(w, h);
   const seg = segment(alpha, w, h);

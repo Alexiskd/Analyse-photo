@@ -121,7 +121,7 @@ export class AnalysisController {
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 80 * 1024 * 1024 } }))
   upload(@UploadedFile() file?: Express.Multer.File): Promise<ImageInfo> {
     if (!file?.buffer?.length) throw new BadRequestException('Aucune photo reçue');
-    // Réponse immédiate (photo affichée) ; détourage Canva puis préparé en arrière-plan.
+    // Réponse immédiate (photo affichée) ; détourage rembg puis préparé en arrière-plan.
     return this.store.add(file.buffer).then((info) => {
       this.store.warm(info.id);
       return info;
