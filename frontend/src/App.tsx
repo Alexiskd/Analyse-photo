@@ -1474,6 +1474,20 @@ export default function App() {
         )}
       </Box>
 
+      {mobile && formOpen && keyKind && (
+        // Smartphone : questionnaire SOUS le rendu (la zone photo rétrécit et la clé est recentrée), jamais par-dessus.
+        <ScanForm
+          key={image?.id}
+          mobile
+          detected={{ kind: keyKind.kind, creux: keyKind.creux }}
+          onSubmit={submitScanForm}
+          onClose={() => {
+            setFormOpen(false);
+            window.setTimeout(() => fit(), 80);
+          }}
+          onLayout={() => fit()}
+        />
+      )}
       <Typography variant="body2" color="text.secondary" sx={{ px: 1.5, py: 0.5, minHeight: 28, ...(mobile && { fontSize: 12, minHeight: 0, maxHeight: 54, overflow: 'auto' }) }}>
         {info}
       </Typography>
@@ -1528,7 +1542,7 @@ export default function App() {
           </SwipeableDrawer>
         </>
       )}
-      {formOpen && keyKind && <ScanForm key={image?.id} detected={{ kind: keyKind.kind, creux: keyKind.creux }} onSubmit={submitScanForm} onClose={() => setFormOpen(false)} />}
+      {!mobile && formOpen && keyKind && <ScanForm key={image?.id} mobile={false} detected={{ kind: keyKind.kind, creux: keyKind.creux }} onSubmit={submitScanForm} onClose={() => setFormOpen(false)} />}
       {scanLogOpen && <ScanLog onClose={() => setScanLogOpen(false)} />}
       {scanner && <KeyScanner onCapture={onScan} onGallery={scanFallback} onClose={() => setScanner(false)} />}
 

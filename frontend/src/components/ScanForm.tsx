@@ -1,5 +1,5 @@
-import { type ReactNode, useState } from 'react';
-import { Button, Dialog, DialogActions, DialogContent, DialogTitle, TextField, useMediaQuery, useTheme } from '@mui/material';
+import { type ReactNode, useEffect, useState } from 'react';
+import { Button, TextField } from '@mui/material';
 
 export interface ScanAnswers {
   cleTypeReel?: 'taillee' | 'ebauche' | 'inconnu';
@@ -20,6 +20,10 @@ interface Props {
   detected: { kind: 'taillee' | 'ebauche'; creux: number };
   onSubmit: (a: ScanAnswers) => Promise<void> | void;
   onClose: () => void;
+  /** Smartphone : panneau dans la page, SOUS le rendu (qui reste visible et se recentre) ; ordinateur : panneau à droite. */
+  mobile: boolean;
+  /** Appelé quand le panneau change de taille (ouverture, réduction) : la vue de la photo se recentre. */
+  onLayout?: () => void;
 }
 
 type Opt<T extends string> = Array<[T, string]>;
@@ -74,9 +78,12 @@ function Q({ n, title, hint, children }: { n: number; title: string; hint?: stri
  * table scan_feedback de cleservia et règlent le modèle (type réel → perceptron « taille », creux réels → sensibilité
  * des creux, ombre → perceptron d'ombre).
  */
-export function ScanForm({ detected, onSubmit, onClose }: Props) {
-  const theme = useTheme();
-  const mobile = useMediaQuery(theme.breakpoints.down('md'));
+export function ScanForm({ detected, onSubmit, onClose, mobile, onLayout }: Props) {
+  const [collapsed, setCollapsed] = useState(false);
+  useEffect(() => {
+    const t = window.setTimeout(() => onLayout?.(), 80);
+    return () => window.clearTimeout(t);
+  }, [collapsed]); // eslint-disable-line react-hooks/exhaustive-deps
   const [a, setA] = useState<ScanAnswers>({ cleTypeReel: detected.kind, creuxReel: detected.creux, creuxDetectes: detected.creux, priorites: [] });
   const [sending, setSending] = useState(false);
   const set = <K extends keyof ScanAnswers>(k: K) => (v: ScanAnswers[K]) => setA((p) => ({ ...p, [k]: p[k] === v ? undefined : v }));
@@ -93,15 +100,34 @@ export function ScanForm({ detected, onSubmit, onClose }: Props) {
   };
 
   return (
-    <Dialog open onClose={onClose} fullScreen={mobile} fullWidth maxWidth="sm">
-      <DialogTitle sx={{ pb: 0.5 }}>
-        Votre avis sur ce scan
-        <p className="m-0 mt-0.5 text-xs font-normal text-slate-500">
-          L’app a trouvé : {detected.kind === 'taillee' ? 'clé taillée' : 'ébauche'}, {detected.creux} creux. Chaque réponse règle le modèle cleservia.
-        </p>
-      </DialogTitle>
-      <DialogContent sx={{ bgcolor: '#f1f5f9', p: 1.5 }}>
-        <div className="flex flex-col gap-2.5 pt-1.5">
+    // Panneau NON modal : le rendu de la clé reste visible et manipulable pendant qu'on répond.
+    <section
+      className={
+        mobile
+          ? `flex shrink-0 flex-col overflow-hidden rounded-t-3xl border-t border-slate-200 bg-slate-100 shadow-[0_-6px_24px_rgba(15,34,56,0.15)] ${collapsed ? '' : 'h-[46dvh]'}`
+          : `fixed right-3 top-[64px] z-[1200] flex w-[380px] flex-col overflow-hidden rounded-2xl bg-slate-100 shadow-2xl ring-1 ring-slate-300 ${collapsed ? '' : 'bottom-3'}`
+      }
+      aria-label="Questionnaire du scan"
+    >
+      <header className="flex items-start gap-2 bg-white px-4 pb-2 pt-3">
+        <div className="min-w-0 flex-1">
+          <h2 className="m-0 text-[15px] font-semibold text-slate-900">Votre avis sur ce scan</h2>
+          {!collapsed && (
+            <p className="m-0 mt-0.5 text-xs text-slate-500">
+              L’app a trouvé : {detected.kind === 'taillee' ? 'clé taillée' : 'ébauche'}, {detected.creux} creux. Observez le rendu {mobile ? 'au-dessus' : 'à gauche'} puis répondez.
+            </p>
+          )}
+        </div>
+        <button type="button" onClick={() => setCollapsed(!collapsed)} className="rounded-full bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-700 active:scale-95">
+          {collapsed ? 'Ouvrir' : 'Réduire'}
+        </button>
+        <button type="button" onClick={onClose} aria-label="Fermer" className="grid h-8 w-8 place-items-center rounded-full bg-slate-100 text-lg text-slate-600 active:scale-95">
+          ×
+        </button>
+      </header>
+      {!collapsed && (
+      <div className="flex-1 overflow-y-auto overscroll-contain p-3">
+        <div className="flex flex-col gap-2.5">
           <Q n={1} title="Type réel de la clé">
             <Choices value={a.cleTypeReel} options={[['taillee', 'Clé taillée'], ['ebauche', 'Ébauche'], ['inconnu', 'Je ne sais pas']]} onChange={set('cleTypeReel')} />
           </Q>
@@ -151,15 +177,18 @@ export function ScanForm({ detected, onSubmit, onClose }: Props) {
             />
           </Q>
         </div>
-      </DialogContent>
-      <DialogActions sx={{ px: 2, pb: 'max(12px, env(safe-area-inset-bottom))' }}>
+      </div>
+      )}
+      {!collapsed && (
+      <footer className="flex justify-end gap-2 border-t border-slate-200 bg-white px-3 py-2">
         <Button onClick={onClose} disabled={sending} sx={{ textTransform: 'none' }}>
           Plus tard
         </Button>
         <Button variant="contained" onClick={() => void send()} disabled={sending} sx={{ textTransform: 'none', borderRadius: 5, px: 3 }}>
           Envoyer
         </Button>
-      </DialogActions>
-    </Dialog>
+      </footer>
+      )}
+    </section>
   );
 }
