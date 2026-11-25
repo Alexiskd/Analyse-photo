@@ -1,4 +1,4 @@
-import type { AnalyzeResult, Bitting, Blank, Palette, Calibration, IdentifyResult, KeyFrame, Point, Pose, DetectCoinResult, ImageInfo } from '../types';
+import type { AnalyzeResult, Bitting, Blank, Palette, Calibration, DenseProfile, IdentifyResult, KeyFrame, Point, Pose, DetectCoinResult, ImageInfo } from '../types';
 import { decryptJwe, resetSession, session } from './secure';
 
 /** Requête JSON : réponses chiffrées (JWE) si une session sécurisée est ouverte, déchiffrées ici. */
@@ -92,6 +92,12 @@ export function identifyKey(recto: File, verso: File, reference?: string): Promi
 
 /** Axes X,Y : extrémités (cran de butée, pointe) accrochées à la clé, axe X collé au bord bas. */
 /** Échelle : 1er appui = tête ('tete') ou cran de butée ('butee'), 2e appui = pointe. */
+/** Profil dense : un repère par pas du cran de butée (origine) à la pointe (lengthPx), creux et statistiques. */
+export const denseProfile = (
+  id: string,
+  body: { origin: Point; u: Point; n: Point; lengthPx: number; stepPx?: number; mmPerPx?: number | null; mmPerPxY?: number | null },
+) => request<DenseProfile>(`/api/images/${id}/dense-profile`, json(body));
+
 /** Cran de butée et pointe placés automatiquement, avec les axes X,Y (comme deux appuis manuels). */
 export const autoKeyEnds = (img: ImageInfo) =>
   request<{

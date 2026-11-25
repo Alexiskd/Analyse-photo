@@ -32,6 +32,7 @@ import { Pose, estimatePose } from './pose';
 import { KeyFrame, keyFrame, snapMarker } from './segmentation';
 import { ScaleEnds } from './scale-ends';
 import { KeyEnds, headBottomOffset } from './key-ends';
+import { DenseProfile } from './dense-profile';
 import { Palette } from './palette';
 import { AnalyzeRequest, AnalyzeResult, DetectCoinResult, ImageInfo, Point } from './analysis.types';
 
@@ -139,6 +140,20 @@ export class AnalysisController {
   @Get(':id/key-ends')
   keyEnds(@Param('id', ParseUUIDPipe) id: string): KeyEnds {
     return this.store.autoEnds(id);
+  }
+
+  /**
+   * Profil dense : body { origin, u, n, lengthPx, stepPx?, mmPerPx?, mmPerPxY? } (axes X,Y du cran de butée à la pointe).
+   * Un repère parallèle à Y par pas, de l'axe X au contour des entailles ; creux (nombre, profondeurs) et statistiques.
+   */
+  @Post(':id/dense-profile')
+  dense(@Param('id', ParseUUIDPipe) id: string, @Body() body: Record<string, unknown>): DenseProfile {
+    const pt = (v: unknown): v is Point => Array.isArray(v) && v.length === 2 && v.every((c) => typeof c === 'number' && Number.isFinite(c));
+    const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+    const { origin, u, n } = body ?? {};
+    const lengthPx = num(body?.lengthPx);
+    if (!pt(origin) || !pt(u) || !pt(n) || !lengthPx || lengthPx <= 0) throw new BadRequestException('origin, u, n ([x, y]) et lengthPx attendus.');
+    return this.store.dense(id, { origin, u, n, lengthPx, stepPx: num(body.stepPx), mmPerPx: num(body.mmPerPx) ?? null, mmPerPxY: num(body.mmPerPxY) ?? null });
   }
 
   @Get(':id')

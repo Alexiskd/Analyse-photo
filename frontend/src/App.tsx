@@ -75,6 +75,7 @@ import { IdentifyDialog } from './components/IdentifyDialog';
 import { CatalogDialog } from './components/CatalogDialog';
 import { AntiOcrShield } from './components/AntiOcr';
 import { Pose3DView } from './components/Pose3DView';
+import { DenseProfileCard } from './components/DenseProfileCard';
 import {
   EMPTY_CALIBRATION,
   type Annotation,
@@ -82,6 +83,7 @@ import {
   type Bitting,
   type Palette,
   type Calibration,
+  type DenseProfile,
   type IdentifyResult,
   type KeyFrame,
   type LoadedImage,
@@ -116,6 +118,9 @@ export default function App() {
   const [snapToEdge, setSnapToEdge] = useState(true);
   const [showCutout, setShowCutout] = useState(false);
   const [cutout, setCutout] = useState<ImageBitmap | null>(null);
+  // Profil dense (repères du cran de butée à la pointe, creux et statistiques), recalculé avec les axes.
+  const [dense, setDense] = useState<DenseProfile | null>(null);
+  const [showDense, setShowDense] = useState(true);
   // Autre face (recto / verso) affichée en même temps, même zoom.
   const [otherBitmap, setOtherBitmap] = useState<ImageBitmap | null>(null);
   const [axes, setAxes] = useState<Axes | null>(null);
@@ -189,6 +194,29 @@ export default function App() {
     setAnnotations((prev) => (prev.length ? prev.map((a) => bottomOnXAxis(a, axes.frame)) : prev));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [yKey]);
+
+  // Profil dense : dès que les axes X,Y (cran de butée → pointe) existent ou changent, à l'échelle de l'image.
+  const denseKey = axes ? [axes.frame.origin[0], axes.frame.origin[1], axes.frame.u[0], axes.frame.u[1], axes.frame.xMax, axes.unit ?? 'mm', axes.mmPerPx].map(String).join(',') : '';
+  useEffect(() => {
+    setDense(null);
+    if (!image || !axes || !(axes.frame.xMax > 10)) return;
+    let cancelled = false;
+    const mm = axes.unit === 'mm' ? axes.mmPerPx : null;
+    api
+      .denseProfile(image.id, {
+        origin: axes.frame.origin,
+        u: axes.frame.u,
+        n: axes.frame.n,
+        lengthPx: axes.frame.xMax,
+        mmPerPx: mm,
+        mmPerPxY: mm ? (axes.mmPerPxY ?? mm) : null,
+      })
+      .then((d) => !cancelled && setDense(d))
+      .catch((e) => !cancelled && setInfo(`Profil dense : ${errorText(e)}`));
+    return () => {
+      cancelled = true;
+    };
+  }, [image?.id, image?.version, denseKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Clé détourée (fond transparent), chargée à la demande.
   useEffect(() => {
@@ -552,16 +580,16 @@ export default function App() {
           const snapped = await api.scaleEnds(image.id, head, pt, 'butee');
           // Axe Y aligné sur le point placé au cran de butée (l'axe X reste collé au bord bas de la lame).
           const res = { ...snapped, ...originAt(snapped, head) };
-          setScaleFrame(res);
+          // Échelle de l'image (px) : aucune dimension à saisir.
+          setScaleFrame(null);
+          setAxes(pxAxesOf(res));
           setAnnotationStart(null);
           setMode('pan');
-          setAxesDialog(true);
           // Seule la pointe est accrochée : l'axe Y suit le point placé au cran de butée.
           const loose = res.snapped[1] ? 0 : 1;
           setInfo(
-            `Axes X,Y, cran de butée → pointe : ${res.lengthPx.toFixed(1)} px, axe Y sur le point placé au cran de butée, axe X collé au bord bas de la lame.` +
-              (loose ? ' Pointe non accrochée : appui trop loin de la clé.' : '') +
-              ' Saisissez la longueur cran de butée → pointe en mm.',
+            `Axes X,Y, cran de butée → pointe : ${res.lengthPx.toFixed(1)} px (échelle de l'image), axe X collé au bas de la tête.` +
+              (loose ? ' Pointe non accrochée : appui trop loin de la clé.' : ''),
           );
         } catch (e) {
           setAnnotationStart(null);
@@ -779,9 +807,12 @@ export default function App() {
     setInfo(`${nb === 1 ? 'Repère' : `${nb} repères`} ${deltaMm > 0 ? 'allongé' : 'raccourci'}${nb > 1 ? 's' : ''} de ${Math.abs(deltaMm).toLocaleString('fr-FR')} mm vers le ${end}.`);
   };
 
+  /** Axes X,Y en pixels de l'image (aucune dimension saisie) sur un repère cran de butée → pointe. */
+  const pxAxesOf = (frame: KeyFrame): Axes => ({ frame, keyLengthMm: Math.round(frame.lengthPx), stepMm: 10, mmPerPx: 1, unit: 'px', pose: null });
+
   /**
-   * Cran de butée et pointe placés automatiquement (moteur key-ends) : mêmes axes X,Y qu'après deux appuis,
-   * axe Y sur le cran de butée trouvé ; il reste à saisir la longueur cran de butée → pointe en mm.
+   * Cran de butée et pointe placés automatiquement (moteur key-ends) : axes X,Y à l'échelle de l'image (px),
+   * axe Y sur le cran de butée trouvé, axe X sur le bas de la tête. Aucune dimension n'est demandée.
    */
   const autoPlaceEnds = async (img: LoadedImage | null = image) => {
     if (!img) return;
@@ -790,12 +821,11 @@ export default function App() {
       const res = { ...r.ends, ...originAt(r.ends, r.butee) };
       setMode('pan');
       setAnnotationStart(null);
-      setScaleFrame(res);
-      setAxesDialog(true);
+      setScaleFrame(null);
+      setAxes(pxAxesOf(res));
       setInfo(
-        `Cran de butée et pointe placés automatiquement : ${res.lengthPx.toFixed(1)} px` +
-          (r.shoulderFound ? ` (confiance ${Math.round(r.confidence * 100)} %).` : ' — épaulement peu net, cran de butée estimé : vérifiez ou utilisez « X,Y » manuel.') +
-          ' Saisissez la longueur cran de butée → pointe en mm.',
+        `Cran de butée et pointe placés automatiquement : ${res.lengthPx.toFixed(1)} px (échelle de l'image)` +
+          (r.shoulderFound ? `, confiance ${Math.round(r.confidence * 100)} %.` : ' — épaulement peu net, cran de butée estimé : vérifiez ou utilisez « X,Y » manuel.'),
       );
     } catch (e) {
       setInfo(`Placement automatique impossible : ${errorText(e)} Utilisez « X,Y » pour placer le cran de butée et la pointe à la main.`);
@@ -807,7 +837,7 @@ export default function App() {
     setMode('scale');
     setAnnotationStart(null);
     setScaleFrame(null);
-    setInfo('Axes X,Y : appuyez sur le cran de butée (épaulement qui limite l’entrée dans le cylindre), puis sur la pointe de la clé ; saisissez ensuite la longueur cran de butée → pointe en mm. Échap pour annuler.');
+    setInfo('Axes X,Y : appuyez sur le cran de butée (épaulement qui limite l’entrée dans le cylindre), puis sur la pointe de la clé. Échelle de l’image (px), rien à saisir. Échap pour annuler.');
   };
 
   const removeAxes = () => {
@@ -981,6 +1011,7 @@ export default function App() {
         { label: 'Réglages image', icon: <TuneIcon />, onClick: () => setSettingsOpen(true) },
         { label: 'Afficher original (sans réglages)', checked: showOriginal, onClick: () => setShowOriginal(!showOriginal) },
         { label: 'Afficher la clé détourée', checked: showCutout, onClick: () => setShowCutout(!showCutout) },
+        { label: 'Profil dense (repères cran → pointe)', checked: showDense, onClick: () => setShowDense(!showDense) },
         { label: 'Palette couleur et ombre…', icon: <PaletteIcon />, onClick: () => void openPalette() },
         { label: 'Vue 3D de la caméra (three.js)', checked: show3d, onClick: () => setShow3d(!show3d) },
         { label: 'Masquer les résultats', checked: hideResults, onClick: () => setHideResults(!hideResults), hint: 'F8' },
@@ -1147,7 +1178,8 @@ export default function App() {
             butee={mmAxes ? buteeMarker(mmAxes.frame, mmAxes.mmPerPx, mmAxes.buteeHeightPx) : null}
             factorX={factor.x}
             aiAxis={axes?.frame.u ?? null}
-            bitting={SHOW_PROFILE && !showOriginal ? bitting : null}
+            bitting={SHOW_PROFILE && !showOriginal && !(showDense && dense) ? bitting : null}
+            dense={showDense && !showOriginal ? dense : null}
             onImageClick={onImageClick}
             compact={mobile}
           />
@@ -1212,9 +1244,12 @@ export default function App() {
           </Tabs>
           <Box sx={{ overflow: 'auto', flex: 1 }}>
             {tab === 0 ? (
+              <>
+              {dense && <DenseProfileCard dense={dense} />}
               <Box component="pre" sx={{ m: 0, p: 1.5, fontFamily: 'Consolas, "Roboto Mono", monospace', fontSize: { xs: 11, sm: 13 }, whiteSpace: 'pre-wrap' }}>
                 {results}
               </Box>
+              </>
             ) : (
               <>
                 {image && SHOW_BITTING && (

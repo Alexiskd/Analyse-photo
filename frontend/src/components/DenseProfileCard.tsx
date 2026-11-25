@@ -1,0 +1,57 @@
+import { Box, Chip, Stack, Table, TableBody, TableCell, TableHead, TableRow, Typography } from '@mui/material';
+import type { DenseProfile } from '../types';
+
+const fr = (v: number, d: number) => v.toLocaleString('fr-FR', { minimumFractionDigits: d, maximumFractionDigits: d });
+
+/** Résultats du profil dense : statistiques des creux et tableau creux par creux. */
+export function DenseProfileCard({ dense }: { dense: DenseProfile }) {
+  const { stats: s, creux } = dense;
+  const mm = s.unit === 'mm';
+  const u = mm ? ' mm' : ' px';
+  const d = mm ? 3 : 1;
+  return (
+    <Box sx={{ p: 1.5, borderBottom: 1, borderColor: 'divider' }}>
+      <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1, flexWrap: 'wrap', gap: 0.5 }}>
+        <Typography variant="subtitle2">Profil dense</Typography>
+        <Chip size="small" label={`${dense.lines.length} repères`} />
+        <Chip size="small" color="secondary" label={`${s.count} creux`} />
+      </Stack>
+      <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 0.5, mb: 1, fontSize: 13 }}>
+        <span>Profondeur moyenne : <b>{fr(s.depthMean, d)}{u}</b></span>
+        <span>Médiane : {fr(s.depthMedian, d)}{u}</span>
+        <span>Min / max : {fr(s.depthMin, d)} / {fr(s.depthMax, d)}{u}</span>
+        <span>Écart-type : {fr(s.depthStd, d)}{u}</span>
+        <span>Largeur moyenne : {fr(s.widthMean, d)}{u}</span>
+        <span>Espacement moyen : {fr(s.spacingMean, d)}{u}</span>
+        <span>Hauteur de lame : {fr(s.nominal, d)}{u}</span>
+        <span>Hauteur moyenne : {fr(s.meanHeight, d)}{u}</span>
+        <span>Surface retirée : {fr(s.removedArea, mm ? 3 : 0)}{mm ? ' mm²' : ' px²'} ({fr(s.removedPercent, 1)} %)</span>
+      </Box>
+      {creux.length > 0 && (
+        <Table size="small" sx={{ '& td, & th': { py: 0.25, px: 1, fontSize: 12 } }}>
+          <TableHead>
+            <TableRow>
+              <TableCell>Creux</TableCell>
+              <TableCell align="right">Position X</TableCell>
+              <TableCell align="right">Profondeur</TableCell>
+              <TableCell align="right">Largeur</TableCell>
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {creux.map((c) => (
+              <TableRow key={c.index}>
+                <TableCell>{c.index}</TableCell>
+                <TableCell align="right">{mm && c.xMm !== null ? `${fr(c.xMm, 2)} mm` : `${fr(c.xBottomPx, 0)} px`}</TableCell>
+                <TableCell align="right">{mm && c.depthMm !== null ? `${fr(c.depthMm, 3)} mm` : `${fr(c.depthPx, 1)} px`}</TableCell>
+                <TableCell align="right">{mm && c.widthMm !== null ? `${fr(c.widthMm, 2)} mm` : `${fr(c.widthPx, 0)} px`}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
+      <Typography variant="caption" color="text.secondary">
+        {dense.message}
+      </Typography>
+    </Box>
+  );
+}

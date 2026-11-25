@@ -261,3 +261,46 @@ export interface Palette {
   ombrePart: number;
   message: string;
 }
+
+/** Profil dense (POST /api/images/:id/dense-profile) : repères du cran de butée à la pointe, creux, statistiques. */
+export interface DenseLine {
+  x: number;
+  base: Point;
+  top: Point;
+  heightPx: number;
+}
+export interface Creux {
+  index: number;
+  xStartPx: number;
+  xBottomPx: number;
+  xEndPx: number;
+  bottom: Point;
+  depthPx: number;
+  widthPx: number;
+  areaPx2: number;
+  xMm: number | null;
+  depthMm: number | null;
+  widthMm: number | null;
+}
+export interface DenseStats {
+  count: number;
+  unit: 'mm' | 'px';
+  nominal: number;
+  meanHeight: number;
+  depthMean: number;
+  depthMedian: number;
+  depthMin: number;
+  depthMax: number;
+  depthStd: number;
+  widthMean: number;
+  spacingMean: number;
+  removedArea: number;
+  removedPercent: number;
+}
+export interface DenseProfile {
+  stepPx: number;
+  lines: DenseLine[];
+  creux: Creux[];
+  stats: DenseStats;
+  message: string;
+}

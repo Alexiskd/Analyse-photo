@@ -432,7 +432,7 @@ function sample(g: Gray, x: number, y: number): number {
  * Affine un bord en pleine résolution : maximum du gradient le long de (nx, ny), orienté vers
  * l'extérieur. La recherche va plus loin vers l'intérieur (ombre ou halo pris dans le masque).
  */
-function refineEdge(gray: Gray, p: Point, nx: number, ny: number, outward: number, inward: number): Point {
+export function refineEdge(gray: Gray, p: Point, nx: number, ny: number, outward: number, inward: number): Point {
   let best = 0;
   let bestT = 0;
   for (let t = -inward; t <= outward; t += 0.25) {

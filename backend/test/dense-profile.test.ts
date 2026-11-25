@@ -1,0 +1,63 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { maskOf } from './helpers';
+import { segment } from '../src/analysis/segmentation';
+import { rgbToGray } from '../src/analysis/vision';
+import { denseProfile } from '../src/analysis/dense-profile';
+
+/**
+ * Clé horizontale : tête x ∈ [300, 620), lame x ∈ [620, 1420) entre y = 380 (haut) et y = 480 (dos), cinq creux en V
+ * de profondeurs connues sur le haut. Axe X sur le dos (y = 480), cran de butée en x = 620, pointe en x = 1420.
+ */
+function keyPhoto(depths: number[]) {
+  const [w, h] = [1600, 900];
+  const centers = depths.map((_, i) => 760 + i * 120);
+  const cut = (x: number) => Math.max(0, ...centers.map((c, i) => depths[i] - Math.abs(x - c) * 0.9));
+  const inKey = (x: number, y: number) => (x >= 300 && x < 620 && y >= 300 && y < 480) || (x >= 620 && x < 1420 && y >= 380 + cut(x) && y < 480);
+  const rgb = new Uint8Array(w * h * 3);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const v = inKey(x, y) ? 90 + 25 * Math.sin(x / 11) : 205;
+    rgb.fill(Math.round(v), (y * w + x) * 3, (y * w + x) * 3 + 3);
+  }
+  return { rgb, w, h, centers };
+}
+
+test('profil dense : un repère par pixel du cran à la pointe, creux et profondeurs', () => {
+  const depths = [10, 20, 15, 25, 12];
+  const { rgb, w, h, centers } = keyPhoto(depths);
+  const seg = segment(maskOf(rgb, w, h), w, h);
+  const res = denseProfile(seg, rgbToGray(rgb, w, h), { origin: [620, 480], u: [1, 0], n: [0, -1], lengthPx: 800, mmPerPx: 0.02 });
+  assert.ok(res);
+  assert.ok(res.lines.length >= 790, `${res.lines.length} repères`);
+  // Hauteur nominale de lame : 100 px = 2 mm.
+  assert.ok(Math.abs(res.stats.nominal - 2) < 0.06, `nominale ${res.stats.nominal}`);
+  assert.equal(res.stats.count, 5, res.message);
+  res.creux.forEach((c, k) => {
+    assert.ok(Math.abs(c.xBottomPx + 620 - centers[k]) < 4, `creux ${k + 1} en x=${c.xBottomPx + 620} (${centers[k]})`);
+    assert.ok(Math.abs(c.depthPx - depths[k]) < 2.5, `creux ${k + 1} : ${c.depthPx} px (${depths[k]})`);
+  });
+  // Statistiques en mm : profondeur moyenne 16,4 px = 0,328 mm ; espacement 120 px = 2,4 mm.
+  assert.ok(Math.abs(res.stats.depthMean - 0.328) < 0.04, `moyenne ${res.stats.depthMean}`);
+  assert.ok(Math.abs(res.stats.spacingMean - 2.4) < 0.05, `espacement ${res.stats.spacingMean}`);
+  assert.equal(res.stats.unit, 'mm');
+  assert.ok(res.stats.removedPercent > 0);
+});
+
+test('profil dense : lame non taillée → aucun creux', () => {
+  const { rgb, w, h } = keyPhoto([]);
+  const seg = segment(maskOf(rgb, w, h), w, h);
+  const res = denseProfile(seg, rgbToGray(rgb, w, h), { origin: [620, 480], u: [1, 0], n: [0, -1], lengthPx: 800, stepPx: 4 });
+  assert.ok(res);
+  assert.equal(res.stats.count, 0);
+  assert.equal(res.stats.unit, 'px');
+  assert.ok(res.lines.length >= 199);
+});
+
+test('profil dense : repères perpendiculaires à la clé (clé inclinée, n imprécis)', () => {
+  const { rgb, w, h } = keyPhoto([15, 15, 15, 15, 15]);
+  const seg = segment(maskOf(rgb, w, h), w, h);
+  // n légèrement de travers : les repères restent perpendiculaires à X.
+  const res = denseProfile(seg, rgbToGray(rgb, w, h), { origin: [620, 480], u: [1, 0], n: [0.05, -1], lengthPx: 800, stepPx: 10 });
+  assert.ok(res);
+  for (const l of res.lines) assert.ok(Math.abs(l.top[0] - l.base[0]) < 0.6, `repère x=${l.x} de travers`);
+});

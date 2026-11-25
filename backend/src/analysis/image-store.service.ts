@@ -8,6 +8,7 @@ import { encryptJwt } from '../security/jwe';
 import { randomQuadratic } from '../security/quadratic';
 import { ScaleEnds, scaleFromEnds } from './scale-ends';
 import { KeyEnds, autoKeyEnds } from './key-ends';
+import { DenseProfile, DenseRequest, denseProfile } from './dense-profile';
 import { Palette, colorPalette } from './palette';
 import { removeBackground, rotateMask } from './background-removal';
 import { GlobalStats } from './analysis.logic';
@@ -261,6 +262,13 @@ export class ImageStoreService {
     const image = this.get(id);
     image.palette ??= colorPalette(image.rgb, image.width, image.height, this.segmentation(id));
     return image.palette;
+  }
+
+  /** Profil dense : un repère par pas du cran de butée à la pointe, creux et statistiques. */
+  dense(id: string, req: DenseRequest): DenseProfile {
+    const res = denseProfile(this.segmentation(id), this.gray(id), req);
+    if (!res) throw new UnprocessableEntityException('Profil dense impossible : clé ou axes X,Y introuvables.');
+    return res;
   }
 
   /** Cran de butée et pointe placés automatiquement, puis axes X,Y (comme deux appuis manuels). */
