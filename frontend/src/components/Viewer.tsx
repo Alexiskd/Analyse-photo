@@ -21,7 +21,7 @@ interface Props {
   axes: Axes | null;
   /** Repère « Butée » (non numéroté) au cran de butée. */
   butee?: Annotation | null;
-  /** Facteur appliqué aux mesures affichées (profondeur des repères). */
+  /** Facteur de l'axe Y appliqué à la profondeur affichée des repères. */
   factor?: number;
   /** Nuage de points IA (cuvettes, alvéoles, perçages) et direction horizontale du cadre (axe X). */
   aiPoints?: AiPoint[];

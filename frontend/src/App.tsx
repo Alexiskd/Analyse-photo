@@ -56,7 +56,7 @@ import { alongY, buteeMarker, dist, extendAlongY, fitPlaced, markersFromGaps, or
 import { buildReport, buildSession, download, readSession, renderAnnotated } from './lib/files';
 import { shrinkPhoto } from './lib/photo';
 import { composeCutout } from './lib/cutout';
-import { gapPx } from './lib/depth';
+import { gapPx, quadraticFactors } from './lib/depth';
 import { adjustImage } from './lib/adjust';
 import { viewStore } from './lib/viewStore';
 import { connectDrive, disconnectDrive, downloadDrivePhoto, isDriveConnected, pickDrivePhotos, prepareDrive } from './lib/drive';
@@ -136,8 +136,12 @@ export default function App() {
   const [lastAxesInput, setLastAxesInput] = useState<{ keyLengthMm: number | null; stepMm: number }>({ keyLengthMm: null, stepMm: 1 });
   /** Écarts entre repères saisis dans la fenêtre des axes (butée → 1, 1 → 2, …), en mm. */
   const [lastGaps, setLastGaps] = useState<number[]>([]);
-  /** Facteur appliqué à toutes les mesures affichées (X, écart, profondeur, longueur) ; 1 = aucun. */
-  const [factor, setFactor] = useState(18.53);
+  /**
+   * Facteurs des mesures : racines réelles de a·t² + b·t + c = 0 (défaut 1, 8, 5 : −4 ± √11) ;
+   * première racine → axe X (position X, écart), seconde → axe Y (profondeur, longueur). Valeurs absolues.
+   */
+  const [quad, setQuad] = useState({ a: 1, b: 8, c: 5 });
+  const factor = useMemo(() => quadraticFactors(quad.a, quad.b, quad.c) ?? { x: 1, y: 1, roots: [1, 1] as [number, number] }, [quad]);
   const [busy, setBusy] = useState(false);
   const canvasSize = useRef({ w: 0, h: 0 });
   const photoInput = useRef<HTMLInputElement>(null);
@@ -746,7 +750,7 @@ export default function App() {
         // Écart du repère n (px) : distance à la perpendiculaire du repère n − 1 (repère 0 = butée).
         const pairs = annotations
           // Écarts saisis dans l'unité affichée (× facteur) : ramenés à l'échelle des axes.
-          .map((a, i) => [gapPx(a, i === 0 ? null : annotations[i - 1], frame.origin, frame.n), values[i] == null ? null : values[i]! / factor] as const)
+          .map((a, i) => [gapPx(a, i === 0 ? null : annotations[i - 1], frame.origin, frame.n), values[i] == null ? null : values[i]! / factor.x] as const)
           .filter((p): p is readonly [number, number] => p[1] !== null && p[1] > 0 && p[0] > 0);
         if (!pairs.length) return;
         let num = 0, den = 0;
@@ -811,14 +815,16 @@ export default function App() {
       }
     });
 
-  /** Facteur des mesures : saisi (virgule ou point) ; 1 pour aucun facteur. */
+  /** Équation du second degré a·t² + b·t + c = 0 : ses deux racines réelles sont les facteurs des axes X et Y. */
   const editFactor = () => {
-    const t = prompt('Facteur appliqué à toutes les mesures (1 = aucun) :', factor.toLocaleString('fr-FR'));
+    const t = prompt('Équation du second degré a·t² + b·t + c = 0 : coefficients a ; b ; c', `${quad.a} ; ${quad.b} ; ${quad.c}`);
     if (t === null) return;
-    const v = Number(t.trim().replace(',', '.'));
-    if (!Number.isFinite(v) || v <= 0) return setInfo('Facteur invalide : nombre positif attendu.');
-    setFactor(v);
-    setInfo(`Facteur des mesures : ${v.toLocaleString('fr-FR')} (X, écart, profondeur et longueur des repères).`);
+    const v = t.split(/[;\s]+/).filter(Boolean).map((x) => Number(x.replace(',', '.')));
+    if (v.length !== 3 || v.some((x) => !Number.isFinite(x))) return setInfo('Trois coefficients attendus : a ; b ; c.');
+    const f = quadraticFactors(v[0], v[1], v[2]);
+    if (!f) return setInfo('Pas deux racines réelles (Δ < 0 ou a = 0) : facteurs inchangés.');
+    setQuad({ a: v[0], b: v[1], c: v[2] });
+    setInfo(`Racines ${f.roots.map((r) => r.toLocaleString('fr-FR', { maximumFractionDigits: 4 })).join(' et ')} : facteur X = ${f.x.toLocaleString('fr-FR', { maximumFractionDigits: 4 })}, facteur Y = ${f.y.toLocaleString('fr-FR', { maximumFractionDigits: 4 })}.`);
   };
 
   const startScale = () => {
@@ -1016,7 +1022,7 @@ export default function App() {
         { label: 'Supprimer repère(s) sélectionné(s)', icon: <DeleteIcon />, onClick: deleteSelected },
         { label: 'Axes X,Y : cran de butée → pointe (mm)', icon: <AddIcon />, onClick: startScale },
         { label: 'Déplacer l’origine des axes', icon: <OpenWithIcon />, onClick: moveAxesOrigin },
-        { label: `Facteur des mesures : ${factor.toLocaleString('fr-FR')}`, icon: <TuneIcon />, onClick: editFactor },
+        { label: `Facteurs X / Y (${quad.a} t² + ${quad.b} t + ${quad.c}) : ${factor.x.toLocaleString('fr-FR', { maximumFractionDigits: 4 })} / ${factor.y.toLocaleString('fr-FR', { maximumFractionDigits: 4 })}`, icon: <TuneIcon />, onClick: editFactor },
       ],
     },
   ];
@@ -1164,7 +1170,7 @@ export default function App() {
             annotationStart={annotationStart}
             axes={axes}
             butee={mmAxes ? buteeMarker(mmAxes.frame, mmAxes.mmPerPx) : null}
-            factor={factor}
+            factor={factor.y}
             aiAxis={axes?.frame.u ?? null}
             onImageClick={onImageClick}
             compact={mobile}
@@ -1187,7 +1193,7 @@ export default function App() {
             annotationStart={null}
             axes={otherSnap.axes}
             butee={otherSnap.axes && otherSnap.axes.unit !== 'px' ? buteeMarker(otherSnap.axes.frame, otherSnap.axes.mmPerPx) : null}
-            factor={factor}
+            factor={factor.y}
             onImageClick={() => undefined}
             compact={mobile}
           />

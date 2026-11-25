@@ -266,9 +266,13 @@ les deux champs sont liés par la distance cran → pointe mesurée en pixels (l
 - Recto / verso : l'autre face est calibrée avec le même rapport de longueur de clé. **Repères → Déplacer l'origine des axes**
   fait glisser le croisement le long de X. Les axes sont enregistrés dans la session et dans le rapport JSON (`axes_xy`).
 
-### Facteur des mesures (18,53)
+### Facteurs X / Y : racines d'une équation du second degré
 
-Toutes les mesures affichées des repères (X, écart, profondeur, longueur, dans le tableau et sur la photo) sont multipliées par un **facteur**, 18,53 par défaut. Menu Repères › « Facteur des mesures » pour le changer (1 = aucun). Les écarts réels saisis sont dans cette même unité (divisés par le facteur pour recalculer l'échelle). Les graduations des axes et la longueur cran → pointe restent sans facteur.
+Les mesures des repères sont multipliées par deux facteurs, racines réelles de **a·t² + b·t + c = 0** (défaut **1 ; 8 ; 5** : t = −4 ± √11 ≈ −0,6834 et −7,3166), en valeur absolue :
+- 1re racine (−b + √Δ) / 2a → **axe X** : position X, écart (≈ 0,6834) ;
+- 2e racine (−b − √Δ) / 2a → **axe Y** : profondeur, longueur (≈ 7,3166).
+
+Menu Repères › « Facteurs X / Y » pour saisir a ; b ; c (refusé si Δ < 0). Les écarts réels saisis sont dans l'unité de X (divisés par le facteur X pour recalculer l'échelle). Graduations des axes et longueur cran → pointe sans facteur.
 
 ### Même échelle sur X et Y
 
