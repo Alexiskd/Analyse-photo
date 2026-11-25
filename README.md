@@ -41,6 +41,24 @@ niveaux de gris, variance du Laplacien, médian 5×5, réduction INTER_AREA, Can
 | POST | `/api/images/:id/shadow` | `{ remove: boolean }` : retire (ou garde) l'ombre portée ; détourage recalculé |
 | GET | `/api/images/:id/bitting` | Code de taille : profondeur et niveau de chaque coupe (sans IA) |
 
+### Canva Background Remover (API Canva Connect)
+
+Si un jeton Canva est configuré, l'arrière-plan est retiré en priorité par le **Background Remover de Canva**
+(`POST /v1/asset-uploads` puis `POST /v1/image-transformations` avec `background_removal`), puis rembg en secours,
+puis le détourage local. `ImageInfo.background` vaut alors `removed-canva`.
+
+| Variable | Rôle |
+|---|---|
+| `CANVA_CLIENT_ID`, `CANVA_CLIENT_SECRET` | Intégration créée sur canva.dev (droits `asset:read`, `asset:write`) |
+| `CANVA_REFRESH_TOKEN` | Obtenu une fois via `GET /api/canva/connect` (la page de retour l'affiche) ; jeton d'accès renouvelé tout seul |
+| `CANVA_ACCESS_TOKEN` | Alternative ponctuelle (valable 4 h) |
+| `CANVA_REDIRECT_URI` | Adresse de retour déclarée sur canva.dev (défaut : `<origine>/api/canva/callback`) |
+| `BG_PROVIDER` | `auto` (défaut : Canva → rembg → local), `canva`, `rembg` ou `local` |
+| `CANVA_MAX_EDGE`, `CANVA_TIMEOUT_MS` | Côté max envoyé (2048 px), délai total (60 s) |
+
+Limites : compte Canva Pro / Teams (crédits IA consommés à chaque photo), 20 transformations par minute,
+API en aperçu (« preview ») réservée aux intégrations privées. `GET /api/canva/status` indique si Canva est actif.
+
 ### Comparaison recto / verso
 
 Une clé plate a des entailles symétriques : la n-ième coupe a la même profondeur sur les deux faces.
@@ -55,7 +73,7 @@ Dès qu'une photo est envoyée (`POST /api/images` ou `/api/measure`), l'arrièr
 automatiquement par IA, comme sur remove.bg, avec [rembg](https://github.com/danielgatis/rembg) (licence MIT).
 Le masque obtenu sert au détourage, à l'ébauche, aux repères et au code de taille ; l'interface affiche
 directement la clé détourée. `ImageInfo.background` vaut `removed-ai` (rembg) ou `local` (détourage sans IA,
-utilisé si rembg n'est pas configuré ou ne répond pas). Aucune API externe d'IA n'est appelée : tout le détourage
+utilisé si rembg n'est pas configuré ou ne répond pas). Sans configuration Canva, aucune API externe d'IA n'est appelée : le détourage
 est fait par rembg (open source) ou en local.
 
 **Chargement optimisé** : le navigateur réduit la photo à 3 000 px de côté et la recompresse en JPEG avant l'envoi

@@ -5,8 +5,8 @@ export interface ImageInfo {
   width: number;
   height: number;
   version: number;
-  /** Arrière-plan : retiré par IA (rembg) dès le chargement, ou détourage local sans IA. */
-  background?: 'removed-ai' | 'local';
+  /** Arrière-plan : retiré dès le chargement par Canva (removed-canva) ou rembg (removed-ai), sinon détourage local. */
+  background?: 'removed-canva' | 'removed-ai' | 'local';
   /** Retrait de l'ombre portée demandé (booléen). */
   removeShadow?: boolean;
   /** Ombre portée à bord net : présente, retirée (connu une fois le détourage calculé). */
