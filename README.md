@@ -238,6 +238,14 @@ automatiques, échelle alignée sur l'inclinaison de l'image et collée au bas d
 toujours tracé sur l'origine de l'échelle (X = 0), en pixels comme en mm, jusqu'au haut de la clé mesuré par le profil
 dense au cran : il est aligné avec l'axe Y et avec le premier repère du profil.
 
+### Clé taillée ou ébauche
+
+Pastille sur la photo (`components/KeyKindBadge.tsx`) : **Clé taillée · n creux** (vert) dès qu'au moins un creux est
+détecté par le profil dense, sinon **Ébauche · aucun creux** (ambre). Le type est enregistré dans cleservia (colonnes
+`cle_type` et `creux` de `photos`) et entraîne un nouveau perceptron logistique **« taille »** (ligne `taille` de
+`shadow_model`, 5 poids : biais, creux, creux le plus profond, surface retirée, écart-type des profondeurs) ; la
+pastille affiche son pourcentage d'accord avec la règle. API : `POST /api/learning/:imageId/kind`.
+
 ### Smartphone : scanner intégré et interface mobile (MUI + Tailwind)
 
 - **Scanner une clé** directement depuis l'app (`components/KeyScanner.tsx`) : caméra arrière en plein écran

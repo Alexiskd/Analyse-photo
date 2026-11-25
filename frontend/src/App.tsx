@@ -76,6 +76,7 @@ import { AntiOcrShield } from './components/AntiOcr';
 import { Pose3DView } from './components/Pose3DView';
 import { DenseProfileCard } from './components/DenseProfileCard';
 import { KeyScanner } from './components/KeyScanner';
+import { KeyKindBadge, type KeyKindInfo, keyKindOf } from './components/KeyKindBadge';
 import { MobileBar } from './components/MobileBar';
 import {
   EMPTY_CALIBRATION,
@@ -256,6 +257,22 @@ export default function App() {
 
   // Repère « 0 · Butée » : sur l'origine de l'échelle (X = 0, cran de butée), de l'axe X au haut de la clé mesuré par le
   // profil dense au cran ; il est donc aligné avec l'axe Y de l'échelle et avec le premier repère du profil.
+  // Clé taillée ou ébauche (au moins un creux ?) : affichée sur la photo, enregistrée dans cleservia (perceptron « taille »).
+  const [keyKind, setKeyKind] = useState<KeyKindInfo | null>(null);
+  useEffect(() => {
+    if (!image || !dense) return setKeyKind(null);
+    const local = keyKindOf(dense);
+    setKeyKind(local);
+    let cancelled = false;
+    const s = dense.stats;
+    api
+      .keyKind(image, { creux: s.count, depthMax: s.depthMax, depthStd: s.depthStd, nominal: s.nominal, removedPercent: s.removedPercent })
+      .then((r) => !cancelled && setKeyKind({ ...local, confidence: r.confidence }))
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [dense]); // eslint-disable-line react-hooks/exhaustive-deps
   const buteeFromDense = dense?.lines.length && dense.lines[0].x < 1 ? dense.lines[0].heightPx : undefined;
 
   // Clé détourée (fond transparent), chargée à la demande.
@@ -1418,6 +1435,7 @@ export default function App() {
           </Box>
         );
       })()}
+        {keyKind && !showOriginal && <KeyKindBadge info={keyKind} />}
         {show3d && mmAxes?.pose && <Pose3DView pose={mmAxes.pose} onClose={() => setShow3d(false)} />}
         {!image && !busy && (
           // Accueil : scanner directement depuis l'app, ou importer une photo.
