@@ -1,4 +1,4 @@
-import type { KeyFrame, Placement, Point, View } from '../types';
+import type { Annotation, KeyFrame, Placement, Point, View } from '../types';
 
 export const COIN_MM = 25.75;
 
@@ -85,4 +85,42 @@ export function toBottomEdge(f: KeyFrame): KeyFrame {
     yMax: f.yMax - f.yMin,
     yMin: 0,
   };
+}
+
+/** Direction de l'axe Y (unitaire) ; sans axes, la verticale de la photo. */
+export function yDir(f: KeyFrame | null | undefined): Point {
+  if (!f) return [0, -1];
+  const l = Math.hypot(f.n[0], f.n[1]) || 1;
+  return [f.n[0] / l, f.n[1] / l];
+}
+
+/** Repère parallèle à l'axe Y, ancré au premier point : le second point est projeté sur la droite (a, Y). */
+export function alongY(a: Point, b: Point, n: Point): Annotation {
+  const d = (b[0] - a[0]) * n[0] + (b[1] - a[1]) * n[1];
+  return [a, [a[0] + d * n[0], a[1] + d * n[1]]];
+}
+
+/** Repère redressé parallèle à l'axe Y autour de son milieu (longueur projetée sur Y). */
+export function parallelToY(seg: Annotation, n: Point): Annotation {
+  const c: Point = [(seg[0][0] + seg[1][0]) / 2, (seg[0][1] + seg[1][1]) / 2];
+  const t = (p: Point) => (p[0] - c[0]) * n[0] + (p[1] - c[1]) * n[1];
+  const at = (k: number): Point => [c[0] + k * n[0], c[1] + k * n[1]];
+  return [at(t(seg[0])), at(t(seg[1]))];
+}
+
+/**
+ * Allonge (px > 0) ou raccourcit (px < 0) un repère par son extrémité haute (côté Y croissant)
+ * ou basse, le long de l'axe Y. La longueur ne descend pas sous minPx.
+ */
+export function extendAlongY(seg: Annotation, n: Point, end: 'haut' | 'bas', px: number, minPx = 1): Annotation {
+  const s = parallelToY(seg, n);
+  const y0 = s[0][0] * n[0] + s[0][1] * n[1], y1 = s[1][0] * n[0] + s[1][1] * n[1];
+  const top = y1 >= y0 ? 1 : 0;
+  const len = Math.abs(y1 - y0);
+  const step = Math.max(px, minPx - len);
+  const k = end === 'haut' ? top : 1 - top;
+  const sign = end === 'haut' ? 1 : -1;
+  const out: Annotation = [s[0], s[1]];
+  out[k] = [s[k][0] + sign * step * n[0], s[k][1] + sign * step * n[1]];
+  return out;
 }

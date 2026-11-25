@@ -266,6 +266,11 @@ les deux champs sont liés par la distance cran → pointe mesurée en pixels (l
 - Recto / verso : l'autre face est calibrée avec le même rapport de longueur de clé. **Repères → Déplacer l'origine des axes**
   fait glisser le croisement le long de X. Les axes sont enregistrés dans la session et dans le rapport JSON (`axes_xy`).
 
+### Repères parallèles à l'axe Y, longueur au mm
+
+- Un repère est **toujours parallèle à l'axe Y** : tracé à la main, le second point est projeté sur l'axe Y passant par le premier ; accroché au contour, il est redressé autour de son milieu. Si l'axe Y change (nouvelles axes X,Y), les repères existants sont redressés.
+- Onglet Repères : **↑ +1 mm / ↑ −1 mm** allongent ou raccourcissent par le haut (Y croissant), **↓ +1 mm / ↓ −1 mm** par le bas, selon l'échelle des axes (mm/px). S'applique aux repères sélectionnés, sinon au dernier ; longueur minimale 0,1 mm.
+
 ### Code de taille (sans IA)
 
 `GET /api/images/:id/bitting?mmPerPx=&depthStepMm=&stepSource=catalogue|client` (ou `keyLengthMm=`) lit le

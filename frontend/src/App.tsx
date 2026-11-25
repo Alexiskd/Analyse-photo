@@ -3,6 +3,7 @@ import {
   AppBar,
   Box,
   Button,
+  ButtonGroup,
   Checkbox,
   Chip,
   Drawer,
@@ -51,7 +52,7 @@ import ComputerIcon from '@mui/icons-material/Computer';
 import FormatColorResetIcon from '@mui/icons-material/FormatColorReset';
 import RestartAltIcon from '@mui/icons-material/RestartAlt';
 import * as api from './lib/api';
-import { dist, fitPlaced, placeOf, toBottomEdge } from './lib/geometry';
+import { alongY, dist, extendAlongY, fitPlaced, parallelToY, placeOf, toBottomEdge, yDir } from './lib/geometry';
 import { makeImageToModel } from './lib/perspective';
 import { buildReport, buildSession, download, readSession, renderAnnotated } from './lib/files';
 import { shrinkPhoto } from './lib/photo';
@@ -161,6 +162,15 @@ export default function App() {
       cancelled = true;
     };
   }, [image?.id, image?.version]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Repères toujours parallèles à l'axe Y : redressés quand la direction de l'axe change.
+  const yKey = axes ? `${axes.frame.n[0].toFixed(6)},${axes.frame.n[1].toFixed(6)}` : '';
+  useEffect(() => {
+    if (!axes) return;
+    const n = yDir(axes.frame);
+    setAnnotations((prev) => (prev.length ? prev.map((a) => parallelToY(a, n)) : prev));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [yKey]);
 
   // Clé détourée (fond transparent), chargée à la demande.
   useEffect(() => {
@@ -577,7 +587,9 @@ export default function App() {
     if (mode === 'annotate' && snapToEdge) {
       void withBusy(async () => {
         try {
-          const { segment } = await api.snapMarker(image.id, pt);
+          const snapped = await api.snapMarker(image.id, pt);
+          // Repère toujours parallèle à l'axe Y.
+          const segment = parallelToY(snapped.segment, yDir(axes?.frame));
           // Mise à jour fonctionnelle : plusieurs clics rapides ne s'écrasent pas.
           setAnnotations((prev) => {
             setInfo(`Repère n°${prev.length + 1} accroché au contour (${dist(segment[0], segment[1]).toFixed(1)} px). Cliquez sur une autre entaille, ou Échap pour terminer.`);
@@ -594,7 +606,8 @@ export default function App() {
         setAnnotationStart(pt);
         setInfo('Premier point jaune placé. Cliquez sur le second point du repère.');
       } else {
-        const next: Annotation[] = [...annotations, [annotationStart, pt]];
+        // Repère toujours parallèle à l'axe Y : le second point est projeté sur l'axe passant par le premier.
+        const next: Annotation[] = [...annotations, alongY(annotationStart, pt, yDir(axes?.frame))];
         setAnnotations(next);
         setAnnotationStart(null);
         setMode('pan');
@@ -693,6 +706,22 @@ export default function App() {
     } finally {
       setPaletteBusy(false);
     }
+  };
+
+  /**
+   * Allonge ou raccourcit les repères sélectionnés (sinon le dernier) de deltaMm, par le haut (Y croissant)
+   * ou par le bas, le long de l'axe Y, selon l'échelle des axes.
+   */
+  const extendMarkers = (end: 'haut' | 'bas', deltaMm: number) => {
+    if (!annotations.length) return setInfo('Aucun repère à modifier : tracez d’abord un repère.');
+    if (!mmAxes) return setInfo('Échelle inconnue : posez d’abord les axes X,Y (cran de butée → pointe) en mm.');
+    const n = yDir(mmAxes.frame);
+    const targets = selected.size ? selected : new Set([annotations.length - 1]);
+    const px = deltaMm / mmAxes.mmPerPx;
+    const minPx = 0.1 / mmAxes.mmPerPx;
+    setAnnotations(annotations.map((a, i) => (targets.has(i) ? extendAlongY(a, n, end, px, minPx) : a)));
+    const nb = targets.size;
+    setInfo(`${nb === 1 ? 'Repère' : `${nb} repères`} ${deltaMm > 0 ? 'allongé' : 'raccourci'}${nb > 1 ? 's' : ''} de ${Math.abs(deltaMm).toLocaleString('fr-FR')} mm vers le ${end}.`);
   };
 
   /** Filtre « supprimer une texture » : le prochain appui sur la photo choisit la texture à retirer. */
@@ -1133,6 +1162,21 @@ export default function App() {
                     onStep={(mm) => setDepthStep({ mm, fromCatalog: false })}
                     onRead={() => void readBitting()}
                   />
+                )}
+                {annotations.length > 0 && (
+                  <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, px: 1.5, pt: 1 }}>
+                    <Typography variant="caption" color="text.secondary">
+                      {selected.size ? `${selected.size} repère(s) sélectionné(s)` : 'Dernier repère'} — longueur le long de Y :
+                    </Typography>
+                    <ButtonGroup size="small" variant="outlined" disabled={!mmAxes}>
+                      <Button title="Allonger de 1 mm vers le haut" onClick={() => extendMarkers('haut', 1)}>↑ +1 mm</Button>
+                      <Button title="Raccourcir de 1 mm par le haut" onClick={() => extendMarkers('haut', -1)}>↑ −1 mm</Button>
+                    </ButtonGroup>
+                    <ButtonGroup size="small" variant="outlined" disabled={!mmAxes}>
+                      <Button title="Allonger de 1 mm vers le bas" onClick={() => extendMarkers('bas', 1)}>↓ +1 mm</Button>
+                      <Button title="Raccourcir de 1 mm par le bas" onClick={() => extendMarkers('bas', -1)}>↓ −1 mm</Button>
+                    </ButtonGroup>
+                  </Box>
                 )}
                 <MeasureTable annotations={annotations} selected={selected} onSelect={setSelected} umPerPx={umPerPx} scaleSource={scaleSource} toMm={toMm} axes={mmAxes} />
               </>
