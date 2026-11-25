@@ -238,6 +238,14 @@ automatiques, échelle alignée sur l'inclinaison de l'image et collée au bas d
 toujours tracé sur l'origine de l'échelle (X = 0), en pixels comme en mm, jusqu'au haut de la clé mesuré par le profil
 dense au cran : il est aligné avec l'axe Y et avec le premier repère du profil.
 
+### Une seule photo, clé toujours placée comme au scan
+
+Plus de recto / verso au scan ni à l'import : une seule photo par clé. Sur smartphone comme sur ordinateur, la clé
+est placée automatiquement comme sur le modèle du scanner, **tête à gauche, dents en haut**, sans que l'utilisateur
+la place : rotation d'affichage (dents au nord) et, si la pointe tombe à gauche, affichage en **miroir**
+(`Placement.flip`, appliqué avant la rotation ; la photo n'est pas modifiée). Axes, repères et clics suivent le même
+miroir (`toScreen` / `toImage` / `alignFrameToDisplay`).
+
 ### Clé taillée ou ébauche
 
 Pastille sur la photo (`components/KeyKindBadge.tsx`) : **Clé taillée · n creux** (vert) dès qu'au moins un creux est

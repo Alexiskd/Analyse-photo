@@ -305,8 +305,10 @@ export function Viewer(p: Props) {
     // Copie de la pyramide adaptée au zoom (au moins 1 pixel d'image par pixel d'écran).
     const img = pick(levelsOf(source, width, height, () => schedule('photo')), width * s * dpr);
     // Photo complète, à sa taille d'origine, dessinée tournée et mise à l'échelle par la vue (pixels inchangés).
+    // Écran = offset + s·R(angle)·M·photo, M = miroir horizontal si la clé est affichée en miroir (tête à gauche).
     const ca = Math.cos(view.angle ?? 0) * s, sa = Math.sin(view.angle ?? 0) * s;
-    ctx.setTransform(dpr * ca, dpr * sa, -dpr * sa, dpr * ca, dpr * view.offset[0], dpr * view.offset[1]);
+    const fx = view.flip ? -1 : 1;
+    ctx.setTransform(dpr * ca * fx, dpr * sa * fx, -dpr * sa, dpr * ca, dpr * view.offset[0], dpr * view.offset[1]);
     ctx.drawImage(img, 0, 0, width, height);
   };
 
