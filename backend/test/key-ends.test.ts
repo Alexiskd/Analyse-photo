@@ -67,3 +67,20 @@ test('sans épaulement net : butée estimée, confiance basse', () => {
     assert.ok(res.confidence < 0.5);
   }
 });
+
+test('bas de la tête : l’ombre sous la lame ne le déplace pas', async () => {
+  const { keyFrame } = await import('../src/analysis/segmentation');
+  const { headBottomOffset } = await import('../src/analysis/key-ends');
+  const { rgb, w, h, toImg } = rotatedKey(0);
+  // Ombre sombre collée sous la lame (x 320 → 900, 25 px sous le dos) : gardée par le détourage.
+  for (let kx = 330; kx < 900; kx++) for (let ky = 100; ky < 125; ky++) {
+    const [x, y] = toImg(kx, ky).map(Math.round);
+    rgb.fill(110, (y * w + x) * 3, (y * w + x) * 3 + 3);
+  }
+  const seg = segment(maskOf(rgb, w, h), w, h);
+  const f = keyFrame(seg)!;
+  const off = headBottomOffset(seg, f)!;
+  const p: [number, number] = [f.origin[0] + off * f.n[0], f.origin[1] + off * f.n[1]];
+  // Bas de la tête (y = 100 du repère clé, soit y = 650 dans la photo), pas le bas de l'ombre (y = 675).
+  assert.ok(Math.abs(p[1] - toImg(0, 100)[1]) < 3, `bas de la tête à y=${p[1].toFixed(1)} (${toImg(0, 100)[1]} attendu)`);
+});

@@ -87,6 +87,44 @@ export function toBottomEdge(f: KeyFrame): KeyFrame {
   };
 }
 
+/**
+ * Axe X posé sur le BAS DE LA TÊTE de la clé (headBottom renvoyé par le serveur), pas sur le bas de l'ombre
+ * portée sous la lame ; sans headBottom, bas de la clé (toBottomEdge).
+ */
+export function toHeadBottom(f: KeyFrame): KeyFrame {
+  const hb = f.headBottom;
+  if (hb === null || hb === undefined || !Number.isFinite(hb)) return toBottomEdge(f);
+  return {
+    ...f,
+    origin: [f.origin[0] + hb * f.n[0], f.origin[1] + hb * f.n[1]],
+    yMax: f.yMax - hb,
+    yMin: 0,
+  };
+}
+
+/**
+ * Bas d'un repère posé sur l'axe X (bas de la tête de la clé) : l'extrémité basse (côté Y décroissant) est remplacée
+ * par l'intersection du repère (parallèle à Y) avec l'axe X ; l'extrémité haute (contour des entailles) ne bouge pas.
+ */
+export function bottomOnXAxis(seg: Annotation, f: KeyFrame): Annotation {
+  const n = yDir(f);
+  const lu = Math.hypot(f.u[0], f.u[1]) || 1;
+  const u: Point = [f.u[0] / lu, f.u[1] / lu];
+  const base: Point = [f.origin[0] + f.yMin * n[0], f.origin[1] + f.yMin * n[1]];
+  const s = parallelToY(seg, n);
+  const y = (p: Point) => p[0] * n[0] + p[1] * n[1];
+  const hiIdx = y(s[1]) >= y(s[0]) ? 1 : 0;
+  const top = s[hiIdx];
+  // top + k·n sur la droite (base, u) : (top + k·n − base) · m = 0, m ⟂ u.
+  const m: Point = [-u[1], u[0]];
+  const den = n[0] * m[0] + n[1] * m[1];
+  if (Math.abs(den) < 1e-6) return s;
+  const k = ((base[0] - top[0]) * m[0] + (base[1] - top[1]) * m[1]) / den;
+  if (k >= -1) return s; // le haut du repère est sous l'axe : repère laissé tel quel
+  const bottom: Point = [top[0] + k * n[0], top[1] + k * n[1]];
+  return hiIdx ? [bottom, top] : [top, bottom];
+}
+
 /** Direction de l'axe Y (unitaire) ; sans axes, la verticale de la photo. */
 export function yDir(f: KeyFrame | null | undefined): Point {
   if (!f) return [0, -1];

@@ -73,6 +73,8 @@ export interface KeyFrame {
   yMin: number;
   yMax: number;
   lengthPx: number;
+  /** Bas de la tête de la clé : décalage le long de Y depuis l'origine (px), hors ombre portée (GET key-frame). */
+  headBottom?: number | null;
 }
 
 export type Mat3 = [number, number, number, number, number, number, number, number, number];

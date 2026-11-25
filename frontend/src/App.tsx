@@ -50,7 +50,7 @@ import TuneIcon from '@mui/icons-material/Tune';
 import UndoIcon from '@mui/icons-material/Undo';
 import ComputerIcon from '@mui/icons-material/Computer';
 import * as api from './lib/api';
-import { alongY, buteeHeightPx, buteeMarker, dist, extendAlongY, fitPlaced, markersFromGaps, originAt, parallelToY, placeOf, toBottomEdge, yDir } from './lib/geometry';
+import { alongY, bottomOnXAxis, buteeHeightPx, buteeMarker, dist, extendAlongY, fitPlaced, markersFromGaps, originAt, parallelToY, placeOf, toHeadBottom, yDir } from './lib/geometry';
 import { buildReport, buildSession, download, readSession, renderAnnotated } from './lib/files';
 import { shrinkPhoto } from './lib/photo';
 import { composeCutout } from './lib/cutout';
@@ -180,12 +180,13 @@ export default function App() {
     };
   }, [image?.id, image?.version]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Repères toujours parallèles à l'axe Y : redressés quand la direction de l'axe change.
-  const yKey = axes ? `${axes.frame.n[0].toFixed(6)},${axes.frame.n[1].toFixed(6)}` : '';
+  // Repères toujours parallèles à l'axe Y et posés sur l'axe X (bas de la tête de la clé, pas sur l'ombre) :
+  // recalés quand l'axe change.
+  const f0 = axes?.frame;
+  const yKey = f0 ? [f0.n[0], f0.n[1], f0.origin[0], f0.origin[1], f0.yMin].map((v) => v.toFixed(4)).join(',') : '';
   useEffect(() => {
     if (!axes) return;
-    const n = yDir(axes.frame);
-    setAnnotations((prev) => (prev.length ? prev.map((a) => parallelToY(a, n)) : prev));
+    setAnnotations((prev) => (prev.length ? prev.map((a) => bottomOnXAxis(a, axes.frame)) : prev));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [yKey]);
 
@@ -378,7 +379,7 @@ export default function App() {
   /** Repère X,Y dans le plan de l'image, gradué en pixels (pas d'échelle) : posé dès l'ouverture d'une photo. */
   const pixelAxes = async (img: LoadedImage): Promise<Axes | null> => {
     try {
-      const frame = toBottomEdge(await api.keyFrame(img));
+      const frame = toHeadBottom(await api.keyFrame(img));
       return { frame, keyLengthMm: Math.round(frame.lengthPx), stepMm: 10, mmPerPx: 1, unit: 'px', pose: null };
     } catch {
       return null;
@@ -427,7 +428,7 @@ export default function App() {
           annotations: [],
           axes:
             res.found && mm && b?.dimensions.lengthMm
-              ? { frame: toBottomEdge(b.frame), keyLengthMm: Math.round(b.dimensions.lengthMm * 10) / 10, stepMm: 1, mmPerPx: mm, pose: r.pose, unit: 'mm' as const }
+              ? { frame: toHeadBottom(b.frame), keyLengthMm: Math.round(b.dimensions.lengthMm * 10) / 10, stepMm: 1, mmPerPx: mm, pose: r.pose, unit: 'mm' as const }
               : null,
         };
       };
@@ -573,8 +574,8 @@ export default function App() {
       void withBusy(async () => {
         try {
           const snapped = await api.snapMarker(image.id, pt);
-          // Repère toujours parallèle à l'axe Y.
-          const segment = parallelToY(snapped.segment, yDir(axes?.frame));
+          // Repère toujours parallèle à l'axe Y, bas posé sur l'axe X (bas de la tête, pas sur l'ombre).
+          const segment = axes ? bottomOnXAxis(snapped.segment, axes.frame) : parallelToY(snapped.segment, yDir(undefined));
           // Mise à jour fonctionnelle : plusieurs clics rapides ne s'écrasent pas.
           setAnnotations((prev) => {
             setInfo(`Repère n°${prev.length + 1} accroché au contour (${dist(segment[0], segment[1]).toFixed(1)} px). Cliquez sur une autre entaille, ou Échap pour terminer.`);
@@ -636,7 +637,7 @@ export default function App() {
       setButeeReal(null);
       try {
         // Axes posés cran de butée → pointe s'ils viennent d'être placés, sinon axes existants, sinon repère automatique.
-        const frame = scaleFrame ?? axes?.frame ?? toBottomEdge(await api.keyFrame(image));
+        const frame = scaleFrame ?? axes?.frame ?? toHeadBottom(await api.keyFrame(image));
         setScaleFrame(null);
         const mmPerPx = keyLengthMm / frame.lengthPx;
         // Perspective : position de la caméra estimée sur la lame (échelle saisie, sans pièce de référence).
@@ -654,7 +655,7 @@ export default function App() {
           const other: Face = face === 'recto' ? 'verso' : 'recto';
           const snap = faces[other];
           try {
-            const f2 = snap.axes?.frame ?? toBottomEdge(await api.keyFrame(snap.image));
+            const f2 = snap.axes?.frame ?? toHeadBottom(await api.keyFrame(snap.image));
             // Même clé sur les deux faces : mm/px de l'autre face = mm/px de celle-ci × (longueur auto ici ÷ longueur auto là-bas).
             const [autoHere, autoThere] = await Promise.all([api.keyFrame(image), api.keyFrame(snap.image)]);
             const mm2 = mmPerPx * (autoHere.lengthPx / autoThere.lengthPx);
@@ -698,7 +699,7 @@ export default function App() {
     image &&
     withBusy(async () => {
       try {
-        const frame = axes?.frame ?? toBottomEdge(await api.keyFrame(image));
+        const frame = axes?.frame ?? toHeadBottom(await api.keyFrame(image));
         // Écart du repère n (px) : distance à la perpendiculaire du repère n − 1 (repère 0 = butée).
         const pairs = annotations
           // Écarts saisis dans l'unité affichée (× facteur) : ramenés à l'échelle des axes.

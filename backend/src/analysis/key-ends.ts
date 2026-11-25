@@ -103,3 +103,61 @@ export function autoKeyEnds(seg: Segmentation): KeyEnds | null {
   const confidence = shoulderFound ? Math.round(Math.min(1, 0.5 + rise) * 100) / 100 : 0.3;
   return { ends, butee, tip, shoulderFound, confidence };
 }
+
+/**
+ * Bas de la tête de la clé : décalage le long de Y (px de la photo originale, depuis l'origine du keyFrame)
+ * du point le plus bas de la tête (côté dos, opposé aux entailles). Minimum robuste (3e plus basse colonne)
+ * sur les colonnes de la tête, avant l'épaulement (ou le premier tiers sans épaulement net).
+ * L'ombre portée sous la lame ne compte pas : les repères et l'axe X s'y posent au lieu du bas de l'ombre.
+ */
+export function headBottomOffset(seg: Segmentation, f = keyFrame(seg)): number | null {
+  if (!f) return null;
+  const { width: w, height: h, labels, scale } = seg;
+  const [ux, uy] = f.u;
+  const [nx, ny] = f.n;
+  const ox = f.origin[0] * scale, oy = f.origin[1] * scale;
+  const sMin = f.xMin * scale, sMax = f.xMax * scale;
+  const L = sMax - sMin;
+  if (!(L > 20)) return null;
+  const nb = Math.floor(L) + 1;
+  const hi = new Float64Array(nb).fill(-Infinity), lo = new Float64Array(nb).fill(Infinity);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (labels[y * w + x] !== f.componentId) continue;
+      const s = (x - ox) * ux + (y - oy) * uy;
+      const t = (x - ox) * nx + (y - oy) * ny;
+      const k = Math.min(nb - 1, Math.max(0, Math.floor(s - sMin)));
+      if (t > hi[k]) hi[k] = t;
+      if (t < lo[k]) lo[k] = t;
+    }
+  }
+  const shoulder = shoulderIndex(hi, lo, nb);
+  const end = shoulder > 0 ? shoulder : Math.floor(nb / 3);
+  const mins: number[] = [];
+  for (let k = 0; k < end; k++) if (Number.isFinite(lo[k])) mins.push(lo[k]);
+  if (mins.length < 5) return null;
+  mins.sort((a, b) => a - b);
+  return mins[Math.min(2, mins.length - 1)] / scale;
+}
+
+/** Indice de colonne de l'épaulement (haut de la clé nettement au-dessus du haut de la lame), ou −1. */
+function shoulderIndex(hi: Float64Array, lo: Float64Array, nb: number): number {
+  const bladeHi: number[] = [], bladeLo: number[] = [];
+  for (let k = Math.floor(0.5 * nb); k < Math.floor(0.88 * nb); k++) {
+    if (!Number.isFinite(hi[k])) continue;
+    bladeHi.push(hi[k]);
+    bladeLo.push(lo[k]);
+  }
+  const top = percentile(bladeHi, 0.9);
+  const H = top - percentile(bladeLo, 0.5);
+  if (!(H > 2)) return -1;
+  const above = (k: number) => Number.isFinite(hi[k]) && hi[k] > top + 0.2 * H;
+  for (let k = Math.floor(0.88 * nb); k >= Math.floor(0.03 * nb) + 2; k--) {
+    if (above(k) && above(k - 1) && above(k - 2)) {
+      const sh = k + 1;
+      return sh > 0.05 * nb && sh < 0.7 * nb ? sh : -1;
+    }
+  }
+  return -1;
+}
+

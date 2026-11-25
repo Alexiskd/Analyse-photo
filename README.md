@@ -186,6 +186,16 @@ Dans le repère de la clé, la silhouette est découpée en colonnes de 1 px le 
 - Les deux points passent ensuite par le moteur d'axes X,Y (mode butée) : mêmes accroches et même axe X qu'à la main ;
   il reste à saisir la longueur cran de butée → pointe en mm. Réponse : `{ ends, butee, tip, shoulderFound, confidence }`.
 
+### Repères et axe X posés sur le bas de la tête
+
+L'ombre portée sous la lame peut rester dans le détourage. Pour que les repères ne descendent pas dessus :
+- `GET /api/images/:id/key-frame` renvoie `headBottom` : décalage le long de Y du **bas de la tête** (3e plus basse colonne
+  de la tête, avant l'épaulement ; `headBottomOffset`, `key-ends.ts`) ;
+- l'axe X en pixels est posé sur ce bas de tête (`toHeadBottom`, `lib/geometry.ts`), comme l'axe X en mm (déjà collé au
+  bas de la tête) ;
+- chaque repère garde son haut (contour des entailles) et son bas est posé sur l'axe X (`bottomOnXAxis`), à la création
+  et à chaque changement d'axes.
+
 ### Axes X,Y : cran de butée → pointe (mm)
 
 Un seul bouton, **X,Y** (l'ancien bouton **Échelle** est fusionné avec lui). On appuie d'abord sur le **cran de butée**
