@@ -21,6 +21,8 @@ interface Props {
   axes: Axes | null;
   /** Repère « Butée » (non numéroté) au cran de butée. */
   butee?: Annotation | null;
+  /** Facteur appliqué aux mesures affichées (profondeur des repères). */
+  factor?: number;
   /** Nuage de points IA (cuvettes, alvéoles, perçages) et direction horizontale du cadre (axe X). */
   aiPoints?: AiPoint[];
   aiAxis?: Point | null;
@@ -242,7 +244,7 @@ export function Viewer(p: Props) {
       ctx.stroke();
       // Numéro du repère et, si l'échelle est connue, sa profondeur en mm (distance au bas de la clé).
       const d = depthMm([a, b], axes);
-      ctx.fillText(d === null ? String(i + 1) : `${i + 1} · ${mm3(d)} mm`, x2 + 7, y2 - 2);
+      ctx.fillText(d === null ? String(i + 1) : `${i + 1} · ${mm3(d * (latest.current.factor ?? 1))} mm`, x2 + 7, y2 - 2);
     });
     // Nuage de points IA : point + repère horizontal (parallèle à l'axe X du cadre de l'échelle).
     const { aiPoints, aiAxis } = latest.current;

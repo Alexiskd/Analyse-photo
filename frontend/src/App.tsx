@@ -136,6 +136,8 @@ export default function App() {
   const [lastAxesInput, setLastAxesInput] = useState<{ keyLengthMm: number | null; stepMm: number }>({ keyLengthMm: null, stepMm: 1 });
   /** Écarts entre repères saisis dans la fenêtre des axes (butée → 1, 1 → 2, …), en mm. */
   const [lastGaps, setLastGaps] = useState<number[]>([]);
+  /** Facteur appliqué à toutes les mesures affichées (X, écart, profondeur, longueur) ; 1 = aucun. */
+  const [factor, setFactor] = useState(18.53);
   const [busy, setBusy] = useState(false);
   const canvasSize = useRef({ w: 0, h: 0 });
   const photoInput = useRef<HTMLInputElement>(null);
@@ -743,7 +745,8 @@ export default function App() {
         const frame = axes?.frame ?? toBottomEdge(await api.keyFrame(image));
         // Écart du repère n (px) : distance à la perpendiculaire du repère n − 1 (repère 0 = butée).
         const pairs = annotations
-          .map((a, i) => [gapPx(a, i === 0 ? null : annotations[i - 1], frame.origin, frame.n), values[i] ?? null] as const)
+          // Écarts saisis dans l'unité affichée (× facteur) : ramenés à l'échelle des axes.
+          .map((a, i) => [gapPx(a, i === 0 ? null : annotations[i - 1], frame.origin, frame.n), values[i] == null ? null : values[i]! / factor] as const)
           .filter((p): p is readonly [number, number] => p[1] !== null && p[1] > 0 && p[0] > 0);
         if (!pairs.length) return;
         let num = 0, den = 0;
@@ -807,6 +810,16 @@ export default function App() {
         setInfo(errorText(e));
       }
     });
+
+  /** Facteur des mesures : saisi (virgule ou point) ; 1 pour aucun facteur. */
+  const editFactor = () => {
+    const t = prompt('Facteur appliqué à toutes les mesures (1 = aucun) :', factor.toLocaleString('fr-FR'));
+    if (t === null) return;
+    const v = Number(t.trim().replace(',', '.'));
+    if (!Number.isFinite(v) || v <= 0) return setInfo('Facteur invalide : nombre positif attendu.');
+    setFactor(v);
+    setInfo(`Facteur des mesures : ${v.toLocaleString('fr-FR')} (X, écart, profondeur et longueur des repères).`);
+  };
 
   const startScale = () => {
     if (!image) return;
@@ -1003,6 +1016,7 @@ export default function App() {
         { label: 'Supprimer repère(s) sélectionné(s)', icon: <DeleteIcon />, onClick: deleteSelected },
         { label: 'Axes X,Y : cran de butée → pointe (mm)', icon: <AddIcon />, onClick: startScale },
         { label: 'Déplacer l’origine des axes', icon: <OpenWithIcon />, onClick: moveAxesOrigin },
+        { label: `Facteur des mesures : ${factor.toLocaleString('fr-FR')}`, icon: <TuneIcon />, onClick: editFactor },
       ],
     },
   ];
@@ -1150,6 +1164,7 @@ export default function App() {
             annotationStart={annotationStart}
             axes={axes}
             butee={mmAxes ? buteeMarker(mmAxes.frame, mmAxes.mmPerPx) : null}
+            factor={factor}
             aiAxis={axes?.frame.u ?? null}
             onImageClick={onImageClick}
             compact={mobile}
@@ -1172,6 +1187,7 @@ export default function App() {
             annotationStart={null}
             axes={otherSnap.axes}
             butee={otherSnap.axes && otherSnap.axes.unit !== 'px' ? buteeMarker(otherSnap.axes.frame, otherSnap.axes.mmPerPx) : null}
+            factor={factor}
             onImageClick={() => undefined}
             compact={mobile}
           />
@@ -1245,7 +1261,7 @@ export default function App() {
                     </ButtonGroup>
                   </Box>
                 )}
-                <MeasureTable annotations={annotations} realMm={markerMm} onRealMm={setMarkerLength} selected={selected} onSelect={setSelected} umPerPx={umPerPx} scaleSource={scaleSource} axes={mmAxes} />
+                <MeasureTable annotations={annotations} realMm={markerMm} onRealMm={setMarkerLength} selected={selected} onSelect={setSelected} umPerPx={umPerPx} scaleSource={scaleSource} axes={mmAxes} factor={factor} />
               </>
             )}
           </Box>

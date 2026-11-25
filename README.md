@@ -266,6 +266,10 @@ les deux champs sont liés par la distance cran → pointe mesurée en pixels (l
 - Recto / verso : l'autre face est calibrée avec le même rapport de longueur de clé. **Repères → Déplacer l'origine des axes**
   fait glisser le croisement le long de X. Les axes sont enregistrés dans la session et dans le rapport JSON (`axes_xy`).
 
+### Facteur des mesures (18,53)
+
+Toutes les mesures affichées des repères (X, écart, profondeur, longueur, dans le tableau et sur la photo) sont multipliées par un **facteur**, 18,53 par défaut. Menu Repères › « Facteur des mesures » pour le changer (1 = aucun). Les écarts réels saisis sont dans cette même unité (divisés par le facteur pour recalculer l'échelle). Les graduations des axes et la longueur cran → pointe restent sans facteur.
+
 ### Même échelle sur X et Y
 
 Les axes sont tracés dans un repère orthonormé (X et Y unitaires et perpendiculaires) : une graduation vaut le même nombre de mm sur X et sur Y. Positions X, profondeurs (Y), écarts et longueurs des repères utilisent tous la même échelle uniforme (mm/px des axes) ; la perspective n'est plus utilisée pour les longueurs.

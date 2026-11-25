@@ -20,13 +20,16 @@ interface Props {
   toMm?: ((p: Point) => Point) | null;
   /** Axes X,Y en mm : position X et profondeur (distance au bas de la clé) de chaque repère. */
   axes?: Axes | null;
+  /** Facteur appliqué à toutes les mesures affichées (X, écart, profondeur, longueur). */
+  factor?: number;
 }
 
 /**
  * Tableau des repères — position X, profondeur (depuis le bas de la clé, le long de Y) et longueur, en mm
  * (3 décimales). Un appui sélectionne / désélectionne une ligne.
  */
-export function MeasureTable({ annotations, realMm, onRealMm, selected, onSelect, umPerPx, scaleSource, toMm, axes }: Props) {
+export function MeasureTable({ annotations, realMm, onRealMm, selected, onSelect, umPerPx, scaleSource, toMm, axes, factor = 1 }: Props) {
+  const f = (v: number) => mm3(v * factor);
   const lengthUm = (a: Point, b: Point) => (toMm ? dist(toMm(a), toMm(b)) * 1000 : umPerPx ? dist(a, b) * umPerPx : null);
   if (!annotations.length) {
     return (
@@ -68,15 +71,15 @@ export function MeasureTable({ annotations, realMm, onRealMm, selected, onSelect
           {annotations.map(([a, b], i) => (
             <TableRow key={i} hover selected={selected.has(i)} onClick={() => toggle(i)} sx={{ cursor: 'pointer' }}>
               <TableCell align="center">{i + 1}</TableCell>
-              <TableCell align="center">{(() => { const v = positionMm([a, b], axes); return v === null ? '—' : mm3(v); })()}</TableCell>
+              <TableCell align="center">{(() => { const v = positionMm([a, b], axes); return v === null ? '—' : f(v); })()}</TableCell>
               <TableCell align="center">{(() => {
                 // Écart avec la perpendiculaire du repère n − 1 (repère 0 = butée).
                 const v = gapMm(annotations, i, axes);
-                return v === null ? '—' : mm3(v);
+                return v === null ? '—' : f(v);
               })()}</TableCell>
-              <TableCell align="center">{(() => { const v = depthMm([a, b], axes); return v === null ? '—' : mm3(v); })()}</TableCell>
+              <TableCell align="center">{(() => { const v = depthMm([a, b], axes); return v === null ? '—' : f(v); })()}</TableCell>
               <TableCell align="center">
-                {lengthUm(a, b) !== null ? (lengthUm(a, b)! / 1000).toLocaleString('fr-FR', { minimumFractionDigits: 3, maximumFractionDigits: 3 }) : '—'}
+                {lengthUm(a, b) !== null ? f(lengthUm(a, b)! / 1000) : '—'}
               </TableCell>
               {onRealMm && (
                 <TableCell align="center" onClick={(e) => e.stopPropagation()}>
