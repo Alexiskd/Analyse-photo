@@ -190,6 +190,20 @@ export const sendScanForm = (img: ImageInfo, reponses: object, stats?: { creux: 
 /** Placement d'un scan (butée, pointe, axes, repères, creux) → table placements de cleservia. */
 export const sendPlacement = (img: ImageInfo, body: object) => request<{ ok: boolean }>(`/api/learning/${img.id}/placement`, json(body));
 
+type SeriesPoint = { t: string; v: number; source?: string };
+/** Tableau de bord du modèle cleservia. */
+export interface ModelStats {
+  modele: unknown;
+  questionnaires?: {
+    n: number; n_creux: number; creux_exacts: number; ecart_creux: number | null;
+    n_ombre: number; ombre_ok: number; n_butee: number; butee_ok: number; n_pointe: number; pointe_ok: number;
+    n_reperes: number; reperes_ok: number; n_detourage: number; detourage_ok: number;
+  };
+  series?: { biaisOmbre: SeriesPoint[]; sensibiliteCreux: SeriesPoint[]; couvertureOmbre: SeriesPoint[]; decalageButee: SeriesPoint[]; biaisTaille: SeriesPoint[] };
+  usage?: { tailleMo?: number; maxMo?: number; lignes?: Record<string, number> };
+}
+export const modelStats = () => request<ModelStats>('/api/learning/stats');
+
 /** Scan enregistré dans cleservia (journal des derniers scans). */
 export interface ScanRecord {
   id: string;
