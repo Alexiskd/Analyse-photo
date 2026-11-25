@@ -47,7 +47,6 @@ import RotateRightIcon from '@mui/icons-material/RotateRight';
 import SaveIcon from '@mui/icons-material/Save';
 import SaveAltIcon from '@mui/icons-material/SaveAlt';
 import TuneIcon from '@mui/icons-material/Tune';
-import UndoIcon from '@mui/icons-material/Undo';
 import ComputerIcon from '@mui/icons-material/Computer';
 import * as api from './lib/api';
 import { alignFrameToDisplay, alongY, bottomOnXAxis, buteeHeightPx, buteeMarker, dist, extendAlongY, fitPlaced, markersFromGaps, originAt, parallelToY, placeOf, toHeadBottom, yDir } from './lib/geometry';
@@ -121,6 +120,10 @@ export default function App() {
   // Profil dense (repères du cran de butée à la pointe, creux et statistiques), recalculé avec les axes.
   const [dense, setDense] = useState<DenseProfile | null>(null);
   const [showDense, setShowDense] = useState(true);
+  // Repères des creux tracés automatiquement (un par creux du profil dense) ; ceux tracés à la main sont gardés.
+  const [autoCreux, setAutoCreux] = useState(true);
+  // Repères automatiques reconnus par leur haut (fond du creux) : ils survivent aux recalages des axes.
+  const autoTops = useRef<Set<string>>(new Set());
   // Autre face (recto / verso) affichée en même temps, même zoom.
   const [otherBitmap, setOtherBitmap] = useState<ImageBitmap | null>(null);
   const [axes, setAxes] = useState<Axes | null>(null);
@@ -224,6 +227,27 @@ export default function App() {
     window.addEventListener('ap-photo-revived', onRevived);
     return () => window.removeEventListener('ap-photo-revived', onRevived);
   }, []);
+
+  // Repères des creux tracés automatiquement : à chaque profil dense, un repère par creux, du bas de la clé (découpage)
+  // au fond du creux, parallèle à Y. Les anciens repères automatiques sont remplacés, les repères manuels restent.
+  useEffect(() => {
+    const key = (p: Point) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`;
+    const prevTops = autoTops.current;
+    const isAuto = (a: Annotation) => prevTops.has(key(a[0])) || prevTops.has(key(a[1]));
+    const next: Annotation[] =
+      autoCreux && dense
+        ? dense.creux.map((c) => {
+            const l = dense.lines.reduce((best, x) => (Math.abs(x.x - c.xBottomPx) < Math.abs(best.x - c.xBottomPx) ? x : best), dense.lines[0]);
+            return [l.base, c.bottom] as Annotation;
+          })
+        : [];
+    autoTops.current = new Set(next.map((a) => key(a[1])));
+    if (!prevTops.size && !next.length) return;
+    // Anciens repères automatiques remplacés (en tête), repères manuels gardés.
+    setAnnotations((prev) => [...next, ...prev.filter((a) => !isAuto(a))]);
+    setMarkerMm([]);
+    if (next.length) setInfo(`${next.length} repère${next.length > 1 ? 's' : ''} de creux tracé${next.length > 1 ? 's' : ''} automatiquement (un par creux, du bas de la clé au fond du creux).`);
+  }, [dense, autoCreux]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Clé détourée (fond transparent), chargée à la demande.
   useEffect(() => {
@@ -571,17 +595,6 @@ export default function App() {
         ? 'Repère accroché au contour : cliquez sur la lame à l’endroit voulu ; le repère se place droit, d’un bord à l’autre. Échap pour terminer.'
         : 'Repère visuel : cliquez sur le premier point puis sur le second. Deux clics, sans glisser.',
     );
-  };
-
-  const undoAnnotation = () => {
-    if (annotationStart) setAnnotationStart(null);
-    else if (annotations.length) {
-      setAnnotations(annotations.slice(0, -1));
-      setMarkerMm(markerMm.slice(0, annotations.length - 1));
-    }
-    setSelected(new Set());
-    setMode('pan');
-    setInfo('Dernier repère annulé.');
   };
 
   const clearAnnotations = () => {
@@ -1054,7 +1067,6 @@ export default function App() {
     { label: 'Tracer repère', short: 'Repère', icon: <LinearScaleIcon />, onClick: startAnnotation, primary: true },
     { label: 'X,Y auto : butée + pointe', short: 'X,Y auto', icon: <AutoFixHighIcon />, onClick: () => withBusy(() => autoPlaceEnds()), primary: true },
     { label: 'X,Y : cran de butée → pointe', short: 'X,Y', icon: <AddIcon />, onClick: startScale },
-    { label: 'Annuler repère', short: 'Annuler', icon: <UndoIcon />, onClick: undoAnnotation },
     { label: 'Effacer repères', short: 'Effacer', icon: <DeleteSweepIcon />, onClick: clearAnnotations },
     { label: 'Enregistrer image', short: 'Image', icon: <SaveIcon />, onClick: saveAnnotated },
     { label: 'Analyser', short: 'Analyser', icon: <AnalyticsIcon />, onClick: analyze },
@@ -1088,6 +1100,7 @@ export default function App() {
         { label: 'Afficher original (sans réglages)', checked: showOriginal, onClick: () => setShowOriginal(!showOriginal) },
         { label: 'Afficher la clé détourée', checked: showCutout, onClick: () => setShowCutout(!showCutout) },
         { label: 'Profil dense (repères cran → pointe)', checked: showDense, onClick: () => setShowDense(!showDense) },
+        { label: 'Repères des creux automatiques', checked: autoCreux, onClick: () => setAutoCreux(!autoCreux) },
         { label: 'Palette couleur et ombre…', icon: <PaletteIcon />, onClick: () => void openPalette() },
         { label: 'Vue 3D de la caméra (three.js)', checked: show3d, onClick: () => setShow3d(!show3d) },
         { label: 'Masquer les résultats', checked: hideResults, onClick: () => setHideResults(!hideResults), hint: 'F8' },
