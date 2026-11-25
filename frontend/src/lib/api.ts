@@ -179,6 +179,10 @@ export const learnBlank = (img: ImageInfo, reference: string, brand?: string, fa
 export const shadowFeedback = (img: ImageInfo, verdict: 'ok' | 'ombre' | 'rogne') =>
   request<{ backend: string; updates: number; weights: number[] }>(`/api/learning/${img.id}/feedback`, json({ verdict }));
 
+/** Clé taillée ou ébauche (au moins un creux ?) : enregistré dans cleservia, le perceptron « taille » apprend. */
+export const keyKind = (img: ImageInfo, body: { creux: number; depthMax: number; depthStd: number; nominal: number; removedPercent: number }) =>
+  request<{ kind: 'taillee' | 'ebauche'; creux: number; confidence: number; updates: number }>(`/api/learning/${img.id}/kind`, json(body));
+
 /** Axe X collé à la clé : décalage le long de n (px) qui rend l'axe (origin, u) tangent au bas de la tête. */
 export const axisTangent = (id: string, origin: Point, u: Point, n: Point) =>
   request<{ offset: number }>(`/api/images/${id}/axis-tangent`, json({ origin, u, n }));
