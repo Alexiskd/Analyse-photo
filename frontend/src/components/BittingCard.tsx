@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Box, Button, Card, CardContent, Chip, InputAdornment, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
 import type { Bitting } from '../types';
+import { AntiOcrText } from './AntiOcr';
 
 interface Props {
   bitting: Bitting | null;
@@ -45,7 +46,7 @@ export function BittingCard({ bitting, loading, error, stepMm, stepFromCatalog, 
           <>
             <Stack direction="row" alignItems="baseline" spacing={1} sx={{ mt: 0.5, flexWrap: 'wrap' }}>
               <Typography variant="h5" sx={{ fontFamily: 'Consolas, "Roboto Mono", monospace', letterSpacing: 3 }}>
-                {bitting.code || '—'}
+                {bitting.code ? <AntiOcrText text={bitting.code} size={24} mono letterSpacing={3} /> : '—'}
               </Typography>
               <Chip size="small" label={`confiance ${Math.round(bitting.confidence * 100)} %`} color={bitting.confidence >= 0.7 ? 'success' : 'warning'} variant="outlined" />
               <Chip size="small" label={bitting.levels === 'absolus' ? 'niveaux fabricant' : 'niveaux relatifs'} variant="outlined" />

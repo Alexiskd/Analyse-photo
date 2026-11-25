@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import type { AiPoint, Annotation, Axes, Mode, Placement, Point, View } from '../types';
+import type { AiPoint, Annotation, Axes, Bitting, Mode, Placement, Point, View } from '../types';
 import { depthMm, mm3 } from '../lib/depth';
 import { placed, scaleOf, toImage, toScreen, zoomAt } from '../lib/geometry';
 import { levelsOf, pick } from '../lib/pyramid';
@@ -26,6 +26,8 @@ interface Props {
   /** Nuage de points IA (cuvettes, alvéoles, perçages) et direction horizontale du cadre (axe X). */
   aiPoints?: AiPoint[];
   aiAxis?: Point | null;
+  /** Profil de taille superposé : courbe de hauteur de la lame et coupes numérotées (douteuses en orange). */
+  bitting?: Bitting | null;
   /** Affichage resserré (smartphone). */
   compact?: boolean;
   onImageClick: (p: Point, inside: boolean) => void;
@@ -142,6 +144,68 @@ function drawAxes(ctx: CanvasRenderingContext2D, view: View, axes: Axes, factorX
   ctx.restore();
 }
 
+const PROFILE_COLOR = '#00e676';
+const CUT_COLOR = '#00e5ff';
+const DOUBTFUL_COLOR = '#ff8a00';
+
+/**
+ * Profil de taille superposé à la photo : courbe de hauteur de la lame (bord des entailles), puis chaque
+ * coupe numérotée directement sur la clé (cercle au fond de la coupe, numéro et niveau au-dessus).
+ * Les coupes `doubtful` (écart > 25 % du pas) sont en orange.
+ */
+function drawProfile(ctx: CanvasRenderingContext2D, view: View, b: Bitting, up: Point) {
+  const prof = b.profile ?? [];
+  ctx.save();
+  if (prof.length > 1) {
+    ctx.strokeStyle = PROFILE_COLOR;
+    ctx.lineWidth = 2;
+    ctx.lineJoin = 'round';
+    ctx.shadowColor = 'rgba(0,0,0,0.6)';
+    ctx.shadowBlur = 3;
+    ctx.beginPath();
+    prof.forEach((pt, i) => {
+      const [x, y] = toScreen(view, pt);
+      if (i) ctx.lineTo(x, y);
+      else ctx.moveTo(x, y);
+    });
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+  }
+  // Numéros posés au-dessus des entailles (côté des dents, vers le nord de l'écran).
+  const [ux, uy] = up;
+  const r = 7;
+  ctx.font = 'bold 12px Roboto, Arial';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (const c of b.cuts) {
+    const color = c.doubtful ? DOUBTFUL_COLOR : CUT_COLOR;
+    const [x, y] = toScreen(view, c.point);
+    ctx.strokeStyle = ctx.fillStyle = color;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(x, y, 4, 0, Math.PI * 2);
+    ctx.fill();
+    const lx = x + ux * 26;
+    const ly = y + uy * 26;
+    ctx.beginPath();
+    ctx.moveTo(x + ux * 6, y + uy * 6);
+    ctx.lineTo(lx - ux * r, ly - uy * r);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(lx, ly, r + 2, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(15,18,22,0.85)';
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = color;
+    ctx.fillText(String(c.index), lx, ly + 0.5);
+    // Niveau lu (et « ? » si douteuse) au-dessus du numéro.
+    ctx.font = '11px Roboto, Arial';
+    ctx.fillText(`${c.level}${c.doubtful ? ' ?' : ''}`, lx + ux * 18, ly + uy * 18);
+    ctx.font = 'bold 12px Roboto, Arial';
+  }
+  ctx.restore();
+}
+
 /**
  * Zone photo : zoom molette au curseur, glisser pour déplacer, double-clic pour ajuster.
  *
@@ -204,6 +268,12 @@ export function Viewer(p: Props) {
     ctx.clearRect(0, 0, w, h);
     if (!source) return;
     if (axes) drawAxes(ctx, view, axes, latest.current.factorX ?? 1);
+    const { bitting } = latest.current;
+    if (bitting && (bitting.profile?.length || bitting.cuts.length)) {
+      // Clé affichée dents au nord : numéros posés au-dessus des entailles.
+      const up: Point = [0, -1];
+      drawProfile(ctx, view, bitting, up);
+    }
 
     if (pts.length) {
       const sp = pts.map((pt) => toScreen(view, pt));

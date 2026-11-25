@@ -1,0 +1,61 @@
+{
+  "manifest_version": 3,
+  "name": "Analyse Photo — relevé catalogues d'ébauches",
+  "short_name": "AP Catalogues",
+  "version": "1.0.0",
+  "description": "Relève les cotes d'ébauches de clés (longueur et largeur de lame, pas de profondeur) sur les catalogues que vous consultez (Silca, JMA, Keyline, Errebi…) et les envoie à Analyse Photo clé plate. Actif uniquement sur les sites listés, à votre demande.",
+  "permissions": ["storage", "activeTab", "tabs"],
+  "host_permissions": [
+    "*://*.silca.biz/*",
+    "*://*.jma.es/*",
+    "*://*.keyline.it/*",
+    "*://*.errebi.it/*",
+    "*://*.kaba-ilco.com/*",
+    "*://*.dormakaba.com/*",
+    "*://*.cisa.com/*",
+    "*://*.abus.com/*",
+    "*://*.lsc.com.au/*",
+    "https://*.onrender.com/*",
+    "http://localhost/*"
+  ],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_title": "Lire cette fiche catalogue (OCR)" },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://*.silca.biz/*",
+        "*://*.jma.es/*",
+        "*://*.keyline.it/*",
+        "*://*.errebi.it/*",
+        "*://*.kaba-ilco.com/*",
+        "*://*.dormakaba.com/*",
+        "*://*.cisa.com/*",
+        "*://*.abus.com/*",
+        "*://*.lsc.com.au/*"
+      ],
+      "js": ["hook.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "*://*.silca.biz/*",
+        "*://*.jma.es/*",
+        "*://*.keyline.it/*",
+        "*://*.errebi.it/*",
+        "*://*.kaba-ilco.com/*",
+        "*://*.dormakaba.com/*",
+        "*://*.cisa.com/*",
+        "*://*.abus.com/*",
+        "*://*.lsc.com.au/*"
+      ],
+      "js": ["extract.js", "catalog.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://*.onrender.com/*", "http://localhost/*"],
+      "js": ["bridge.js"],
+      "run_at": "document_start"
+    }
+  ]
+}

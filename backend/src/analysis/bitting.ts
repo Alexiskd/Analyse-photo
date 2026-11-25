@@ -52,6 +52,31 @@ export interface Bitting {
   /** Confiance 0 → 1 (régularité des profondeurs par rapport au pas). */
   confidence: number;
   message: string;
+  /**
+   * Courbe de hauteur de la lame (bord des entailles), de l'épaulement vers la pointe, en pixels de la photo
+   * originale : superposée à la photo dans la visionneuse. Au plus ~400 points.
+   */
+  profile: Point[];
+}
+
+/** Courbe de hauteur → points de la photo originale (sous-échantillonnée à ≤ 400 points). */
+export function profilePoints(heights: Float64Array, start: number, frame: NonNullable<ReturnType<typeof keyFrame>>, scale: number, max = 400): Point[] {
+  const [ux, uy] = frame.u;
+  const [nx, ny] = frame.n;
+  const stride = Math.max(1, Math.ceil(heights.length / max));
+  const out: Point[] = [];
+  for (let i = 0; i < heights.length; i += stride) {
+    const s = (i + start) / scale;
+    const t = heights[i] / scale;
+    out.push([round(frame.origin[0] + s * ux + t * nx), round(frame.origin[1] + s * uy + t * ny)]);
+  }
+  const last = heights.length - 1;
+  if (last % stride) {
+    const s = (last + start) / scale;
+    const t = heights[last] / scale;
+    out.push([round(frame.origin[0] + s * ux + t * nx), round(frame.origin[1] + s * uy + t * ny)]);
+  }
+  return out;
 }
 
 const median = (v: number[]) => {
@@ -193,6 +218,7 @@ export function readBitting(seg: Segmentation, opts: BittingOptions = {}, gray?:
   const { start, frame } = prof;
   const heights = gray ? refineProfile(prof.heights, start, frame, seg, gray) : prof.heights;
   const scale = seg.scale;
+  const profile = profilePoints(heights, start, frame, scale);
   const mm = opts.mmPerPx && Number.isFinite(opts.mmPerPx) && opts.mmPerPx > 0 ? opts.mmPerPx : null;
   const n = heights.length;
   // Zone utile : après l'épaulement (2 %), avant le biseau de la pointe (8 %).
@@ -236,6 +262,7 @@ export function readBitting(seg: Segmentation, opts: BittingOptions = {}, gray?:
       code: '', cuts: [], unit: mm ? 'um' : 'px', bladeHeightPx: nominal / scale, bladeHeightUm: mm ? (nominal / scale) * mm * 1000 : null,
       stepPx: 0, stepUm: null, stepSource: 'estime', levels: 'relatifs', confidence: 0,
       message: 'Aucune coupe détectée sur la lame (clé non taillée, ou contour des entailles non visible).',
+      profile,
     };
   }
 
@@ -297,6 +324,7 @@ export function readBitting(seg: Segmentation, opts: BittingOptions = {}, gray?:
     levels: given ? 'absolus' : 'relatifs',
     confidence,
     message,
+    profile,
   };
 }
 
