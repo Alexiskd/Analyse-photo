@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { AntiOcrText } from './AntiOcr';
 import { Box, Button, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
 import type { Annotation, Axes, Point } from '../types';
 import { depthMm, mm3 } from '../lib/depth';
@@ -76,7 +77,7 @@ export function MeasureTable({ annotations, realMm, onRealMm, buteeReal, onButee
           {annotations.map(([a, b], i) => (
             <TableRow key={i} hover selected={selected.has(i)} onClick={() => toggle(i)} sx={{ cursor: 'pointer' }}>
               <TableCell align="center">{i + 1}</TableCell>
-              <TableCell align="center">{(() => { const v = depthMm([a, b], axes); return v === null ? '—' : mm3(v); })()}</TableCell>
+              <TableCell align="center" data-anti-ocr>{(() => { const v = depthMm([a, b], axes); return v === null ? '—' : <AntiOcrText text={mm3(v)} size={13} />; })()}</TableCell>
               {onRealMm && (
                 <TableCell align="center" onClick={(e) => e.stopPropagation()}>
                   <RealInput value={realMm?.[i] ?? null} onCommit={(v) => onRealMm(i, v)} placeholder="écart" />

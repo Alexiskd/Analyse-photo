@@ -69,9 +69,13 @@ import { compareFaces } from './lib/compare';
 
 /** Carte « Code de taille » sous la visualisation : masquée (et plus lue automatiquement). */
 const SHOW_BITTING = false;
+/** Profil de taille superposé à la photo (courbe de hauteur de lame + coupes numérotées) : lu automatiquement. */
+const SHOW_PROFILE = true;
 import { PaletteDialog } from './components/PaletteDialog';
 import { AxesDialog } from './components/AxesDialog';
 import { IdentifyDialog } from './components/IdentifyDialog';
+import { CatalogDialog } from './components/CatalogDialog';
+import { AntiOcrShield } from './components/AntiOcr';
 import { Pose3DView } from './components/Pose3DView';
 import {
   EMPTY_CALIBRATION,
@@ -133,6 +137,9 @@ export default function App() {
   const [bittingError, setBittingError] = useState<string | null>(null);
   const [depthStep, setDepthStep] = useState<{ mm: number | null; fromCatalog: boolean }>({ mm: null, fromCatalog: false });
   const [identifyOpen, setIdentifyOpen] = useState(false);
+  // Catalogues d'ébauches (extension navigateur) : référence / marque lues à l'identification.
+  const [catalogOpen, setCatalogOpen] = useState(false);
+  const [lastRef, setLastRef] = useState<{ reference?: string; brand?: string }>({});
   /** Tolérance (mm) de la comparaison des profondeurs recto / verso. */
   const [faceTolMm, setFaceTolMm] = useState(0.1);
   const [show3d, setShow3d] = useState(true);
@@ -481,6 +488,7 @@ export default function App() {
       setDepthStep({ mm: step, fromCatalog: !!step });
       setBladeLengthMm(res.catalog?.dimensions.bladeLengthMm ?? null);
       const id = res.identification;
+      setLastRef({ reference: res.catalog?.reference ?? id.references[0], brand: id.brand ?? id.fabricants[0] });
       const name = id.name ? `Clé ${id.brand ? id.brand + ' ' : ''}${id.name}` : 'Clé non identifiée';
       setInfo(`${name} — ${res.message}`);
       if (!res.found) {
@@ -1021,6 +1029,7 @@ export default function App() {
         { label: 'Ouvrir depuis l’ordinateur', icon: <ComputerIcon />, onClick: () => photoInput.current?.click() },
         { label: 'Prendre une photo', icon: <CameraAltIcon />, onClick: () => cameraInput.current?.click() },
         { label: 'Identifier la clé (recto / verso)', icon: <KeyIcon />, onClick: () => setIdentifyOpen(true) },
+        { label: 'Catalogues d’ébauches (Silca, JMA…)', icon: <KeyIcon />, onClick: () => setCatalogOpen(true), hint: 'Extension navigateur, OCR, proxy' },
         { label: 'Sauver session', icon: <SaveAltIcon />, onClick: saveSession, hint: 'Ctrl+S' },
         { label: 'Ouvrir session', icon: <FolderOpenIcon />, onClick: () => sessionInput.current?.click() },
         { label: 'Exporter clé détourée (PNG)', icon: <ContentCutIcon />, onClick: exportCutout },
@@ -1100,7 +1109,7 @@ export default function App() {
   };
   // Relecture automatique : nouvelle photo (ou rotation), nouvelle échelle, nouveau pas.
   useEffect(() => {
-    if (image && SHOW_BITTING) void readBitting();
+    if (image && (SHOW_BITTING || SHOW_PROFILE)) void readBitting();
     else setBitting(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [image?.id, image?.version, mmAxes?.mmPerPx, depthStep.mm]);
@@ -1213,6 +1222,7 @@ export default function App() {
             butee={mmAxes ? buteeMarker(mmAxes.frame, mmAxes.mmPerPx, mmAxes.buteeHeightPx) : null}
             factorX={factor.x}
             aiAxis={axes?.frame.u ?? null}
+            bitting={SHOW_PROFILE && !showOriginal ? bitting : null}
             onImageClick={onImageClick}
             compact={mobile}
           />
@@ -1340,6 +1350,21 @@ export default function App() {
         </Box>
       </Drawer>
 
+      {catalogOpen && (
+        <CatalogDialog
+          reference={lastRef.reference}
+          brand={lastRef.brand}
+          onClose={() => setCatalogOpen(false)}
+          onApply={(r) => {
+            setCatalogOpen(false);
+            if (r.dimensions.bladeLengthMm) setBladeLengthMm(r.dimensions.bladeLengthMm);
+            if (r.dimensions.depthStepMm) setDepthStep({ mm: r.dimensions.depthStepMm, fromCatalog: true });
+            setLastRef((p) => ({ ...p, reference: r.reference }));
+            setInfo(`Cotes catalogue ${r.reference} appliquées — « X,Y » pour poser l’échelle avec la longueur de lame.`);
+          }}
+        />
+      )}
+      <AntiOcrShield />
       {identifyOpen && <IdentifyDialog onClose={() => setIdentifyOpen(false)} onApply={(res, recto, verso) => void applyIdentification(res, recto, verso)} />}
       {axesDialog && (
         <AxesDialog

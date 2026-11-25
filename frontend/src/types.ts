@@ -204,7 +204,7 @@ export interface IdentifyResult {
   catalog: {
     reference: string;
     dimensions: { keyLengthMm?: number; bladeLengthMm?: number; bladeWidthMm?: number; depthStepMm?: number };
-    method: 'dom' | 'api' | null;
+    method: 'dom' | 'api' | 'json' | 'extension' | 'proxy' | 'ocr' | null;
     sources: Array<{ url: string; title?: string }>;
     message: string;
   } | null;
@@ -238,6 +238,8 @@ export interface Bitting {
   levels: 'absolus' | 'relatifs';
   confidence: number;
   message: string;
+  /** Courbe de hauteur de la lame (épaulement → pointe), en pixels de la photo originale. */
+  profile?: Point[];
 }
 
 /** Teinte de la palette (GET /api/images/:id/palette). */

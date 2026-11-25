@@ -1,7 +1,20 @@
 import type { AnalyzeResult, Bitting, Blank, Palette, Calibration, IdentifyResult, KeyFrame, Point, Pose, DetectCoinResult, ImageInfo } from '../types';
+import { decryptJwe, resetSession, session } from './secure';
 
+/** Requête JSON : réponses chiffrées (JWE) si une session sécurisée est ouverte, déchiffrées ici. */
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, init);
+  const sec = await session();
+  const headers = new Headers(init?.headers);
+  if (sec) headers.set('x-ap-session', sec.id);
+  const res = await fetch(url, { ...init, headers });
+  if (res.ok && sec) {
+    if (res.headers.get('x-ap-encrypted') === 'jwe') {
+      const body = (await res.json()) as { jwe: string };
+      return decryptJwe<T>(body.jwe, sec.key);
+    }
+    // Session inconnue du serveur (redémarrage) : réponse en clair, nouvelle session au prochain appel.
+    if ((res.headers.get('content-type') ?? '').includes('json')) resetSession();
+  }
   if (!res.ok) {
     let message = `Erreur ${res.status}`;
     try {
@@ -115,3 +128,14 @@ export const analyzeImage = (id: string, calib: Calibration, annotationsCount: n
       fileName,
     }),
   );
+
+/** Catalogues d'ébauches : pages à ouvrir pour une référence (Silca en tête par défaut). */
+export const catalogPlan = (reference: string, brand?: string) =>
+  request<Array<{ id: string; name: string; url: string }>>('/api/catalogs/plan', json({ reference, brand }));
+
+/** Jeton de contribution (12 h) transmis à l'extension navigateur. */
+export const catalogToken = () => request<{ token: string; expiresIn: number }>('/api/catalogs/token', json({}));
+
+/** Cotes publiques d'une ébauche (contributions de l'extension comprises). */
+export const catalogLookup = (reference: string) =>
+  request<NonNullable<IdentifyResult['catalog']>>(`/api/catalog/${encodeURIComponent(reference)}`);

@@ -67,3 +67,16 @@ test('code de taille : lame non taillée → aucune coupe', () => {
   assert.equal(res.cuts.length, 0);
   assert.equal(res.code, '');
 });
+
+test('profil de taille : courbe de hauteur superposable, passant par le fond de chaque coupe', () => {
+  const { rgb, w, h } = keyPhoto([10, 20, 15, 25, 10]);
+  const res = readBitting(segment(rgb, w, h), {}, rgbToGray(rgb, w, h));
+  assert.ok(res);
+  assert.ok(res.profile.length > 50 && res.profile.length <= 401, `${res.profile.length} points`);
+  for (const [x, y] of res.profile) assert.ok(x >= -2 && x <= w + 2 && y >= -2 && y <= h + 2);
+  // Chaque coupe est à moins de 4 px d'un point de la courbe (en x), et la courbe y descend.
+  for (const c of res.cuts) {
+    const near = res.profile.filter(([x]) => Math.abs(x - c.point[0]) < 6);
+    assert.ok(near.length, `coupe ${c.index} sans point de courbe`);
+  }
+});

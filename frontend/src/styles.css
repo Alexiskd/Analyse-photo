@@ -34,3 +34,41 @@ nav::-webkit-scrollbar {
 .viewer canvas.viewer-photo {
   pointer-events: none;
 }
+
+/* Anti-OCR : trame fine animée (motif SVG de 7 px), transparente aux appuis ; décalée d'un pas
+   toutes les 120 ms (animation par paliers, coût GPU négligeable). */
+.anti-ocr-shield {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  pointer-events: none;
+  opacity: 0.09;
+  mix-blend-mode: difference;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='7'%3E%3Cpath d='M0 0h1v1H0zM3 2h1v1H3zM5 5h1v1H5zM1 4h1v1H1zM6 1h1v1H6z' fill='%23fff'/%3E%3Cpath d='M0 6.5L6.5 0' stroke='%23fff' stroke-width='.35'/%3E%3C/svg%3E");
+  animation: anti-ocr-drift 0.84s steps(7) infinite;
+  will-change: background-position;
+}
+@keyframes anti-ocr-drift {
+  to {
+    background-position: 7px 3px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .anti-ocr-shield {
+    animation: none;
+  }
+}
+.anti-ocr,
+[data-anti-ocr] {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+/* Impression : valeurs protégées masquées. */
+@media print {
+  .anti-ocr,
+  [data-anti-ocr],
+  .viewer {
+    visibility: hidden !important;
+  }
+}
