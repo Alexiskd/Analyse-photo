@@ -9,6 +9,7 @@ import { randomQuadratic } from '../security/quadratic';
 import { ScaleEnds, scaleFromEnds } from './scale-ends';
 import { Palette, colorPalette } from './palette';
 import { removeBackground, rotateMask } from './background-removal';
+import { ColorPick, ColorSample, applyColorRemovals, sampleColor } from './color-removal';
 import { GlobalStats } from './analysis.logic';
 import { ImageInfo, Point } from './analysis.types';
 
@@ -42,6 +43,10 @@ interface StoredImage {
   pending?: Promise<void>;
   /** Erreur du détourage remove.bg (affichée à la place du détourage). */
   bgError?: string;
+  /** Couleurs retirées du détourage (moteur de suppression de couleur), dans l'ordre. */
+  colorPicks: ColorPick[];
+  /** Masque final (remove.bg × couleurs retirées) de la version courante. */
+  colorAlpha?: { version: number; alpha: Uint8Array; lastRemovedPx: number };
   palette?: Palette;
   /**
    * Jeton JWT chiffré (JWE) propre à la photo : coefficients a, b, c d'une équation du second degré tirée
@@ -110,6 +115,7 @@ export class ImageStoreService {
       version: 1,
       touched: Date.now(),
       factorsToken: '',
+      colorPicks: [],
     };
     // Nouvelle photo : nouvelle équation, chiffrée dans un jeton JWE (24 h).
     image.factorsToken = encryptJwt({ img: image.id, ...randomQuadratic(), iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 86400 });
@@ -157,7 +163,8 @@ export class ImageStoreService {
       width: image.width,
       height: image.height,
       version: image.version,
-      background: image.alpha ? 'removed-ai' : image.pending ? 'pending' : 'error',
+      background: image.alpha ? 'removed-ai' : image.pending ? 'pending' : image.colorPicks.length ? 'color' : 'error',
+      colorRemovals: image.colorPicks.length,
       backgroundError: image.bgError,
       factorsToken: image.factorsToken,
     };
@@ -243,13 +250,68 @@ export class ImageStoreService {
   /** Détourage de la clé (calculé une fois par photo). */
   segmentation(id: string): Segmentation {
     const image = this.get(id);
-    if (!image.alpha) {
+    const alpha = this.finalAlpha(image);
+    if (!alpha) {
       throw new UnprocessableEntityException(
-        image.pending ? 'Détourage en cours : réessayez dans un instant.' : `Détourage impossible : ${image.bgError ?? 'aucun masque'}`,
+        image.pending
+          ? 'Détourage en cours : réessayez dans un instant.'
+          : `Détourage impossible : ${image.bgError ?? 'aucun masque'} — utilisez « Supprimer une couleur » pour retirer le fond.`,
       );
     }
-    image.seg ??= segment(image.alpha, image.width, image.height);
+    image.seg ??= segment(alpha, image.width, image.height);
     return image.seg;
+  }
+
+  /**
+   * Masque final : masque remove.bg (ou photo entière si remove.bg a échoué et qu'une couleur a été retirée),
+   * puis couleurs retirées, dans l'ordre. Gardé pour la version courante.
+   */
+  private finalAlpha(image: StoredImage): Uint8Array | undefined {
+    if (!image.colorPicks.length) return image.alpha;
+    if (image.colorAlpha?.version !== image.version) {
+      const base = image.alpha ?? new Uint8Array(image.width * image.height).fill(255);
+      const res = applyColorRemovals(base, image.rgb, image.width, image.height, image.colorPicks);
+      image.colorAlpha = { version: image.version, alpha: res.alpha, lastRemovedPx: res.lastRemovedPx };
+    }
+    return image.colorAlpha.alpha;
+  }
+
+  /** Avant un changement de géométrie (alignement, rotation, échelle) : couleurs retirées intégrées au masque. */
+  private bakeColors(image: StoredImage) {
+    if (!image.colorPicks.length) return;
+    image.alpha = this.finalAlpha(image);
+    image.colorPicks = [];
+    image.colorAlpha = undefined;
+  }
+
+  /** Couleur au point (médiane 9×9), pour l'aperçu de la pipette. */
+  colorAt(id: string, point: Point): ColorSample {
+    const image = this.get(id);
+    if (point[0] < 0 || point[1] < 0 || point[0] >= image.width || point[1] >= image.height) throw new BadRequestException('Point hors de la photo.');
+    return sampleColor(image.rgb, image.width, image.height, point);
+  }
+
+  /** Ajoute une couleur à retirer du détourage ; nouvelle version, détourage recalculé. */
+  removeColor(id: string, pick: ColorPick): ImageInfo & { removedPx: number; color: ColorSample } {
+    const image = this.get(id);
+    image.colorPicks = [...image.colorPicks, pick];
+    image.seg = image.palette = undefined;
+    image.version++;
+    this.finalAlpha(image);
+    const removedPx = image.colorAlpha?.lastRemovedPx ?? 0;
+    return { ...this.info(image), removedPx, color: sampleColor(image.rgb, image.width, image.height, pick.point) };
+  }
+
+  /** Annule la dernière couleur retirée (all = true : toutes). */
+  undoColor(id: string, all = false): ImageInfo {
+    const image = this.get(id);
+    if (image.colorPicks.length) {
+      image.colorPicks = all ? [] : image.colorPicks.slice(0, -1);
+      image.colorAlpha = undefined;
+      image.seg = image.palette = undefined;
+      image.version++;
+    }
+    return this.info(image);
   }
 
   /** Palette couleur clé / ombre / fond et booléen « ombre présente » (calculée une fois par photo). */
@@ -306,6 +368,7 @@ export class ImageStoreService {
    */
   align(id: string): { image: ImageInfo; angleDeg: number } {
     const image = this.get(id);
+    this.bakeColors(image);
     const frame = keyFrame(this.segmentation(id));
     if (!frame) throw new UnprocessableEntityException('Alignement impossible : aucune clé détectée sur la photo.');
     const res = alignKey(image.rgb, image.width, image.height, frame, image.alpha);
@@ -321,6 +384,7 @@ export class ImageStoreService {
   async resize(id: string, factor: number): Promise<ImageInfo> {
     if (!Number.isFinite(factor) || factor < 0.25 || factor > 4) throw new BadRequestException('Facteur invalide (0,25 à 4).');
     const image = this.get(id);
+    this.bakeColors(image);
     const width = Math.max(1, Math.round(image.width * factor));
     const height = Math.max(1, Math.round(image.height * factor));
     const raw = (data: Uint8Array, channels: 1 | 3) =>
@@ -344,6 +408,7 @@ export class ImageStoreService {
   /** Rotation de 90° (sens horaire ou antihoraire), même convention que cv2.rotate. */
   rotate(id: string, clockwise: boolean): ImageInfo {
     const image = this.get(id);
+    this.bakeColors(image);
     const { width: w, height: h, rgb } = image;
     const out = new Uint8Array(rgb.length);
     const nw = h;
@@ -366,7 +431,7 @@ export class ImageStoreService {
   private bytes(): number {
     let total = 0;
     for (const img of this.images.values())
-      total += img.rgb.length + (img.gray?.data.length ?? 0) + (img.alpha?.length ?? 0) + (img.encoded?.jpeg?.length ?? 0) + (img.encoded?.cutout?.length ?? 0) + 0;
+      total += img.rgb.length + (img.gray?.data.length ?? 0) + (img.alpha?.length ?? 0) + (img.colorAlpha?.alpha.length ?? 0) + (img.encoded?.jpeg?.length ?? 0) + (img.encoded?.cutout?.length ?? 0) + 0;
     return total;
   }
 

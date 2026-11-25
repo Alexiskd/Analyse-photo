@@ -32,6 +32,7 @@ import { Pose, estimatePose } from './pose';
 import { KeyFrame, keyFrame, snapMarker } from './segmentation';
 import { ScaleEnds } from './scale-ends';
 import { Palette } from './palette';
+import { ColorSample, parseColorPick } from './color-removal';
 import { AnalyzeRequest, AnalyzeResult, DetectCoinResult, ImageInfo, Point } from './analysis.types';
 
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -132,6 +133,32 @@ export class AnalysisController {
   @Get(':id/palette')
   palette(@Param('id', ParseUUIDPipe) id: string): Palette {
     return this.store.palette(id);
+  }
+
+  /** Pipette : couleur de la photo au point (médiane 9×9), avant de la retirer. */
+  @Get(':id/color')
+  color(@Param('id', ParseUUIDPipe) id: string, @Query('x') x?: string, @Query('y') y?: string): ColorSample {
+    const p: Point = [Number(x), Number(y)];
+    if (!p.every(Number.isFinite)) throw new BadRequestException('x et y attendus.');
+    return this.store.colorAt(id, p);
+  }
+
+  /**
+   * Moteur de suppression de couleur : body { point, tolerance (ΔE00), feather, mode: 'global' | 'contigu', chromaOnly }.
+   * La couleur au point est retirée du détourage (nouvelle version).
+   */
+  @Post(':id/color-removal')
+  removeColor(@Param('id', ParseUUIDPipe) id: string, @Body() body: Record<string, unknown>) {
+    const img = this.store.get(id);
+    const pick = parseColorPick(body ?? {}, img.width, img.height);
+    if (!pick) throw new BadRequestException('point [x, y] dans la photo attendu.');
+    return this.store.removeColor(id, pick);
+  }
+
+  /** Annule la dernière couleur retirée ({ all: true } : toutes). */
+  @Post(':id/color-removal/undo')
+  undoColor(@Param('id', ParseUUIDPipe) id: string, @Body() body: { all?: unknown } = {}): ImageInfo {
+    return this.store.undoColor(id, body?.all === true);
   }
 
   @Get(':id')

@@ -1,4 +1,4 @@
-import type { AnalyzeResult, Bitting, Blank, Palette, Calibration, IdentifyResult, KeyFrame, Point, Pose, DetectCoinResult, ImageInfo } from '../types';
+import type { AnalyzeResult, Bitting, Blank, Palette, Calibration, ColorRemovalSettings, ColorSample, IdentifyResult, KeyFrame, Point, Pose, DetectCoinResult, ImageInfo } from '../types';
 import { decryptJwe, resetSession, session } from './secure';
 
 /** Requête JSON : réponses chiffrées (JWE) si une session sécurisée est ouverte, déchiffrées ici. */
@@ -75,6 +75,17 @@ export function bitting(img: ImageInfo, p: { mmPerPx?: number | null; depthStepM
 
 /** Palette couleur clé / ombre / fond et booléen « ombre présente ». */
 export const palette = (img: ImageInfo) => request<Palette>(`/api/images/${img.id}/palette?v=${img.version}`);
+
+/** Pipette : couleur de la photo au point. */
+export const sampleColor = (id: string, [x, y]: Point) =>
+  request<ColorSample>(`/api/images/${id}/color?x=${encodeURIComponent(x)}&y=${encodeURIComponent(y)}`);
+
+/** Moteur de suppression de couleur : retire la couleur au point du détourage (nouvelle version de la photo). */
+export const removeColor = (id: string, point: Point, settings: ColorRemovalSettings) =>
+  request<ImageInfo & { removedPx: number; color: ColorSample }>(`/api/images/${id}/color-removal`, json({ point, ...settings }));
+
+/** Annule la dernière couleur retirée (all : toutes). */
+export const undoColorRemoval = (id: string, all = false) => request<ImageInfo>(`/api/images/${id}/color-removal/undo`, json({ all }));
 
 /** Facteurs X / Y d'une photo : le serveur déchiffre le jeton (les clés ne sont jamais envoyées en clair). */
 export const resolveFactors = (token: string) => request<{ x: number; y: number }>('/api/factors/resolve', json({ token }));
