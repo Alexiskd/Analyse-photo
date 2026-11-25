@@ -11,10 +11,17 @@ import { JsonCryptoInterceptor } from './security/json-crypto.interceptor';
   imports: [
     AnalysisModule,
     // En production, Nest sert aussi le frontend React compilé.
-    ServeStaticModule.forRoot({
-      rootPath: join(__dirname, '..', '..', 'frontend', 'dist'),
-      exclude: ['/api/{*path}'],
-    }),
+    ServeStaticModule.forRoot(
+      // App « Profondeur des creux » (React, 100 % navigateur), servie sous /profondeur/.
+      {
+        rootPath: join(__dirname, '..', '..', 'profondeur', 'dist'),
+        serveRoot: '/profondeur',
+      },
+      {
+        rootPath: join(__dirname, '..', '..', 'frontend', 'dist'),
+        exclude: ['/api/{*path}', '/profondeur/{*path}'],
+      },
+    ),
   ],
   controllers: [FactorsController, SecureController],
   // Réponses JSON chiffrées (JWE) pour les clients ayant ouvert une session ECDH.

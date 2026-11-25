@@ -18,6 +18,10 @@ if not exist backend\dist\main.js (
     echo Compilation...
     call npm run build || goto :error
 )
+if not exist profondeur\dist\index.html (
+    echo Compilation...
+    call npm run build || goto :error
+)
 if not exist frontend\dist\index.html (
     echo Compilation...
     call npm run build || goto :error

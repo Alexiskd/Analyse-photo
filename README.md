@@ -10,6 +10,7 @@ Portage web de `maison_bouvet_analyse_v2_5.py` (Tkinter + OpenCV).
 
 ```
 frontend/   React 19 + Vite : visionneuse (zoom, déplacement), calibration, repères, sessions, export
+profondeur/ React 19 + Vite : profondeur de chaque creux d'une clé taillée, calcul 100 % navigateur (/profondeur/)
 backend/    NestJS 11 : stockage des photos, rotation, détourage, perspective, identification, analyse qualité
 ```
 
@@ -40,6 +41,30 @@ niveaux de gris, variance du Laplacien, médian 5×5, réduction INTER_AREA, Can
 | GET | `/api/images/:id/palette` | Palette couleur clé / ombre / fond, booléens `ombrePresente`, `ombreSupprimee` |
 | POST | `/api/images/:id/shadow` | `{ remove: boolean }` : retire (ou garde) l'ombre portée ; détourage recalculé |
 | GET | `/api/images/:id/bitting` | Code de taille : profondeur et niveau de chaque coupe (sans IA) |
+
+### App « Profondeur des creux » (`profondeur/`, React, 100 % navigateur)
+
+Donne, à partir d'une photo d'une clé plate **taillée**, la profondeur de chaque creux (sans calcul à la main).
+Servie par NestJS sous **`/profondeur/`** (bouton règle dans la barre de l'app principale) ; aucun appel serveur :
+tout le calcul est fait dans le navigateur.
+
+1. **Photo** : ouvrir, prendre (mobile), déposer ou coller (Ctrl+V). Fond uni contrasté, clé à plat, dents vers le haut.
+   Un PNG détouré (export « clé détourée » d'Analyse Photo) est utilisé tel quel (canal alpha).
+2. **Détourage local** : seuil d'Otsu, polarité lue sur le bord de la photo, fermeture, plus grand objet, trous bouchés.
+3. **Axes X,Y** : poignées *Butée* (cran de butée) et *Pointe*, proposées automatiquement (axe principal, tête = bout
+   le plus large, butée = fin de l'épaulement) et déplaçables ; l'axe X est recalé sur le dos (bas) de la lame par
+   une droite robuste ajustée sur le bord.
+4. **Profil de la lame** : hauteur du bord des entailles pour chaque pixel de X, affinée au sous-pixel sur le champ
+   (gris ou alpha).
+5. **Creux** : minima locaux assez profonds et marqués (proéminence), centre du fond plat ; creux en V : pointe
+   retrouvée à l'intersection des flancs. Ou **positions fabricant** (1re coupe + espacement + nombre, en mm depuis la butée).
+   Ajout manuel (double-clic / appui long / clic sur le profil) et retrait (×).
+6. **Résultats** : par coupe, X, hauteur restante (dos → fond) et **profondeur** (hauteur de lame − hauteur restante),
+   en mm dès qu'une échelle est donnée (longueur butée → pointe, hauteur de lame de l'ébauche ou mm/px) ;
+   niveau et code si le pas de profondeur du fabricant est saisi. Export CSV (séparateur `;`).
+
+Tests : `npm test -w profondeur` (clé synthétique : fonds plats et en V, rotations, clé claire ou sombre,
+profondeurs retrouvées à ± 0,6 px).
 
 ### Comparaison recto / verso
 
