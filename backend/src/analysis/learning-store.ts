@@ -42,11 +42,16 @@ export interface ScanForm {
   commentaire?: string;
 }
 
+/** Version du calibrage (stockée en [3] des réglages) : un calibrage plus récent est rejoué au démarrage. */
+export const CALIBRATION_VERSION = 3;
+/** Exposant de la correction de sensibilité : sens × (détectés / réels)^k. */
+const CREUX_EXPONENT = 0.35;
+
 /**
  * Réglages appris des questionnaires et avis : [0] sensibilité des creux (× seuil de proéminence), [1] couverture
  * minimale d'une bande d'ombre, [2] irrégularité maximale (écart interquartile / médiane) d'une bande d'ombre.
  */
-export const REGLAGES_PRIOR = [1, SHADOW_OPTIONS.minCoverage, SHADOW_OPTIONS.maxSpread];
+export const REGLAGES_PRIOR = [1, SHADOW_OPTIONS.minCoverage, SHADOW_OPTIONS.maxSpread, CALIBRATION_VERSION];
 
 export interface KindInput {
   creux: number;
@@ -216,7 +221,9 @@ class LearningStore {
       if (reg.rows[0]) this.reglages = sanitizeReglages({ weights: reg.rows[0].weights as number[], updates: Number(reg.rows[0].updates) });
       this.backend = 'postgres';
       // Réglages d'avant la v2 (une seule valeur) : recalibrage du modèle d'ombre sur les avis enregistrés.
-      if (reg.rows[0] && (reg.rows[0].weights as number[]).length < REGLAGES_PRIOR.length) await this.recalibrate();
+      const stored = reg.rows[0] ? (reg.rows[0].weights as number[]) : null;
+      if (stored && stored.length < 3) await this.recalibrate();
+      if (stored && !(Number(stored[3]) >= CALIBRATION_VERSION)) await this.recalibrateV3();
       void this.prune();
     } else {
       const path = filePath();
@@ -264,8 +271,8 @@ class LearningStore {
     this.model.updates++;
     const [sens, cov, spr] = this.reglages.weights;
     this.reglages.weights = v === 'ombre'
-      ? [sens, Math.max(0.05, r3(cov * 0.9)), spr]
-      : [sens, Math.min(0.8, r3(cov * 1.1)), Math.max(0.15, r3(spr * 0.9))];
+      ? [sens, Math.max(0.05, r3(cov * 0.9)), spr, this.reglages.weights[3]]
+      : [sens, Math.min(0.8, r3(cov * 1.1)), Math.max(0.15, r3(spr * 0.9)), this.reglages.weights[3]];
     this.reglages.updates++;
   }
 
@@ -282,9 +289,62 @@ class LearningStore {
       for (const r of rows) net += (r.feedback === 'ombre' ? 1 : -1) * Number(r.n);
     }
     this.model = { weights: SHADOW_PRIOR.map((w, i) => (i === 0 ? clamp(w + net * FEEDBACK_STEP) : w)), updates: this.model.updates + 1 };
-    this.reglages = { weights: [this.reglages.weights[0], SHADOW_OPTIONS.minCoverage, SHADOW_OPTIONS.maxSpread], updates: this.reglages.updates + 1 };
+    this.reglages = { weights: [this.reglages.weights[0], SHADOW_OPTIONS.minCoverage, SHADOW_OPTIONS.maxSpread, this.reglages.weights[3] ?? 0], updates: this.reglages.updates + 1 };
     if (this.pg) await this.saveModel('recalibrage', null);
     console.log(`[cleservia] recalibrage v2 du modèle d'ombre (bilan des avis : ${net >= 0 ? '+' : ''}${net}).`);
+  }
+
+  /**
+   * Recalibrage v3 sur TOUTE la table des questionnaires (scan_feedback) jointe aux photos :
+   * - sensibilité des creux = exp(0,6 × moyenne de ln(détectés / réels)) sur tous les scans renseignés (justes compris) :
+   *   les creux manqués de façon répétée (≈ 1 sur 2 sur les HEIC 2000 × 1500) baissent nettement le seuil ;
+   * - perceptron « taille » : 5 passes d'apprentissage supervisé (pas 0,1) sur les types réels déclarés ;
+   * - seuils d'ombre gardés (15 % / 35 %) : ils donnent la bonne décision sur tous les avis enregistrés.
+   * Tracé dans « ponderations » (source « recalibrage-v3 »).
+   */
+  private async recalibrateV3() {
+    let sens = this.reglages.weights[0];
+    let n = 0;
+    if (this.pg) {
+      const { rows } = await this.pg.query(
+        `SELECT f.creux_reel, f.creux_detectes, f.cle_type_reel, p.creux, p.rendu
+         FROM scan_feedback f LEFT JOIN photos p ON p.id = f.photo_id ORDER BY f.id`,
+      );
+      const logs: number[] = [];
+      for (const r of rows) {
+        const real = Number(r.creux_reel), det = Number(r.creux_detectes);
+        if (real > 0 && det > 0) logs.push(Math.log(det / real));
+      }
+      if (logs.length) {
+        sens = Math.max(0.5, Math.min(2, Math.exp((0.6 * logs.reduce((a, b) => a + b, 0)) / logs.length)));
+        n = logs.length;
+      }
+      // Perceptron « taille » : apprentissage supervisé sur les types réels (caractéristiques du rendu de la photo).
+      const samples = rows
+        .filter((r) => (r.cle_type_reel === 'taillee' || r.cle_type_reel === 'ebauche') && r.rendu)
+        .map((r) => {
+          const x = r.rendu as Record<string, unknown>;
+          const k: KindInput = {
+            creux: Number(r.creux ?? x.creux) || 0,
+            depthMax: Number(x.profondeurMax) || 0,
+            depthStd: 0,
+            nominal: Number(x.hauteurLame) || 0,
+            removedPercent: Number(x.surfaceRetireePct) || 0,
+          };
+          return { f: kindFeatures(k), y: r.cle_type_reel === 'taillee' ? 1 : 0 };
+        });
+      for (let epoch = 0; epoch < 5 && samples.length; epoch++) {
+        for (const { f, y } of samples) {
+          const p = 1 / (1 + Math.exp(-f.reduce((s, v, i) => s + v * this.kindModel.weights[i], 0)));
+          this.kindModel.weights = this.kindModel.weights.map((w, i) => clamp(w + 0.1 * (y - p) * f[i], 20));
+        }
+      }
+      if (samples.length) this.kindModel.updates++;
+    }
+    const [, cov, spr] = this.reglages.weights;
+    this.reglages = { weights: [r3(sens), cov, spr, CALIBRATION_VERSION], updates: this.reglages.updates + 1 };
+    if (this.pg) await this.saveModel('recalibrage-v3', null);
+    console.log(`[cleservia] recalibrage v3 : sensibilité des creux ${r3(sens)} (${n} questionnaires).`);
   }
 
   /** Facteur appliqué au seuil de proéminence des creux (> 1 : moins de creux détectés ; < 1 : plus). */
@@ -314,8 +374,10 @@ class LearningStore {
     const real = r.creuxReel, det = r.creuxDetectes;
     if (typeof real === 'number' && typeof det === 'number' && real >= 0 && det >= 0 && real !== det) {
       const before = this.creuxSensitivity();
-      const after = Math.max(0.5, Math.min(2, before * (det > real ? 1.06 : 0.94)));
-      this.reglages.weights = [Math.round(after * 1000) / 1000, this.reglages.weights[1], this.reglages.weights[2]];
+      // Correction proportionnelle à l'écart (au lieu de ±6 % fixes) : 3 creux vus sur 6 → × 0,78 ; 6 sur 5 → × 1,07.
+      const ratio = real > 0 && det > 0 ? det / real : det > real ? 1.5 : 0.5;
+      const after = Math.max(0.5, Math.min(2, before * Math.pow(ratio, CREUX_EXPONENT)));
+      this.reglages.weights = [r3(after), this.reglages.weights[1], this.reglages.weights[2], this.reglages.weights[3]];
       this.reglages.updates++;
       effets.push(`sensibilité des creux ${before.toFixed(3)} → ${after.toFixed(3)} (${det} détectés, ${real} réels)`);
     }
@@ -575,7 +637,7 @@ function kindFeatures(k: KindInput): number[] {
 function sanitizeReglages(m: Model): Model {
   const w = Array.isArray(m.weights) ? m.weights.map(Number) : [];
   const at = (i: number, lo: number, hi: number) => (Number.isFinite(w[i]) ? Math.max(lo, Math.min(hi, w[i])) : REGLAGES_PRIOR[i]);
-  return { weights: [at(0, 0.5, 2), at(1, 0.05, 0.8), at(2, 0.15, 0.6)], updates: Number.isFinite(m.updates) ? m.updates : 0 };
+  return { weights: [at(0, 0.5, 2), at(1, 0.05, 0.8), at(2, 0.15, 0.6), Number.isFinite(w[3]) ? w[3] : 0], updates: Number.isFinite(m.updates) ? m.updates : 0 };
 }
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
 
