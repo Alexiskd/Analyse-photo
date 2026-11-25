@@ -21,8 +21,8 @@ interface Props {
   axes: Axes | null;
   /** Repère « Butée » (non numéroté) au cran de butée. */
   butee?: Annotation | null;
-  /** Facteur de l'axe Y appliqué à la profondeur affichée des repères. */
-  factor?: number;
+  /** Facteur de chiffrement de l'échelle X (graduations X affichées × facteur) ; Y reste en clair. */
+  factorX?: number;
   /** Nuage de points IA (cuvettes, alvéoles, perçages) et direction horizontale du cadre (axe X). */
   aiPoints?: AiPoint[];
   aiAxis?: Point | null;
@@ -38,7 +38,7 @@ const PERSPECTIVE_AXES = false;
 /** Croix latine graduée : X le long de la lame (long), Y perpendiculaire (court), graduations en mm (px sans échelle). */
 const projectors = new WeakMap<object, (x: number, y: number) => Point>();
 
-function drawAxes(ctx: CanvasRenderingContext2D, view: View, axes: Axes) {
+function drawAxes(ctx: CanvasRenderingContext2D, view: View, axes: Axes, factorX = 1) {
   const { frame: f, mmPerPx, stepMm, pose } = axes;
   const unit = axes.unit ?? 'mm';
   const s = scaleOf(view);
@@ -111,7 +111,9 @@ function drawAxes(ctx: CanvasRenderingContext2D, view: View, axes: Axes) {
       const [a, b] = along === 'x' ? [P(v, -len), P(v, len)] : [P(-len, v), P(len, v)];
       seg(a, b);
       if (major && showLabels) {
-        const value = unit === 'px' ? String(+(k * stepMm).toFixed(2)) : (+(k * stepMm).toFixed(2)).toLocaleString('fr-FR');
+        // Échelle X affichée chiffrée (× facteur X) ; Y (profondeur) en clair.
+        const mm = k * stepMm * (along === 'x' && unit !== 'px' ? factorX : 1);
+        const value = unit === 'px' ? String(+mm.toFixed(2)) : (+mm.toFixed(2)).toLocaleString('fr-FR');
         const t = along === 'x' ? P(v, -16 / s) : P(16 / s, v);
         ctx.fillText(value, t[0] - (along === 'x' ? ctx.measureText(value).width / 2 : -2), t[1] + 4);
       }
@@ -129,7 +131,7 @@ function drawAxes(ctx: CanvasRenderingContext2D, view: View, axes: Axes) {
       ? '0 — repère image (px), sans échelle'
       : pose
         ? `0 — perspective : caméra ${pose.distanceMm} mm, ${pose.tiltDeg}°`
-        : `0 — échelle ${(mmPerPx * 1000).toFixed(1)} µm/px`,
+        : factorX !== 1 ? '0 — échelle chiffrée' : `0 — échelle ${(mmPerPx * 1000).toFixed(1)} µm/px`,
     o[0] + 8,
     o[1] + 16,
   );
@@ -197,7 +199,7 @@ export function Viewer(p: Props) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
     if (!source) return;
-    if (axes) drawAxes(ctx, view, axes);
+    if (axes) drawAxes(ctx, view, axes, latest.current.factorX ?? 1);
 
     if (pts.length) {
       const sp = pts.map((pt) => toScreen(view, pt));
@@ -244,7 +246,7 @@ export function Viewer(p: Props) {
       ctx.stroke();
       // Numéro du repère et, si l'échelle est connue, sa profondeur en mm (distance au bas de la clé).
       const d = depthMm([a, b], axes);
-      ctx.fillText(d === null ? String(i + 1) : `${i + 1} · ${mm3(d * (latest.current.factor ?? 1))} mm`, x2 + 7, y2 - 2);
+      ctx.fillText(d === null ? String(i + 1) : `${i + 1} · ${mm3(d)} mm`, x2 + 7, y2 - 2);
     });
     // Nuage de points IA : point + repère horizontal (parallèle à l'axe X du cadre de l'échelle).
     const { aiPoints, aiAxis } = latest.current;

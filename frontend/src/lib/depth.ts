@@ -22,19 +22,6 @@ export function positionMm([a, b]: Annotation, axes: Axes | null | undefined): n
   return (((m[0] - origin[0]) * u[0] + (m[1] - origin[1]) * u[1]) / lu) * axes.mmPerPx;
 }
 
-/**
- * Facteurs des mesures : racines réelles de a·t² + b·t + c = 0 (valeurs absolues). La première racine
- * (−b + √Δ) / 2a sert à l'axe X, la seconde (−b − √Δ) / 2a à l'axe Y. null si Δ < 0 ou a = 0.
- */
-export function quadraticFactors(a: number, b: number, c: number): { x: number; y: number; roots: [number, number] } | null {
-  if (!a) return null;
-  const delta = b * b - 4 * a * c;
-  if (delta < 0) return null;
-  const r1 = (-b + Math.sqrt(delta)) / (2 * a);
-  const r2 = (-b - Math.sqrt(delta)) / (2 * a);
-  return { x: Math.abs(r1), y: Math.abs(r2), roots: [r1, r2] };
-}
-
 export const mm3 = (v: number) => v.toLocaleString('fr-FR', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
 
 /**

@@ -20,7 +20,10 @@ interface Props {
   toMm?: ((p: Point) => Point) | null;
   /** Axes X,Y en mm : position X et profondeur (distance au bas de la clé) de chaque repère. */
   axes?: Axes | null;
-  /** Facteurs des mesures : x pour l'axe X (position X, écart), y pour l'axe Y (profondeur, longueur). */
+  /**
+   * Facteurs de chiffrement des mesures : x pour l'axe X (position X, écart), y pour l'axe Y (longueur).
+   * La profondeur seule est affichée déchiffrée (valeur réelle).
+   */
   factor?: { x: number; y: number };
 }
 
@@ -78,7 +81,7 @@ export function MeasureTable({ annotations, realMm, onRealMm, selected, onSelect
                 const v = gapMm(annotations, i, axes);
                 return v === null ? '—' : fx(v);
               })()}</TableCell>
-              <TableCell align="center">{(() => { const v = depthMm([a, b], axes); return v === null ? '—' : fy(v); })()}</TableCell>
+              <TableCell align="center">{(() => { const v = depthMm([a, b], axes); return v === null ? '—' : mm3(v); })()}</TableCell>
               <TableCell align="center">
                 {lengthUm(a, b) !== null ? fy(lengthUm(a, b)! / 1000) : '—'}
               </TableCell>

@@ -13,6 +13,8 @@ export interface ImageInfo {
   shadow?: { present: boolean; removed: boolean };
   /** Nombre de textures supprimées du détourage (filtre « supprimer une texture »). */
   removedTextures?: number;
+  /** Jeton JWT chiffré (JWE) des clés de la photo : équation du second degré dont les racines sont les facteurs X / Y. */
+  factorsToken?: string;
 }
 
 export interface LoadedImage extends ImageInfo {

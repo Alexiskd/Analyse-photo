@@ -266,13 +266,13 @@ les deux champs sont liés par la distance cran → pointe mesurée en pixels (l
 - Recto / verso : l'autre face est calibrée avec le même rapport de longueur de clé. **Repères → Déplacer l'origine des axes**
   fait glisser le croisement le long de X. Les axes sont enregistrés dans la session et dans le rapport JSON (`axes_xy`).
 
-### Facteurs X / Y : racines d'une équation du second degré
+### Facteurs X / Y chiffrés (JWT / JWE) : racines d'une équation du second degré
 
-Les mesures des repères sont multipliées par deux facteurs, racines réelles de **a·t² + b·t + c = 0** (défaut **1 ; 8 ; 5** : t = −4 ± √11 ≈ −0,6834 et −7,3166), en valeur absolue :
-- 1re racine (−b + √Δ) / 2a → **axe X** : position X, écart (≈ 0,6834) ;
-- 2e racine (−b − √Δ) / 2a → **axe Y** : profondeur, longueur (≈ 7,3166).
+Chaque photo ouverte reçoit des **clés** a, b, c tirées au hasard (entiers, Δ = b² − 4ac > 0 : deux racines réelles distinctes). Elles ne quittent le serveur que dans un **JWT entièrement chiffré** (JWE compact, `alg: dir`, `enc: A256GCM`, clé = SHA-256 de `JWT_SECRET`, validité 24 h), renvoyé dans `factorsToken` de la photo. Le navigateur envoie ce jeton à `POST /api/factors/resolve`, qui le déchiffre et renvoie les **facteurs** : |(−b + √Δ) / 2a| pour l'**échelle X** (position X, écart, graduations X), |(−b − √Δ) / 2a| pour l'**échelle Y** (longueur). Jeton altéré ou expiré : refusé.
 
-Menu Repères › « Facteurs X / Y » pour saisir a ; b ; c (refusé si Δ < 0). Les écarts réels saisis sont dans l'unité de X (divisés par le facteur X pour recalculer l'échelle). Graduations des axes et longueur cran → pointe sans facteur.
+**Affichage** : toute échelle saisie est **chiffrée** (longueur cran → pointe, écarts de la fenêtre X,Y, écarts réels : valeurs × facteur X, déchiffrées avant calcul) ; positions X, écarts, graduations X et longueurs sont affichés chiffrés (× facteur X ou Y). **Seules les profondeurs sont affichées déchiffrées** (valeur réelle, tableau et étiquettes des repères, graduations Y).
+
+À définir sur Render : **`JWT_SECRET`** (sinon une clé éphémère est tirée au démarrage et les jetons deviennent invalides après chaque redémarrage). Les graduations des axes et la longueur cran → pointe restent sans facteur.
 
 ### Même échelle sur X et Y
 
