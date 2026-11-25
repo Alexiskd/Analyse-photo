@@ -31,7 +31,7 @@ import { AutoScale, MeasureOptions, autoScale, measure } from './measure';
 import { Pose, estimatePose } from './pose';
 import { KeyFrame, keyFrame, snapMarker } from './segmentation';
 import { ScaleEnds } from './scale-ends';
-import { KeyEnds } from './key-ends';
+import { KeyEnds, headBottomOffset } from './key-ends';
 import { Palette } from './palette';
 import { AnalyzeRequest, AnalyzeResult, DetectCoinResult, ImageInfo, Point } from './analysis.types';
 
@@ -172,10 +172,13 @@ export class AnalysisController {
 
   /** Axes X,Y de la clé (croix latine) : X sur le dos de la lame vers la pointe, Y perpendiculaire. */
   @Get(':id/key-frame')
-  frame(@Param('id', ParseUUIDPipe) id: string): KeyFrame {
-    const res = keyFrame(this.store.segmentation(id));
+  frame(@Param('id', ParseUUIDPipe) id: string): KeyFrame & { headBottom: number | null } {
+    const seg = this.store.segmentation(id);
+    const res = keyFrame(seg);
     if (!res) throw new UnprocessableEntityException('Aucune clé détectée sur la photo.');
-    return res;
+    // Bas de la tête (décalage le long de Y depuis l'origine) : l'axe X et le bas des repères s'y posent,
+    // pas sur l'ombre portée sous la lame.
+    return { ...res, headBottom: headBottomOffset(seg, res) };
   }
 
   /**
