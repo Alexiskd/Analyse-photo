@@ -9,7 +9,7 @@
  */
 import { promises as fs } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { SHADOW_PRIOR } from './shadow-cut';
+import { SHADOW_OPTIONS, SHADOW_PRIOR, ShadowOptions } from './shadow-cut';
 
 export type Verdict = 'ok' | 'ombre' | 'rogne';
 export type KeyKind = 'taillee' | 'ebauche';
@@ -42,8 +42,11 @@ export interface ScanForm {
   commentaire?: string;
 }
 
-/** Réglages appris du questionnaire : sensibilité de détection des creux (× seuil de proéminence). */
-export const REGLAGES_PRIOR = [1];
+/**
+ * Réglages appris des questionnaires et avis : [0] sensibilité des creux (× seuil de proéminence), [1] couverture
+ * minimale d'une bande d'ombre, [2] irrégularité maximale (écart interquartile / médiane) d'une bande d'ombre.
+ */
+export const REGLAGES_PRIOR = [1, SHADOW_OPTIONS.minCoverage, SHADOW_OPTIONS.maxSpread];
 
 export interface KindInput {
   creux: number;
@@ -212,6 +215,8 @@ class LearningStore {
       const reg = await this.pg.query('SELECT weights, updates FROM shadow_model WHERE name = $1', ['reglages']);
       if (reg.rows[0]) this.reglages = sanitizeReglages({ weights: reg.rows[0].weights as number[], updates: Number(reg.rows[0].updates) });
       this.backend = 'postgres';
+      // Réglages d'avant la v2 (une seule valeur) : recalibrage du modèle d'ombre sur les avis enregistrés.
+      if (reg.rows[0] && (reg.rows[0].weights as number[]).length < REGLAGES_PRIOR.length) await this.recalibrate();
       void this.prune();
     } else {
       const path = filePath();
@@ -240,8 +245,46 @@ class LearningStore {
       updates: this.model.updates,
       weights: this.weights(),
       taille: { updates: this.kindModel.updates, weights: [...this.kindModel.weights] },
-      reglages: { updates: this.reglages.updates, creuxSensibilite: this.creuxSensitivity() },
+      reglages: { updates: this.reglages.updates, creuxSensibilite: this.creuxSensitivity(), ombre: this.shadowOptions() },
     };
+  }
+
+  /** Seuils de décision du retrait d'ombre (réglés par les avis). */
+  shadowOptions(): ShadowOptions {
+    return { minCoverage: this.reglages.weights[1], maxSpread: this.reglages.weights[2] };
+  }
+
+  /**
+   * Avis sur l'ombre → modèle d'ombre ET seuils : « ombre restée » abaisse le seuil de coupe (biais + 0,15) et la
+   * couverture exigée (× 0,9) ; « clé rognée » relève le seuil (biais − 0,15), exige une bande plus régulière (× 0,9)
+   * et plus présente (× 1,1).
+   */
+  private applyShadowVerdict(v: 'ombre' | 'rogne') {
+    this.model.weights[0] = clamp(this.model.weights[0] + (v === 'ombre' ? FEEDBACK_STEP : -FEEDBACK_STEP));
+    this.model.updates++;
+    const [sens, cov, spr] = this.reglages.weights;
+    this.reglages.weights = v === 'ombre'
+      ? [sens, Math.max(0.05, r3(cov * 0.9)), spr]
+      : [sens, Math.min(0.8, r3(cov * 1.1)), Math.max(0.15, r3(spr * 0.9))];
+    this.reglages.updates++;
+  }
+
+  /**
+   * Recalibrage (v2) : le modèle d'ombre avait dérivé vers « ne jamais couper » (apprentissage sur les côtés sans
+   * consensus). Ses poids reviennent aux valeurs de départ, biais décalé par le bilan des avis enregistrés
+   * (+ 0,15 par « ombre restée », − 0,15 par « clé rognée ») ; seuils recalibrés (couverture 15 %, régularité 35 %).
+   * Tracé dans l'historique « ponderations » (source « recalibrage »).
+   */
+  private async recalibrate() {
+    let net = 0;
+    if (this.pg) {
+      const { rows } = await this.pg.query("SELECT feedback, count(*)::int AS n FROM photos WHERE feedback IN ('ombre', 'rogne') GROUP BY feedback");
+      for (const r of rows) net += (r.feedback === 'ombre' ? 1 : -1) * Number(r.n);
+    }
+    this.model = { weights: SHADOW_PRIOR.map((w, i) => (i === 0 ? clamp(w + net * FEEDBACK_STEP) : w)), updates: this.model.updates + 1 };
+    this.reglages = { weights: [this.reglages.weights[0], SHADOW_OPTIONS.minCoverage, SHADOW_OPTIONS.maxSpread], updates: this.reglages.updates + 1 };
+    if (this.pg) await this.saveModel('recalibrage', null);
+    console.log(`[cleservia] recalibrage v2 du modèle d'ombre (bilan des avis : ${net >= 0 ? '+' : ''}${net}).`);
   }
 
   /** Facteur appliqué au seuil de proéminence des creux (> 1 : moins de creux détectés ; < 1 : plus). */
@@ -272,13 +315,12 @@ class LearningStore {
     if (typeof real === 'number' && typeof det === 'number' && real >= 0 && det >= 0 && real !== det) {
       const before = this.creuxSensitivity();
       const after = Math.max(0.5, Math.min(2, before * (det > real ? 1.06 : 0.94)));
-      this.reglages.weights = [Math.round(after * 1000) / 1000];
+      this.reglages.weights = [Math.round(after * 1000) / 1000, this.reglages.weights[1], this.reglages.weights[2]];
       this.reglages.updates++;
       effets.push(`sensibilité des creux ${before.toFixed(3)} → ${after.toFixed(3)} (${det} détectés, ${real} réels)`);
     }
     if (r.ombre === 'ombre' || r.ombre === 'rogne') {
-      this.model.weights[0] = clamp(this.model.weights[0] + (r.ombre === 'ombre' ? FEEDBACK_STEP : -FEEDBACK_STEP));
-      this.model.updates++;
+      this.applyShadowVerdict(r.ombre);
       effets.push(r.ombre === 'ombre' ? 'retrait d’ombre plus franc' : 'retrait d’ombre plus prudent');
     }
     if (!effets.length) effets.push('réponses enregistrées (aucun réglage à corriger)');
@@ -349,10 +391,7 @@ class LearningStore {
   /** Avis de l'utilisateur sur l'ombre d'une photo : « ombre » restée → seuil abaissé ; clé « rognée » → relevé. */
   async feedback(id: string, verdict: Verdict) {
     await this.load();
-    if (verdict !== 'ok') {
-      this.model.weights[0] = clamp(this.model.weights[0] + (verdict === 'ombre' ? FEEDBACK_STEP : -FEEDBACK_STEP));
-      this.model.updates++;
-    }
+    if (verdict !== 'ok') this.applyShadowVerdict(verdict);
     this.saving = this.saving.then(async () => {
       if (this.pg) {
         await this.pg.query('UPDATE photos SET feedback = $2 WHERE id = $1', [id, verdict]);
@@ -394,6 +433,18 @@ class LearningStore {
     const n = Math.max(1, Math.min(500, Math.round(limit) || 50));
     if (!this.pg) return [];
     const { rows } = await this.pg.query('SELECT created_at, modele, poids, updates, source, photo_id FROM ponderations ORDER BY id DESC LIMIT $1', [n]);
+    return rows;
+  }
+
+  /** Derniers questionnaires (table scan_feedback), plus récents d'abord. */
+  async questionnaires(limit = 50) {
+    await this.load();
+    const n = Math.max(1, Math.min(500, Math.round(limit) || 50));
+    if (!this.pg) return [...this.forms].reverse().slice(0, n);
+    const { rows } = await this.pg.query(
+      'SELECT id, created_at, photo_id, cle_type_reel, creux_reel, creux_detectes, ombre, butee, pointe, reperes, detourage, qualite, priorites, commentaire, effets FROM scan_feedback ORDER BY id DESC LIMIT $1',
+      [n],
+    );
     return rows;
   }
 
@@ -522,9 +573,11 @@ function kindFeatures(k: KindInput): number[] {
   return [1, Math.min(10, Math.max(0, k.creux)) / 10, Math.min(1, Math.max(0, k.depthMax / h)), Math.min(100, Math.max(0, k.removedPercent)) / 100, Math.min(1, Math.max(0, k.depthStd / h))];
 }
 function sanitizeReglages(m: Model): Model {
-  const v = Array.isArray(m.weights) ? Number(m.weights[0]) : NaN;
-  return { weights: [Number.isFinite(v) ? Math.max(0.5, Math.min(2, v)) : 1], updates: Number.isFinite(m.updates) ? m.updates : 0 };
+  const w = Array.isArray(m.weights) ? m.weights.map(Number) : [];
+  const at = (i: number, lo: number, hi: number) => (Number.isFinite(w[i]) ? Math.max(lo, Math.min(hi, w[i])) : REGLAGES_PRIOR[i]);
+  return { weights: [at(0, 0.5, 2), at(1, 0.05, 0.8), at(2, 0.15, 0.6)], updates: Number.isFinite(m.updates) ? m.updates : 0 };
 }
+const r3 = (v: number) => Math.round(v * 1000) / 1000;
 
 const filePath = () => process.env.CLESERVIA_FILE || join(process.cwd(), 'data', 'cleservia.json');
 const clamp = (v: number, lim = 6) => Math.max(-lim, Math.min(lim, Number.isFinite(v) ? v : 0));

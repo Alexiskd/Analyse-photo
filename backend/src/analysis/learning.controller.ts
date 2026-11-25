@@ -30,6 +30,12 @@ export class LearningController {
     return learning.history(Number(limit) || 50);
   }
 
+  /** Derniers questionnaires remplis (?limit=50). */
+  @Get('questionnaires')
+  questionnaires(@Query('limit') limit?: string) {
+    return learning.questionnaires(Number(limit) || 50);
+  }
+
   /** Taille de la base et lignes par table. */
   @Get('usage')
   usage() {
