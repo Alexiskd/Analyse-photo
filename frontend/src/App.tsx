@@ -79,6 +79,8 @@ import { DenseProfileCard } from './components/DenseProfileCard';
 import { KeyScanner } from './components/KeyScanner';
 import { KeyKindBadge, type KeyKindInfo, keyKindOf } from './components/KeyKindBadge';
 import { ScanLog } from './components/ScanLog';
+import { ModelDashboard } from './components/ModelDashboard';
+import InsightsIcon from '@mui/icons-material/Insights';
 import { ScanForm, type ScanAnswers } from './components/ScanForm';
 import QuizIcon from '@mui/icons-material/Quiz';
 import { MobileBar } from './components/MobileBar';
@@ -177,6 +179,7 @@ export default function App() {
   const [scanner, setScanner] = useState(false);
   const [sheet, setSheet] = useState<'outils' | 'resultats' | null>(null);
   const [scanLogOpen, setScanLogOpen] = useState(false);
+  const [dashboardOpen, setDashboardOpen] = useState(false);
   // Questionnaire après chaque scan (une fois par photo, à l'apparition du type de clé) ; « Plus tard » le referme.
   const [formOpen, setFormOpen] = useState(false);
   const formAsked = useRef(new Set<string>());
@@ -1185,6 +1188,7 @@ export default function App() {
         { label: 'Ouvrir depuis l’ordinateur', icon: <ComputerIcon />, onClick: () => photoInput.current?.click() },
         { label: 'Scanner une clé (caméra)', icon: <CameraAltIcon />, onClick: () => setScanner(true) },
         { label: 'Questionnaire du scan (améliorer cleservia)', icon: <QuizIcon />, onClick: () => (image && keyKind ? setFormOpen(true) : setInfo('Ouvrez ou scannez une clé : le questionnaire porte sur le scan affiché.')) },
+        { label: 'Tableau de bord du modèle (cleservia)', icon: <InsightsIcon />, onClick: () => setDashboardOpen(true) },
         { label: 'Journal des derniers scans (cleservia)', icon: <HistoryIcon />, onClick: () => setScanLogOpen(true) },
         { label: 'Appareil photo du téléphone', icon: <CameraAltIcon />, onClick: () => cameraInput.current?.click() },
         { label: 'Identifier la clé (recto / verso)', icon: <KeyIcon />, onClick: () => setIdentifyOpen(true) },
@@ -1572,6 +1576,7 @@ export default function App() {
         </>
       )}
       {!mobile && formOpen && keyKind && <ScanForm key={image?.id} mobile={false} detected={{ kind: keyKind.kind, creux: keyKind.creux }} onSubmit={submitScanForm} onClose={() => setFormOpen(false)} />}
+      {dashboardOpen && <ModelDashboard onClose={() => setDashboardOpen(false)} />}
       {scanLogOpen && <ScanLog onClose={() => setScanLogOpen(false)} />}
       {scanner && <KeyScanner onCapture={onScan} onGallery={scanFallback} onClose={() => setScanner(false)} />}
 

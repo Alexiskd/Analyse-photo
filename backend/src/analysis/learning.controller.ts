@@ -36,6 +36,12 @@ export class LearningController {
     return learning.questionnaires(Number(limit) || 50);
   }
 
+  /** Tableau de bord du modèle (précision mesurée, évolution des réglages). */
+  @Get('stats')
+  stats() {
+    return learning.stats();
+  }
+
   /** Taille de la base et lignes par table. */
   @Get('usage')
   usage() {

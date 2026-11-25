@@ -543,6 +543,47 @@ class LearningStore {
     return rows;
   }
 
+  /**
+   * Tableau de bord du modèle : précision mesurée par les questionnaires (creux exacts, écart moyen, ombre / butée /
+   * pointe / repères / détourage jugés bons) et évolution des réglages clés d'après l'historique « ponderations ».
+   */
+  async stats() {
+    await this.load();
+    const out: Record<string, unknown> = { modele: this.info() };
+    if (!this.pg) return out;
+    const { rows } = await this.pg.query(`SELECT
+        count(*)::int AS n,
+        count(*) FILTER (WHERE creux_reel IS NOT NULL AND creux_detectes IS NOT NULL)::int AS n_creux,
+        count(*) FILTER (WHERE creux_reel = creux_detectes)::int AS creux_exacts,
+        avg(abs(creux_reel - creux_detectes))::float AS ecart_creux,
+        count(*) FILTER (WHERE ombre IS NOT NULL)::int AS n_ombre,
+        count(*) FILTER (WHERE ombre IN ('ok', 'sans'))::int AS ombre_ok,
+        count(*) FILTER (WHERE butee IS NOT NULL)::int AS n_butee,
+        count(*) FILTER (WHERE butee = 'ok')::int AS butee_ok,
+        count(*) FILTER (WHERE pointe IS NOT NULL)::int AS n_pointe,
+        count(*) FILTER (WHERE pointe = 'ok')::int AS pointe_ok,
+        count(*) FILTER (WHERE reperes IS NOT NULL)::int AS n_reperes,
+        count(*) FILTER (WHERE reperes = 'ok')::int AS reperes_ok,
+        count(*) FILTER (WHERE detourage IS NOT NULL)::int AS n_detourage,
+        count(*) FILTER (WHERE detourage = 'ok')::int AS detourage_ok
+      FROM scan_feedback`);
+    out.questionnaires = rows[0];
+    const series = await this.pg.query(
+      `SELECT created_at, modele, poids, source FROM (SELECT * FROM ponderations ORDER BY id DESC LIMIT 300) t ORDER BY created_at`,
+    );
+    const pick = (model: string, i: number) =>
+      series.rows.filter((r) => r.modele === model).map((r) => ({ t: r.created_at, v: Number((r.poids as number[])[i]), source: r.source }));
+    out.series = {
+      biaisOmbre: pick('ombre', 0),
+      sensibiliteCreux: pick('reglages', 0),
+      couvertureOmbre: pick('reglages', 1),
+      decalageButee: pick('reglages', 4),
+      biaisTaille: pick('taille', 0),
+    };
+    out.usage = await this.usage();
+    return out;
+  }
+
   /** Taille de la base et nombre de lignes par table. */
   async usage() {
     await this.load();
