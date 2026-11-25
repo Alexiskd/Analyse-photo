@@ -50,7 +50,7 @@ import TuneIcon from '@mui/icons-material/Tune';
 import UndoIcon from '@mui/icons-material/Undo';
 import ComputerIcon from '@mui/icons-material/Computer';
 import * as api from './lib/api';
-import { alongY, bottomOnXAxis, buteeHeightPx, buteeMarker, dist, extendAlongY, fitPlaced, markersFromGaps, originAt, parallelToY, placeOf, toHeadBottom, yDir } from './lib/geometry';
+import { alignFrameToDisplay, alongY, bottomOnXAxis, buteeHeightPx, buteeMarker, dist, extendAlongY, fitPlaced, markersFromGaps, originAt, parallelToY, placeOf, toHeadBottom, yDir } from './lib/geometry';
 import { buildReport, buildSession, download, readSession, renderAnnotated } from './lib/files';
 import { shrinkPhoto } from './lib/photo';
 import { composeCutout } from './lib/cutout';
@@ -194,26 +194,6 @@ export default function App() {
     setAnnotations((prev) => (prev.length ? prev.map((a) => bottomOnXAxis(a, axes.frame)) : prev));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [yKey]);
-
-  // Clé repositionnée sur les axes : l'affichage est tourné pour que l'axe X de la clé soit exactement horizontal
-  // et l'axe Y exactement vertical à l'écran (dents au nord). L'échelle posée sur la clé est ainsi perpendiculaire
-  // à celle de l'image et à la clé repositionnée.
-  const squareKey = axes ? `${axes.frame.n[0].toFixed(6)},${axes.frame.n[1].toFixed(6)}` : '';
-  useEffect(() => {
-    if (!image || !axes) return;
-    const [nx, ny] = axes.frame.n;
-    if (!Number.isFinite(nx) || !Number.isFinite(ny) || (nx === 0 && ny === 0)) return;
-    // R(angle)·n = (0, −1) : Y vers le haut de l'écran.
-    const angle = -Math.PI / 2 - Math.atan2(ny, nx);
-    const pl = placeOf(image);
-    const d = Math.atan2(Math.sin(angle - pl.angle), Math.cos(angle - pl.angle));
-    if (Math.abs(d) < 1e-4) return;
-    // Centre de l'affichage : milieu de la clé sur l'axe X (cran de butée → pointe).
-    const f = axes.frame;
-    const mid = (f.xMin + f.xMax) / 2;
-    const center: Point = [f.origin[0] + mid * f.u[0], f.origin[1] + mid * f.u[1]];
-    setImage({ ...image, place: { ...pl, angle, center } });
-  }, [image?.id, squareKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Profil dense : dès que les axes X,Y (cran de butée → pointe) existent ou changent, à l'échelle de l'image.
   const denseKey = axes ? [axes.frame.origin[0], axes.frame.origin[1], axes.frame.u[0], axes.frame.u[1], axes.frame.xMax, axes.unit ?? 'mm', axes.mmPerPx].map(String).join(',') : '';
@@ -427,7 +407,7 @@ export default function App() {
   /** Repère X,Y dans le plan de l'image, gradué en pixels (pas d'échelle) : posé dès l'ouverture d'une photo. */
   const pixelAxes = async (img: LoadedImage): Promise<Axes | null> => {
     try {
-      const frame = toHeadBottom(await api.keyFrame(img));
+      const frame = alignFrameToDisplay(toHeadBottom(await api.keyFrame(img)), placeOf(img).angle);
       return { frame, keyLengthMm: Math.round(frame.lengthPx), stepMm: 10, mmPerPx: 1, unit: 'px', pose: null };
     } catch {
       return null;
@@ -699,6 +679,8 @@ export default function App() {
     const pl = placeOf(image);
     const img = { ...image, place: { ...pl, angle: pl.angle + (clockwise ? Math.PI / 2 : -Math.PI / 2) } };
     setImage(img);
+    // Échelle en pixels : réalignée sur la nouvelle inclinaison de l'affichage.
+    if (axes && axes.unit === 'px') setAxes({ ...axes, frame: alignFrameToDisplay(axes.frame, img.place.angle) });
     fit(img);
     setInfo('Affichage tourné de 90°. Photo, repères et axes inchangés.');
   };
@@ -870,7 +852,11 @@ export default function App() {
   };
 
   /** Axes X,Y en pixels de l'image (aucune dimension saisie) sur un repère cran de butée → pointe. */
-  const pxAxesOf = (frame: KeyFrame): Axes => ({ frame, keyLengthMm: Math.round(frame.lengthPx), stepMm: 10, mmPerPx: 1, unit: 'px', pose: null });
+  const pxAxesOf = (frame: KeyFrame, img: LoadedImage | null = image): Axes => {
+    // Échelle alignée sur l'inclinaison de l'image affichée (X horizontal, Y vertical à l'écran) ; la photo ne tourne pas.
+    const f = img ? alignFrameToDisplay(frame, placeOf(img).angle) : frame;
+    return { frame: f, keyLengthMm: Math.round(f.lengthPx), stepMm: 10, mmPerPx: 1, unit: 'px', pose: null };
+  };
 
   /**
    * Cran de butée et pointe placés automatiquement (moteur key-ends) : axes X,Y à l'échelle de l'image (px),
@@ -884,7 +870,7 @@ export default function App() {
       setMode('pan');
       setAnnotationStart(null);
       setScaleFrame(null);
-      setAxes(pxAxesOf(res));
+      setAxes(pxAxesOf(res, img));
       setInfo(
         `Cran de butée et pointe placés automatiquement : ${res.lengthPx.toFixed(1)} px (échelle de l'image)` +
           (r.shoulderFound ? `, confiance ${Math.round(r.confidence * 100)} %.` : ' — épaulement peu net, cran de butée estimé : vérifiez ou utilisez « X,Y » manuel.'),

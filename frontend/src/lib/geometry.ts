@@ -125,6 +125,35 @@ export function bottomOnXAxis(seg: Annotation, f: KeyFrame): Annotation {
   return hiIdx ? [bottom, top] : [top, bottom];
 }
 
+/**
+ * Échelle alignée sur l'inclinaison de l'image affichée : l'axe X devient l'horizontale de l'écran et l'axe Y la
+ * verticale (vers le haut), pour le placement d'affichage `angle` (la photo n'est pas tournée). L'origine (cran de
+ * butée sur le bas de la tête) est gardée ; la longueur suit la projection de la pointe sur le nouvel axe X.
+ */
+export function alignFrameToDisplay(f: KeyFrame, angle: number): KeyFrame {
+  const c = Math.cos(angle), s = Math.sin(angle);
+  // Écran = R(angle)·photo : X écran (1, 0) et Y écran vers le haut (0, −1), ramenés dans la photo par R(−angle).
+  const u: Point = [c, -s];
+  const n: Point = [-s, -c];
+  const lu = Math.hypot(f.u[0], f.u[1]) || 1, ln = Math.hypot(f.n[0], f.n[1]) || 1;
+  const fu: Point = [f.u[0] / lu, f.u[1] / lu], fn: Point = [f.n[0] / ln, f.n[1] / ln];
+  const at = (x: number, y: number): Point => [f.origin[0] + x * fu[0] + y * fn[0], f.origin[1] + x * fu[1] + y * fn[1]];
+  const corners = [at(f.xMin, f.yMin), at(f.xMax, f.yMin), at(f.xMin, f.yMax), at(f.xMax, f.yMax)];
+  const px = (p: Point) => (p[0] - f.origin[0]) * u[0] + (p[1] - f.origin[1]) * u[1];
+  const py = (p: Point) => (p[0] - f.origin[0]) * n[0] + (p[1] - f.origin[1]) * n[1];
+  const tip = px(at(f.xMax, 0));
+  return {
+    ...f,
+    u,
+    n,
+    xMin: Math.min(...corners.map(px)),
+    xMax: tip,
+    yMin: Math.min(0, ...corners.map(py)),
+    yMax: Math.max(...corners.map(py)),
+    lengthPx: tip,
+  };
+}
+
 /** Direction de l'axe Y (unitaire) ; sans axes, la verticale de la photo. */
 export function yDir(f: KeyFrame | null | undefined): Point {
   if (!f) return [0, -1];

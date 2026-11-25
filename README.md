@@ -201,11 +201,11 @@ Dans le repère de la clé, la silhouette est découpée en colonnes de 1 px le 
 - Les deux points passent ensuite par le moteur d'axes X,Y (mode butée) : mêmes accroches et même axe X qu'à la main ;
   il reste à saisir la longueur cran de butée → pointe en mm. Réponse : `{ ends, butee, tip, shoulderFound, confidence }`.
 
-### Clé repositionnée d'équerre avec l'image
+### Échelle alignée sur l'inclinaison de l'image
 
-Dès que les axes X,Y de la clé sont posés (ou changent), l'affichage est tourné pour que l'axe X de la clé soit exactement
-horizontal et l'axe Y exactement vertical à l'écran (dents au nord), centré sur la lame : l'échelle de la clé est d'équerre
-avec celle de l'image. La photo n'est pas modifiée (placement d'affichage seulement).
+La photo n'est jamais tournée pour suivre l'échelle : c'est l'échelle (axes X,Y en pixels) qui est alignée sur l'inclinaison
+de l'image affichée (`alignFrameToDisplay`, `lib/geometry.ts`) — X horizontal et Y vertical à l'écran, origine gardée au cran
+de butée sur le bas de la tête, longueur = projection de la pointe sur X. Réalignée après une rotation de 90° de l'affichage.
 
 ### Profil dense : repères du cran de butée à la pointe, creux et statistiques
 
