@@ -277,7 +277,7 @@ Onglet Repères, colonne **Longueur réelle (mm)** : l'utilisateur saisit sa pro
 
 ### Repères créés par leurs écarts (fenêtre des axes X,Y)
 
-Le bouton « Tracer repère » est retiré : les repères se créent dans la fenêtre des axes X,Y, en même temps que la longueur cran de butée → pointe, l'échelle et le pas. Petit tableau d'**écarts (mm)** : « Butée → repère 1 », puis « Repère 1 → repère 2 », etc. (+ / − pour ajouter ou retirer une ligne). Un repère **Butée** (non numéroté, orange) est posé au cran de butée (X = 0) ; chaque écart crée le repère suivant le long de X, parallèle à Y, sur la largeur de lame. Le tableau sous la visionneuse a une colonne **Écart (mm)** (avec le repère précédent, le premier avec la butée).
+Les repères se tracent avec le bouton « Repère », ou se créent dans la fenêtre des axes X,Y, en même temps que la longueur cran de butée → pointe, l'échelle et le pas. Petit tableau d'**écarts (mm)** : « Butée → repère 1 », puis « Repère 1 → repère 2 », etc. (+ / − pour ajouter ou retirer une ligne). Un repère **Butée** (non numéroté, orange) est posé au cran de butée (X = 0) ; chaque écart crée le repère suivant le long de X, parallèle à Y, sur la largeur de lame. Le tableau sous la visionneuse a une colonne **Écart (mm)** (avec le repère précédent, le premier avec la butée).
 
 ### Code de taille (sans IA)
 
