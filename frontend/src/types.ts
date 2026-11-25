@@ -6,10 +6,8 @@ export interface ImageInfo {
   width: number;
   height: number;
   version: number;
-  /** Arrière-plan : retiré par la gomme locale (removed-ai), en cours (pending), en échec (error) ou retiré par couleur seulement (color). */
-  background?: 'removed-ai' | 'pending' | 'error' | 'color';
-  /** Nombre de couleurs retirées du détourage (moteur de suppression de couleur). */
-  colorRemovals?: number;
+  /** Arrière-plan : retiré par la gomme locale (removed-ai), en cours (pending) ou en échec (error). */
+  background?: 'removed-ai' | 'pending' | 'error';
   /** Message d'erreur du détourage. */
   backgroundError?: string;
   /** Jeton JWT chiffré (JWE) des clés de la photo : équation du second degré dont les racines sont les facteurs X / Y. */
@@ -63,27 +61,7 @@ export interface AnalyzeResult {
 }
 
 /** 'scale' : échelle posée comme un repère (appui sur la tête, puis sur la pointe de la clé). */
-export type Mode = 'pan' | 'manual' | 'annotate' | 'origin' | 'scale' | 'color';
-
-/** Couleur prise à la pipette (médiane 9×9 autour du point). */
-export interface ColorSample {
-  hex: string;
-  rgb: [number, number, number];
-  lab: [number, number, number];
-  /** Dispersion ΔE00 autour du point (texture). */
-  spread: number;
-}
-
-/** Réglages du moteur de suppression de couleur. */
-export interface ColorRemovalSettings {
-  /** Tolérance ΔE00 (2 à 60). */
-  tolerance: number;
-  /** Bord adouci (ΔE00, 0 à 30). */
-  feather: number;
-  mode: 'global' | 'contigu';
-  /** Teinte seule : ombres et reflets de la même couleur retirés aussi. */
-  chromaOnly: boolean;
-}
+export type Mode = 'pan' | 'manual' | 'annotate' | 'origin' | 'scale';
 
 /** Repère X,Y de la clé (croix latine), en pixels de la photo originale. */
 export interface KeyFrame {
