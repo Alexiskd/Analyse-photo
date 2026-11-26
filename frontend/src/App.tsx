@@ -213,7 +213,7 @@ export default function App() {
   }, [yKey]);
 
   // Profil dense : dès que les axes X,Y (cran de butée → pointe) existent ou changent, à l'échelle de l'image.
-  const denseKey = axes ? [axes.frame.origin[0], axes.frame.origin[1], axes.frame.u[0], axes.frame.u[1], axes.frame.xMax, axes.unit ?? 'mm', axes.mmPerPx].map(String).join(',') : '';
+  const denseKey = axes ? [axes.frame.origin[0], axes.frame.origin[1], axes.frame.u[0], axes.frame.u[1], axes.frame.xMax, axes.unit ?? 'mm', axes.mmPerPx, axes.mmPerPxY ?? ''].map(String).join(',') : '';
   useEffect(() => {
     setDense(null);
     if (!image || !axes || !(axes.frame.xMax > 10)) return;
@@ -339,19 +339,44 @@ export default function App() {
   };
   // Reconnaissance de l'ébauche dans la base des références dès que le questionnaire s'ouvre (pré-remplit la fiche).
   const [refSuggest, setRefSuggest] = useState<{ matches: api.RefMatch[]; recognized: api.RefMatch | null } | null>(null);
-  useEffect(() => {
-    setRefSuggest(null);
+  /**
+   * Échelles posées par les cotes de la référence : X = longueur butée → pointe (mm) ÷ longueur mesurée (px),
+   * Y = largeur plat → dent (mm) ÷ largeur mesurée (px), sinon l'échelle X. Le profil dense est alors recalculé en mm.
+   */
+  const [refScale, setRefScale] = useState<{ imageId: string; libelle: string } | null>(null);
+  const applyRefScale = (f: { libelle: string; longueurMm: number | null; largeurMm: number | null }) => {
     const m = refMesures();
-    if (!image || !formOpen || !m) return;
-    let cancelled = false;
+    if (!image || !axes || !f.longueurMm || !m?.longueurPx) return false;
+    const mmPerPx = f.longueurMm / m.longueurPx;
+    const mmPerPxY = f.largeurMm && m.largeurPx ? f.largeurMm / m.largeurPx : mmPerPx;
+    setAxes({ ...axes, unit: 'mm', mmPerPx, mmPerPxY, keyLengthMm: f.longueurMm, stepMm: 1, pose: null, fromMarkers: undefined });
+    setRefScale({ imageId: image.id, libelle: f.libelle });
+    return true;
+  };
+  // Reconnaissance de l'ébauche dès le premier profil dense de chaque photo : la référence reconnue pose les échelles.
+  const refMatched = useRef(new Set<string>());
+  useEffect(() => {
+    const m = refMesures();
+    if (!image || !m || refMatched.current.has(image.id)) return;
+    refMatched.current.add(image.id);
+    setRefSuggest(null);
+    const id = image.id;
     api
       .matchReference(image, m)
-      .then((r) => !cancelled && setRefSuggest(r))
+      .then((r) => {
+        if (image?.id !== id) return;
+        setRefSuggest(r);
+        if (r.recognized && axes?.unit !== 'mm') applyRefScale(r.recognized);
+      })
       .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [image?.id, formOpen]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [image?.id, !!dense]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Profondeur de chaque creux en mm, dès que le profil est recalculé à l'échelle de la référence.
+  useEffect(() => {
+    if (!image || !dense || refScale?.imageId !== image.id || dense.stats.unit !== 'mm') return;
+    const f = (v: number | null) => (v === null ? '?' : v.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+    const list = dense.creux.map((c) => `${c.index} : ${f(c.depthMm)} mm`).join(' · ');
+    setInfo(`Échelles de la référence ${refScale.libelle} posées. Profondeur des creux — ${list || 'aucun creux'}.`);
+  }, [dense, refScale]); // eslint-disable-line react-hooks/exhaustive-deps
   const submitScanForm = async (a: ScanAnswers) => {
     if (!image) return;
     const s = dense?.stats;
@@ -369,6 +394,10 @@ export default function App() {
         const r = await api.addReference(image, { ...m, reference: a.reference.libelle, longueurMm: a.reference.longueurMm, largeurMm: a.reference.largeurMm, creux: a.reference.creux });
         setLastRef((p) => ({ ...p, reference: r.libelle }));
         msgs.push(`Référence : ${r.effets.join(' ; ')}.`);
+        // Cotes saisies (ou celles de la fiche reconnue) : échelles X et Y posées, profondeurs des creux en mm.
+        const fiche = refSuggest?.matches.find((x) => x.libelle.toUpperCase() === r.libelle.toUpperCase());
+        const cotes = { libelle: r.libelle, longueurMm: a.reference.longueurMm ?? fiche?.longueurMm ?? null, largeurMm: a.reference.largeurMm ?? fiche?.largeurMm ?? null };
+        if (applyRefScale(cotes)) msgs.push('Échelles posées avec les cotes de la référence.');
       } catch (e) {
         msgs.push(`Référence non enregistrée : ${errorText(e)}.`);
       }
