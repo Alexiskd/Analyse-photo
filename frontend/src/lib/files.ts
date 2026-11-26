@@ -92,8 +92,14 @@ function parseAxes(v: unknown): Axes | null {
   return { frame: f, keyLengthMm: l, stepMm: st, mmPerPx: l / f.lengthPx };
 }
 
-/** Photo originale (sans réglages) + repères jaunes numérotés, en PNG pleine résolution. */
-export function renderAnnotated(img: CanvasImageSource, width: number, height: number, annotations: Annotation[]): Promise<Blob> {
+/** Photo originale (sans réglages) + repères jaunes numérotés avec leur profondeur en mm (en clair), en PNG pleine résolution. */
+export function renderAnnotated(
+  img: CanvasImageSource,
+  width: number,
+  height: number,
+  annotations: Annotation[],
+  depths?: Array<number | null> | null,
+): Promise<Blob> {
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
@@ -109,7 +115,10 @@ export function renderAnnotated(img: CanvasImageSource, width: number, height: n
     ctx.moveTo(p1[0], p1[1]);
     ctx.lineTo(p2[0], p2[1]);
     ctx.stroke();
-    ctx.fillText(String(i + 1), p2[0] + 7, p2[1] - 7);
+    // Profondeur du repère en mm (en clair, jamais chiffrée) quand l'échelle est connue.
+    const d = depths ? (depths[i] ?? null) : null;
+    const label = d === null ? String(i + 1) : `${i + 1} · ${d.toLocaleString('fr-FR', { minimumFractionDigits: 3, maximumFractionDigits: 3 })} mm`;
+    ctx.fillText(label, p2[0] + 7, p2[1] - 7);
   });
   return new Promise((resolve, reject) =>
     canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Enregistrement impossible.'))), 'image/png'),
