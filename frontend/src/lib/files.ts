@@ -20,6 +20,8 @@ export interface SessionData {
   brightness: number;
   contrast: number;
   axes: Axes | null;
+  /** Repères « dent la plus haute » / « côté plat » posés à la main (hauteurs px le long de Y). */
+  guidesY?: { dent: number | null; plat: number | null };
 }
 
 export async function buildSession(photoPng: Blob, s: SessionData): Promise<Blob> {
@@ -36,7 +38,8 @@ export async function buildSession(photoPng: Blob, s: SessionData): Promise<Blob
     brightness: s.brightness,
     contrast: s.contrast,
     // Clé supplémentaire, ignorée par la v2.5 Python.
-    axes_xy: s.axes ? { frame: s.axes.frame, key_length_mm: s.axes.keyLengthMm, step_mm: s.axes.stepMm } : null,
+    axes_xy: s.axes ? { frame: s.axes.frame, key_length_mm: s.axes.keyLengthMm, step_mm: s.axes.stepMm, butee_height_px: s.axes.buteeHeightPx ?? null } : null,
+    guides_y: s.guidesY ?? null,
   };
   const zip = new JSZip();
   zip.file('photo.png', photoPng);
@@ -77,8 +80,16 @@ export async function readSession(file: Blob): Promise<{ photo: Blob; session: S
       brightness: numOrNull(data.brightness) ?? 0,
       contrast: numOrNull(data.contrast) ?? 1,
       axes: parseAxes(data.axes_xy),
+      guidesY: parseGuides(data.guides_y),
     },
   };
+}
+
+/** Repères « dent la plus haute » / « côté plat » sauvegardés dans la session (hauteurs px le long de Y). */
+function parseGuides(v: unknown): { dent: number | null; plat: number | null } | undefined {
+  const g = v as { dent?: unknown; plat?: unknown } | null;
+  if (!g || typeof g !== 'object') return undefined;
+  return { dent: numOrNull(g.dent), plat: numOrNull(g.plat) };
 }
 
 function parseAxes(v: unknown): Axes | null {
@@ -89,7 +100,7 @@ function parseAxes(v: unknown): Axes | null {
   const l = numOrNull(a?.key_length_mm);
   const st = numOrNull(a?.step_mm);
   if (!l || !st || l <= 0 || st <= 0) return null;
-  return { frame: f, keyLengthMm: l, stepMm: st, mmPerPx: l / f.lengthPx };
+  return { frame: f, keyLengthMm: l, stepMm: st, mmPerPx: l / f.lengthPx, buteeHeightPx: numOrNull((a as { butee_height_px?: unknown }).butee_height_px) ?? undefined };
 }
 
 /** Photo originale (sans réglages) + repères jaunes numérotés avec leur profondeur en mm (en clair), en PNG pleine résolution. */

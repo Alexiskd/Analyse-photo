@@ -60,8 +60,12 @@ export interface AnalyzeResult {
   summaryLevel: 'none' | 'ok' | 'alert';
 }
 
-/** 'scale' : échelle posée comme un repère (appui sur la tête, puis sur la pointe de la clé). */
-export type Mode = 'pan' | 'manual' | 'annotate' | 'origin' | 'scale';
+/**
+ * Modes de placement, TOUS À LA MAIN : 'scale' = axes X,Y (appui cran de butée, puis pointe) ;
+ * 'butee' / 'pointe' / 'dent' / 'plat' = repères « Butée », « Pointe », « Dent la plus haute », « Côté plat » ;
+ * 'annotate' = repères tracés point par point ; 'origin' = déplacement de l'origine des axes.
+ */
+export type Mode = 'pan' | 'manual' | 'annotate' | 'origin' | 'scale' | 'butee' | 'pointe' | 'dent' | 'plat';
 
 /** Repère X,Y de la clé (croix latine), en pixels de la photo originale. */
 export interface KeyFrame {

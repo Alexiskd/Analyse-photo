@@ -28,12 +28,10 @@ import {
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import AddPhotoAlternateIcon from '@mui/icons-material/AddPhotoAlternate';
-import AnalyticsIcon from '@mui/icons-material/Analytics';
 import CameraAltIcon from '@mui/icons-material/CameraAlt';
 import ContentCutIcon from '@mui/icons-material/ContentCut';
 import DeleteIcon from '@mui/icons-material/Delete';
 import DeleteSweepIcon from '@mui/icons-material/DeleteSweep';
-import FileDownloadIcon from '@mui/icons-material/FileDownload';
 import FitScreenIcon from '@mui/icons-material/FitScreen';
 import FolderOpenIcon from '@mui/icons-material/FolderOpen';
 import ImageIcon from '@mui/icons-material/Image';
@@ -50,8 +48,8 @@ import TuneIcon from '@mui/icons-material/Tune';
 import ComputerIcon from '@mui/icons-material/Computer';
 import HistoryIcon from '@mui/icons-material/History';
 import * as api from './lib/api';
-import { alignFrameToDisplay, alongY, teethAndFlatGuides, bottomOnXAxis, buteeHeightPx, buteeMarker, dist, extendAlongY, fitPlaced, markersFromGaps, originAt, placeOf, toHeadBottom, yDir } from './lib/geometry';
-import { buildReport, buildSession, download, readSession, renderAnnotated } from './lib/files';
+import { placed, toScreen, alongY, bottomOnXAxis, buteeHeightPx, buteeMarker, dist, extendAlongY, fitPlaced, markersFromGaps, placeOf, yDir, type Guide } from './lib/geometry';
+import { buildSession, download, readSession, renderAnnotated } from './lib/files';
 import { shrinkPhoto } from './lib/photo';
 import { composeCutout } from './lib/cutout';
 import { depthMm } from './lib/depth';
@@ -60,39 +58,26 @@ import { viewStore } from './lib/viewStore';
 import { Viewer } from './components/Viewer';
 import { ImageSettings } from './components/ImageSettings';
 import { MeasureTable } from './components/MeasureTable';
-import { BittingCard } from './components/BittingCard';
 import { FaceCompareCard } from './components/FaceCompareCard';
 import { compareFaces } from './lib/compare';
-
-/** Carte « Code de taille » sous la visualisation : masquée (et plus lue automatiquement). */
-const SHOW_BITTING = false;
-/** Profil de taille superposé à la photo (courbe de hauteur de lame + coupes numérotées) : lu automatiquement. */
-const SHOW_PROFILE = true;
 import { PaletteDialog } from './components/PaletteDialog';
 import { AxesDialog } from './components/AxesDialog';
 import { ScaleNudge } from './components/ScaleNudge';
 import { IdentifyDialog } from './components/IdentifyDialog';
 import { CatalogDialog } from './components/CatalogDialog';
 import { AntiOcrShield } from './components/AntiOcr';
-import { Pose3DView } from './components/Pose3DView';
-import { DenseProfileCard } from './components/DenseProfileCard';
 import { KeyScanner } from './components/KeyScanner';
-import { KeyKindBadge, type KeyKindInfo, keyKindOf } from './components/KeyKindBadge';
 import { ScanLog } from './components/ScanLog';
 import { ModelDashboard } from './components/ModelDashboard';
 import InsightsIcon from '@mui/icons-material/Insights';
-import { ScanForm, type ScanAnswers } from './components/ScanForm';
 import { DepthsDialog } from './components/DepthsDialog';
-import QuizIcon from '@mui/icons-material/Quiz';
 import { MobileBar } from './components/MobileBar';
 import {
   EMPTY_CALIBRATION,
   type Annotation,
   type Axes,
-  type Bitting,
   type Palette,
   type Calibration,
-  type DenseProfile,
   type IdentifyResult,
   type KeyFrame,
   type LoadedImage,
@@ -102,6 +87,7 @@ import {
 
 const INITIAL_INFO = 'Ouvrez une photo. Molette : zoom ; glisser : déplacer ; double-clic : ajuster.';
 const INITIAL_RESULTS = 'Contrôle de qualité photographique uniquement. Aucun code de taillage n’est calculé.';
+const NO_GUIDES = { dent: null as number | null, plat: null as number | null };
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export default function App() {
@@ -124,18 +110,10 @@ export default function App() {
   const [info, setInfo] = useState(INITIAL_INFO);
   const [results, setResults] = useState(INITIAL_RESULTS);
   const [selected, setSelected] = useState<Set<number>>(new Set());
-  const [snapToEdge, setSnapToEdge] = useState(true);
   const [showCutout, setShowCutout] = useState(false);
   const [cutout, setCutout] = useState<ImageBitmap | null>(null);
-  // Profil dense (repères du cran de butée à la pointe, creux et statistiques), recalculé avec les axes.
-  const [dense, setDense] = useState<DenseProfile | null>(null);
-  /** Repères « dent la plus haute » / « côté plat » : incrémenté par le bouton pour recalculer le profil dense. */
-  const [guidesRedo, setGuidesRedo] = useState(0);
-  const [showDense, setShowDense] = useState(true);
-  // Repères des creux tracés automatiquement (un par creux du profil dense) ; ceux tracés à la main sont gardés.
-  const [autoCreux, setAutoCreux] = useState(true);
-  // Repères automatiques reconnus par leur haut (fond du creux) : ils survivent aux recalages des axes.
-  const autoTops = useRef<Set<string>>(new Set());
+  // Repères « dent la plus haute » / « côté plat » posés À LA MAIN : hauteurs (px) le long de l'axe Y depuis l'origine.
+  const [guideY, setGuideY] = useState<{ dent: number | null; plat: number | null }>(NO_GUIDES);
   // Autre face (recto / verso) affichée en même temps, même zoom.
   const [otherBitmap, setOtherBitmap] = useState<ImageBitmap | null>(null);
   const [axes, setAxes] = useState<Axes | null>(null);
@@ -149,10 +127,7 @@ export default function App() {
   const [bladeLengthMm, setBladeLengthMm] = useState<number | null>(null);
   // Échelle posée par l'utilisateur (cran de butée → pointe), en attente de la longueur de lame saisie.
   const [scaleFrame, setScaleFrame] = useState<KeyFrame | null>(null);
-  // Code de taille (profondeur de chaque coupe) et pas de profondeur du fabricant (catalogue ou saisi).
-  const [bitting, setBitting] = useState<Bitting | null>(null);
-  const [bittingBusy, setBittingBusy] = useState(false);
-  const [bittingError, setBittingError] = useState<string | null>(null);
+  // Pas de profondeur du fabricant (catalogue ou saisi).
   const [depthStep, setDepthStep] = useState<{ mm: number | null; fromCatalog: boolean }>({ mm: null, fromCatalog: false });
   const [identifyOpen, setIdentifyOpen] = useState(false);
   // Catalogues d'ébauches (extension navigateur) : référence / marque lues à l'identification.
@@ -160,7 +135,6 @@ export default function App() {
   const [lastRef, setLastRef] = useState<{ reference?: string; brand?: string }>({});
   /** Tolérance (mm) de la comparaison des profondeurs recto / verso. */
   const [faceTolMm, setFaceTolMm] = useState(0.1);
-  const [show3d, setShow3d] = useState(true);
   // Recto / verso : chaque face garde sa photo, sa calibration, ses repères et ses axes X,Y.
   const [faces, setFaces] = useState<Record<Face, FaceSnap> | null>(null);
   const [face, setFace] = useState<Face>('recto');
@@ -184,9 +158,6 @@ export default function App() {
   const [scanLogOpen, setScanLogOpen] = useState(false);
   const [depthsOpen, setDepthsOpen] = useState(false);
   const [dashboardOpen, setDashboardOpen] = useState(false);
-  // Questionnaire après chaque scan (une fois par photo, à l'apparition du type de clé) ; « Plus tard » le referme.
-  const [formOpen, setFormOpen] = useState(false);
-  const formAsked = useRef(new Set<string>());
   const [tab, setTab] = useState(0);
   const theme = useTheme();
   const mobile = useMediaQuery(theme.breakpoints.down('md'));
@@ -215,293 +186,81 @@ export default function App() {
     setAnnotations((prev) => (prev.length ? prev.map((a) => bottomOnXAxis(a, axes.frame)) : prev));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [yKey]);
-
-  // Profil dense : dès que les axes X,Y (cran de butée → pointe) existent ou changent, à l'échelle de l'image.
-  const denseKey = axes ? [axes.frame.origin[0], axes.frame.origin[1], axes.frame.u[0], axes.frame.u[1], axes.frame.xMax, axes.unit ?? 'mm', axes.mmPerPx, axes.mmPerPxY ?? '', String(guidesRedo)].join(',') : '';
-  useEffect(() => {
-    setDense(null);
-    if (!image || !axes || !(axes.frame.xMax > 10)) return;
-    let cancelled = false;
-    const mm = axes.unit === 'mm' ? axes.mmPerPx : null;
-    api
-      .denseProfile(image.id, {
-        origin: axes.frame.origin,
-        u: axes.frame.u,
-        n: axes.frame.n,
-        lengthPx: axes.frame.xMax,
-        mmPerPx: mm,
-        mmPerPxY: mm ? (axes.mmPerPxY ?? mm) : null,
-      })
-      .then((d) => !cancelled && setDense(d))
-      .catch((e) => !cancelled && setInfo(`Profil dense : ${errorText(e)}`));
-    return () => {
-      cancelled = true;
-    };
-  }, [image?.id, image?.version, denseKey]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Repères des creux tracés automatiquement : à chaque profil dense, un repère par creux, du bas de la clé (découpage)
-  // au fond du creux, parallèle à Y. Les anciens repères automatiques sont remplacés, les repères manuels restent.
-  useEffect(() => {
-    const key = (p: Point) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`;
-    const prevTops = autoTops.current;
-    const isAuto = (a: Annotation) => prevTops.has(key(a[0])) || prevTops.has(key(a[1]));
-    const next: Annotation[] =
-      autoCreux && dense
-        ? dense.creux.map((c) => {
-            const f = axes?.frame;
-            const l = dense.lines.reduce((best, x) => (Math.abs(x.x - c.xBottomPx) < Math.abs(best.x - c.xBottomPx) ? x : best), dense.lines[0]);
-            // Placement affiné : le haut du repère reste exactement au fond du creux détecté ; la base
-            // est projetée dessous puis posée sur l'axe X (repère droit, parallèle à Y, d'un bord à l'autre).
-            const droit = alongY(c.bottom, l.base, yDir(f));
-            return (f ? bottomOnXAxis(droit, f) : droit) as Annotation;
-          })
-        : [];
-    autoTops.current = new Set(next.map((a) => key(a[1])));
-    if (!prevTops.size && !next.length) return;
-    // Anciens repères automatiques remplacés (en tête), repères manuels gardés.
-    setAnnotations((prev) => [...next, ...prev.filter((a) => !isAuto(a))]);
-    setMarkerMm([]);
-    if (next.length) setInfo(`${next.length} repère${next.length > 1 ? 's' : ''} de creux tracé${next.length > 1 ? 's' : ''} automatiquement (un par creux, du bas de la clé au fond du creux).`);
-  }, [dense, autoCreux]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Repère « 0 · Butée » : sur l'origine de l'échelle (X = 0, cran de butée), de l'axe X au haut de la clé mesuré par le
-  // profil dense au cran ; il est donc aligné avec l'axe Y de l'échelle et avec le premier repère du profil.
-  // Clé taillée ou ébauche (au moins 2 creux ?) : affichée sur la photo, enregistrée dans cleservia (perceptron « taille »).
-  const [keyKind, setKeyKind] = useState<KeyKindInfo | null>(null);
-  useEffect(() => {
-    if (!image || !dense) return setKeyKind(null);
-    const local = keyKindOf(dense);
-    setKeyKind(local);
-    let cancelled = false;
-    const s = dense.stats;
-    api
-      .keyKind(image, {
-        creux: s.count,
-        depthMax: s.depthMax,
-        depthStd: s.depthStd,
-        nominal: s.nominal,
-        removedPercent: s.removedPercent,
-        // Infos accompagnant le scan dans cleservia (journal des scans).
-        info: {
-          fileName: image.fileName,
-          source: image.fileName.startsWith('scan-cle-') ? 'scan' : 'import',
-          unite: s.unit,
-          hauteurLame: s.nominal,
-          profondeurMoyenne: s.depthMean,
-          profondeurMax: s.depthMax,
-          largeurMoyenne: s.widthMean,
-          espacementMoyen: s.spacingMean,
-          surfaceRetireePct: s.removedPercent,
-          reperes: dense.lines.length,
-          miroir: !!image.place?.flip,
-          angleDeg: Math.round(((image.place?.angle ?? 0) * 180) / Math.PI),
-        },
-      })
-      .then((r) => !cancelled && setKeyKind({ ...local, confidence: r.confidence }))
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [dense]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Dépend seulement de « type connu » (pas de l'objet keyKind) : la mise à jour du pourcentage du modèle, qui arrive
-  // avant 1,5 s, n'annule plus la minuterie. La photo n'est marquée « questionnée » qu'à l'ouverture du pop-up.
-  const kindReady = !!keyKind;
-  useEffect(() => {
-    if (!image || !kindReady || formAsked.current.has(image.id)) return;
-    const id = image.id;
-    const t = window.setTimeout(() => {
-      formAsked.current.add(id);
-      setFormOpen(true);
-    }, 1500);
-    return () => window.clearTimeout(t);
-  }, [image?.id, kindReady]); // eslint-disable-line react-hooks/exhaustive-deps
-  /**
-   * Mesures du scan pour la base des références : longueur butée → pointe et largeur plat → dent (px, mm si l'échelle
-   * est connue), profil de l'ébauche (hauteur du bord des dents ÷ hauteur nominale) et creux détectés.
-   */
-  const refMesures = (a?: ScanAnswers): api.RefMesures | null => {
-    if (!axes || !dense?.lines.length) return null;
-    const f = axes.frame;
-    const n = yDir(f);
-    const g = teethAndFlatGuides(f, dense.lines, null);
-    const hOf = (p?: Point) => (p ? (p[0] - f.origin[0]) * n[0] + (p[1] - f.origin[1]) * n[1] : null);
-    const ht = hOf(g[0]?.seg[0]), hp = hOf(g[1]?.seg[0]);
-    const hs = dense.lines.map((l) => l.heightPx).filter((h) => h > 0).sort((x, y) => x - y);
-    const nominalPx = hs[Math.floor((hs.length - 1) * 0.95)] || 0;
-    const type = a?.cleTypeReel === 'taillee' || a?.cleTypeReel === 'ebauche' ? a.cleTypeReel : (keyKind?.kind ?? null);
-    return {
-      longueurPx: f.lengthPx,
-      largeurPx: ht !== null && hp !== null ? Math.abs(ht - hp) : null,
-      profil: nominalPx > 0 ? dense.lines.map((l) => Math.round((l.heightPx / nominalPx) * 1000) / 1000) : null,
-      cleType: type,
-      creuxDetectes: a?.creuxReel ?? keyKind?.creux ?? dense.stats.count,
-      mmPerPx: axes.unit === 'mm' ? axes.mmPerPx : null,
-    };
-  };
-  // Reconnaissance de l'ébauche dans la base des références dès que le questionnaire s'ouvre (pré-remplit la fiche).
-  const [refSuggest, setRefSuggest] = useState<{ matches: api.RefMatch[]; recognized: api.RefMatch | null } | null>(null);
-  /**
-   * Échelles posées par les cotes de la référence : X = longueur butée → pointe (mm) ÷ longueur mesurée (px),
-   * Y = largeur plat → dent (mm) ÷ largeur mesurée (px), sinon l'échelle X. Le profil dense est alors recalculé en mm.
-   */
-  const [refScale, setRefScale] = useState<{ imageId: string; libelle: string } | null>(null);
-  const applyRefScale = (f: { libelle: string; longueurMm: number | null; largeurMm: number | null }) => {
-    const m = refMesures();
-    if (!image || !axes || !f.longueurMm || !m?.longueurPx) return false;
-    const mmPerPx = f.longueurMm / m.longueurPx;
-    const mmPerPxY = f.largeurMm && m.largeurPx ? f.largeurMm / m.largeurPx : mmPerPx;
-    setAxes({ ...axes, unit: 'mm', mmPerPx, mmPerPxY, keyLengthMm: f.longueurMm, stepMm: 1, pose: null, fromMarkers: undefined });
-    setRefScale({ imageId: image.id, libelle: f.libelle });
-    return true;
-  };
-  /**
-   * Profondeur de chaque repère de creux en mm : hauteur du côté plat de la clé jusqu'au point le plus bas du creux
-   * (le long de Y), et non plus depuis la dent la plus haute. Conversion px → mm enregistrée selon l'échelle
-   * donnée par l'utilisateur, résultat arrondi au dixième de mm. null sans échelle en mm.
-   */
-  const markerDepths = useMemo(() => {
-    if (!axes || axes.unit === 'px' || !dense?.lines.length) return null;
-    const gp = teethAndFlatGuides(axes.frame, dense.lines, null)[1];
-    if (!gp) return null;
-    const n = yDir(axes.frame);
-    // Côté plat de la clé (repère vert « Côté plat ») : hauteur Y du plat, point de départ de la profondeur.
-    const flatPx = Math.abs((gp.seg[0][0] - axes.frame.origin[0]) * n[0] + (gp.seg[0][1] - axes.frame.origin[1]) * n[1]);
-    // Conversion enregistrée entre px (échelle image) et mm, selon l'échelle donnée par l'utilisateur (Y = hauteur).
-    const mmPerPxY = axes.mmPerPxY ?? axes.mmPerPx;
-    const flatMm = flatPx * mmPerPxY;
-    return annotations.map((a) => {
-      const h = depthMm(a, axes);
-      return h === null ? null : Math.round(Math.max(0, h - flatMm) * 10) / 10;
-    });
-  }, [axes, dense, annotations]);
-  const markerDepthsRef = useRef<Array<number | null> | null>(null);
-  markerDepthsRef.current = markerDepths;
-  /**
-   * Cotes saisies dans le questionnaire : X = longueur butée → pointe ÷ longueur mesurée (px), Y = largeur plat → dent
-   * ÷ largeur mesurée (px). Une seule cote : elle fixe les deux axes. Les profondeurs des repères passent en mm.
-   */
-  const calibrateFromForm = (d: { libelle: string; longueurMm: number | null; largeurMm: number | null }) => {
-    const m = refMesures();
-    if (!image || !axes || !m) return setInfo('Calibrage impossible : la clé (butée, pointe, profil) n’est pas encore détectée.');
-    const x = d.longueurMm && m.longueurPx ? d.longueurMm / m.longueurPx : null;
-    const y = d.largeurMm && m.largeurPx ? d.largeurMm / m.largeurPx : null;
-    const mmPerPx = x ?? y;
-    if (!mmPerPx) return;
-    setAxes({ ...axes, unit: 'mm', mmPerPx, mmPerPxY: y ?? mmPerPx, keyLengthMm: Math.round(axes.frame.lengthPx * mmPerPx * 100) / 100, stepMm: 1, pose: null, fromMarkers: undefined });
-    setRefScale({ imageId: image.id, libelle: d.libelle || 'cotes du questionnaire' });
-  };
-  /**
-   * Distance réelle saisie dans le résultat des repères : X = butée → pointe, Y = côté plat → dent la plus haute.
-   * Seule l'échelle de l'axe saisi change (mm/px) ; aucun point n'est déplacé. L'autre axe garde son échelle
-   * (ou prend la même tant qu'aucune échelle en mm n'existe).
-   */
-  const setRealDim = (axis: 'x' | 'y', mm: number) => {
-    const m = refMesures();
-    if (!image || !axes || !m) return setInfo('Échelle impossible : la clé (butée, pointe, profil) n’est pas encore détectée.');
-    const px = axis === 'x' ? m.longueurPx : m.largeurPx;
-    if (!px) return setInfo(axis === 'x' ? 'Butée → pointe non détectée.' : 'Côté plat → dent la plus haute non détecté.');
-    const k = mm / px;
-    const isMm = axes.unit === 'mm';
-    const mmPerPx = axis === 'x' ? k : isMm ? axes.mmPerPx : k;
-    const mmPerPxY = axis === 'y' ? k : isMm ? (axes.mmPerPxY ?? axes.mmPerPx) : k;
-    setAxes({ ...axes, unit: 'mm', mmPerPx, mmPerPxY, keyLengthMm: Math.round(axes.frame.lengthPx * mmPerPx * 1000) / 1000, stepMm: 1, pose: null, fromMarkers: undefined });
-    setRefScale({ imageId: image.id, libelle: 'distances saisies (repères)' });
-  };
-  // Reconnaissance de l'ébauche dès le premier profil dense de chaque photo : la référence reconnue pose les échelles.
-  const refMatched = useRef(new Set<string>());
-  useEffect(() => {
-    const m = refMesures();
-    if (!image || !m || refMatched.current.has(image.id)) return;
-    refMatched.current.add(image.id);
-    setRefSuggest(null);
-    const id = image.id;
-    api
-      .matchReference(image, m)
-      .then((r) => {
-        if (image?.id !== id) return;
-        setRefSuggest(r);
-        if (r.recognized && axes?.unit !== 'mm') applyRefScale(r.recognized);
-      })
-      .catch(() => undefined);
-  }, [image?.id, !!dense]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Profondeur de chaque repère de creux en mm (mêmes valeurs que sur la photo et dans le tableau), dès l'échelle posée.
-  useEffect(() => {
-    if (!image || !dense || refScale?.imageId !== image.id || dense.stats.unit !== 'mm' || !markerDepths?.length) return;
-    const f = (v: number | null) => (v === null ? '?' : v.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
-    const list = markerDepths.map((v, i) => `${i + 1} : ${f(v)} mm`).join(' · ');
-    setInfo(`Échelle calibrée (${refScale.libelle}). Profondeur des repères — ${list}.`);
-  }, [markerDepths, refScale]); // eslint-disable-line react-hooks/exhaustive-deps
-  const submitScanForm = async (a: ScanAnswers) => {
-    if (!image) return;
-    const s = dense?.stats;
-    const msgs: string[] = [];
-    try {
-      const r = await api.sendScanForm(image, a, s ? { creux: s.count, depthMax: s.depthMax, depthStd: s.depthStd, nominal: s.nominal, removedPercent: s.removedPercent } : undefined);
-      msgs.push(`Merci, questionnaire enregistré dans cleservia : ${r.effets.join(' ; ')}.`);
-    } catch (e) {
-      msgs.push(`Questionnaire non enregistré : ${errorText(e)}.`);
-    }
-    // Référence saisie : fiche (cotes, creux) dans references_cles et profil de cette clé dans reference_profils.
-    if (a.reference) {
-      try {
-        const m = refMesures(a) ?? { longueurPx: null, largeurPx: null, profil: null, cleType: null, creuxDetectes: a.creuxReel ?? null, mmPerPx: null };
-        const r = await api.addReference(image, { ...m, reference: a.reference.libelle, longueurMm: a.reference.longueurMm, largeurMm: a.reference.largeurMm, creux: a.reference.creux });
-        setLastRef((p) => ({ ...p, reference: r.libelle }));
-        msgs.push(`Référence : ${r.effets.join(' ; ')}.`);
-        // Cotes saisies (ou celles de la fiche reconnue) : échelles X et Y posées, profondeurs des creux en mm.
-        const fiche = refSuggest?.matches.find((x) => x.libelle.toUpperCase() === r.libelle.toUpperCase());
-        const cotes = { libelle: r.libelle, longueurMm: a.reference.longueurMm ?? fiche?.longueurMm ?? null, largeurMm: a.reference.largeurMm ?? fiche?.largeurMm ?? null };
-        if (applyRefScale(cotes)) msgs.push('Échelles posées avec les cotes de la référence.');
-      } catch (e) {
-        msgs.push(`Référence non enregistrée : ${errorText(e)}.`);
-      }
-    }
-    setFormOpen(false);
-    setInfo(msgs.join(' '));
-  };
-  // Placement de chaque scan (butée, pointe, axes, repères « dent la plus haute » / « côté plat », creux) → cleservia.
-  useEffect(() => {
-    if (!image || !axes || !dense?.lines.length) return;
+  // Repères « dent la plus haute » / « côté plat » posés à la main : lignes parallèles à l'axe X,
+  // de l'origine (X = 0) à la pointe (X = xMax), à la hauteur (px le long de Y) cliquée par l'utilisateur.
+  const guides = useMemo(() => {
+    if (!axes || (guideY.dent == null && guideY.plat == null)) return null;
     const f = axes.frame;
     const lu = Math.hypot(f.u[0], f.u[1]) || 1;
     const u: Point = [f.u[0] / lu, f.u[1] / lu];
     const n = yDir(f);
-    const g = teethAndFlatGuides(f, dense.lines, null);
-    const hOf = (p?: Point) => (p ? (p[0] - f.origin[0]) * n[0] + (p[1] - f.origin[1]) * n[1] : null);
-    const t = window.setTimeout(() => {
-      api
-        .sendPlacement(image, {
-          butee: f.origin,
-          pointe: [f.origin[0] + f.lengthPx * u[0], f.origin[1] + f.lengthPx * u[1]],
-          origine: f.origin,
-          u,
-          n,
-          longueurPx: f.lengthPx,
-          angleDeg: Math.round(((image.place?.angle ?? 0) * 180) / Math.PI),
-          miroir: !!image.place?.flip,
-          hauteurDentsPx: hOf(g[0]?.seg[0]),
-          cotePlatPx: hOf(g[1]?.seg[0]),
-          creux: dense.creux.map((c) => ({ x: c.xBottomPx, profondeur: c.depthPx })),
-          reperes: dense.lines.length,
-          // Mesures complètes du scan (enregistrées à chaque recalcul : en px, puis en mm dès que l'échelle est posée).
-          mesures: {
-            fichier: image.fileName ?? null,
-            unite: dense.stats.unit,
-            mmPerPx: axes.unit === 'mm' ? axes.mmPerPx : null,
-            mmPerPxY: axes.unit === 'mm' ? (axes.mmPerPxY ?? axes.mmPerPx) : null,
-            reference: refScale?.imageId === image.id ? refScale.libelle : (lastRef.reference ?? null),
-            cleType: keyKind?.kind ?? null,
-            stats: dense.stats,
-            creux: dense.creux.map((c) => ({ n: c.index, xPx: c.xBottomPx, profondeurPx: c.depthPx, largeurPx: c.widthPx, xMm: c.xMm, profondeurMm: c.depthMm, largeurMm: c.widthMm })),
-            // Profondeur des repères (dent la plus haute → bas du repère), celle affichée sur la photo.
-            profondeursReperesMm: markerDepthsRef.current,
-          },
-        })
-        .catch(() => undefined);
-    }, 800);
-    return () => window.clearTimeout(t);
-  }, [dense]); // eslint-disable-line react-hooks/exhaustive-deps
-  const buteeFromDense = dense?.lines.length && dense.lines[0].x < 1 ? dense.lines[0].heightPx : undefined;
+    const at = (y: number): [Point, Point] => {
+      const x0 = Math.max(f.xMin, 0);
+      const x1 = f.xMax;
+      return [
+        [f.origin[0] + x0 * u[0] + y * n[0], f.origin[1] + x0 * u[1] + y * n[1]],
+        [f.origin[0] + x1 * u[0] + y * n[0], f.origin[1] + x1 * u[1] + y * n[1]],
+      ];
+    };
+    const mmY = axes.unit === 'mm' ? axes.mmPerPxY ?? axes.mmPerPx : null;
+    const fmt = (px: number) => (mmY && mmY > 0 ? `${(Math.round(px * mmY * 100) / 100).toFixed(2)} mm` : `${Math.round(px)} px`);
+    const out: Guide[] = [];
+    if (guideY.dent != null && guideY.plat != null)
+      out.push({ seg: at(guideY.dent), label: `Dent la plus haute · ${fmt(guideY.dent - guideY.plat)}` });
+    if (guideY.plat != null) out.push({ seg: at(guideY.plat), label: 'Côté plat · 0' });
+    return out;
+  }, [axes, guideY]);
+
+  // Distances mesurées sur la photo (px) à partir des éléments posés à la main :
+  // X = cran de butée → pointe (axes), Y = côté plat → dent la plus haute (repères posés).
+  const measuredPx = useMemo(() => {
+    if (!axes) return null;
+    return {
+      longueurPx: axes.frame.lengthPx,
+      largeurPx: guideY.dent != null && guideY.plat != null ? Math.abs(guideY.dent - guideY.plat) : null,
+    };
+  }, [axes, guideY]);
+
+  /**
+   * Profondeur de chaque repère en mm : hauteur du CÔTÉ PLAT posé à la main jusqu'au point le plus bas du
+   * repère (le long de Y), selon l'échelle donnée par l'utilisateur, arrondie au dixième de mm.
+   * null sans échelle en mm ou tant que le repère « Côté plat » n'est pas posé.
+   */
+  const markerDepths = useMemo(() => {
+    if (!axes || axes.unit === 'px' || guideY.plat == null) return null;
+    const mmPerPxY = axes.mmPerPxY ?? axes.mmPerPx;
+    const flatMm = guideY.plat * mmPerPxY;
+    return annotations.map((a) => {
+      const h = depthMm(a, axes);
+      return h === null ? null : Math.round(Math.max(0, h - flatMm) * 10) / 10;
+    });
+  }, [axes, guideY.plat, annotations]);
+
+  /**
+   * Distance réelle saisie dans le résultat des repères : X = butée → pointe, Y = côté plat → dent la plus haute.
+   * Seule l'échelle de l'axe saisi change (mm/px) ; aucun point n'est déplacé.
+   */
+  const setRealDim = (axis: 'x' | 'y', mm: number) => {
+    if (!image || !axes) return setInfo('Échelle impossible : posez d’abord les axes X,Y (cran de butée → pointe).');
+    const px = axis === 'x' ? axes.frame.lengthPx : measuredPx?.largeurPx ?? null;
+    if (!px) return setInfo(axis === 'x' ? 'Cran de butée → pointe non posé.' : 'Repères « côté plat » et « dent la plus haute » non posés.');
+    const k = mm / px;
+    const isMm = axes.unit === 'mm';
+    const mmPerPx = axis === 'x' ? k : isMm ? axes.mmPerPx : k;
+    const mmPerPxY = axis === 'y' ? k : isMm ? (axes.mmPerPxY ?? axes.mmPerPx) : k;
+    setAxes({
+      ...axes,
+      unit: 'mm',
+      mmPerPx,
+      mmPerPxY,
+      keyLengthMm: Math.round(axes.frame.lengthPx * mmPerPx * 1000) / 1000,
+      stepMm: 1,
+      pose: null,
+      fromMarkers: undefined,
+    });
+    setInfo(`Échelle ${axis === 'x' ? 'X (butée → pointe)' : 'Y (côté plat → dent la plus haute)'} posée à la main : ${mm.toLocaleString('fr-FR')} mm.`);
+  };
+
 
   // Clé détourée (fond transparent), chargée à la demande.
   useEffect(() => {
@@ -567,18 +326,6 @@ export default function App() {
     if (img) viewStore.set(fitPlaced(img, canvasSize.current.w, canvasSize.current.h));
   };
 
-  const runAnalyze = async (img: LoadedImage | null, cal: Calibration, nAnnotations: number) => {
-    if (!img) return null;
-    try {
-      const r = await api.analyzeImage(img.id, cal, nAnnotations, img.fileName);
-      setResults(r.lines.join('\n'));
-      return r;
-    } catch (e) {
-      setInfo(errorText(e));
-      return null;
-    }
-  };
-
   const withBusy = async (fn: () => Promise<void>) => {
     setBusy(true);
     try {
@@ -594,41 +341,40 @@ export default function App() {
   const openPhotos = () => photoInput.current?.click();
 
   /**
-   * Envoi de la photo, puis placement d'AFFICHAGE : rotation pour mettre les dents au nord, centrée sur la clé.
-   * La photo n'est ni tournée, ni recadrée, ni redimensionnée : elle reste complète et à sa taille d'origine.
+   * Envoi de la photo, sans AUCUN traitement automatique : pas de détection de la clé, pas de placement,
+   * pas de détourage forcé. La photo est affichée telle quelle, centrée ; tout se pose ensuite à la main.
    */
-  const uploadAligned = async (file: File): Promise<{ img: LoadedImage; angle: number | null }> => {
-    // Photo réduite et recompressée dans le navigateur avant l'envoi (souvent ×5 à ×10 plus légère).
-    const uploaded = await api.uploadImage(await shrinkPhoto(file), file.name);
-    const img: LoadedImage = { ...uploaded, fileName: file.name };
-    try {
-      const kf = await api.keyFrame(img);
-      // Clé toujours placée comme sur le modèle du scan : TÊTE À GAUCHE, DENTS EN HAUT, sans que l'utilisateur la place.
-      // n (vers les entailles) pointe vers le haut de l'écran ; si la pointe tombe alors à gauche, la photo est
-      // affichée en miroir (une rotation seule ne peut pas changer ce sens). La photo elle-même n'est pas modifiée.
-      const ends = await api.autoKeyEnds(img).catch(() => null);
-      const angleFor = (flip: boolean) => {
-        const nx = flip ? -kf.n[0] : kf.n[0];
-        return -Math.PI / 2 - Math.atan2(kf.n[1], nx);
-      };
-      let flip = false;
-      let angle = angleFor(false);
-      if (ends) {
-        const d: Point = [ends.tip[0] - ends.butee[0], ends.tip[1] - ends.butee[1]];
-        // X écran de la direction tête → pointe : doit être positif (pointe à droite).
-        if (Math.cos(angle) * d[0] - Math.sin(angle) * d[1] < 0) {
-          flip = true;
-          angle = angleFor(true);
-        }
+  const openPhoto = (file: File) =>
+    withBusy(async () => {
+      let uploaded: LoadedImage;
+      try {
+        // Photo réduite et recompressée dans le navigateur avant l'envoi (souvent ×5 à ×10 plus légère).
+        uploaded = { ...(await api.uploadImage(await shrinkPhoto(file), file.name)), fileName: file.name };
+      } catch (e) {
+        alert(errorText(e) || 'Image illisible');
+        return;
       }
-      const mx = (kf.xMin + kf.xMax) / 2, my = (kf.yMin + kf.yMax) / 2;
-      const center: Point = [kf.origin[0] + mx * kf.u[0] + my * kf.n[0], kf.origin[1] + mx * kf.u[1] + my * kf.n[1]];
-      const deg = Math.round(((((angle * 180) / Math.PI) % 360) + 540) % 360 - 180);
-      return { img: { ...img, place: { angle, scale: 1, center, flip } }, angle: deg };
-    } catch {
-      return { img, angle: null };
-    }
-  };
+      setShowOriginal(false);
+      setShowCutout(false);
+      setBrightness(0);
+      setContrast(1);
+      setImage(uploaded);
+      setCalib(EMPTY_CALIBRATION);
+      setAnnotations([]);
+      setMarkerMm([]);
+      setSelected(new Set());
+      setMode('pan');
+      setAnnotationStart(null);
+      setResults('');
+      setAxes(null);
+      setScaleFrame(null);
+      setGuideY(NO_GUIDES);
+      setFaces(null);
+      fit(uploaded);
+      setInfo(
+        `${file.name} — photo ouverte. Posez les éléments à la main : « X,Y » (cran de butée → pointe), « Butée », « Pointe », « Dent la plus haute », « Côté plat », puis « Échelle (mm) » pour les mesures.`,
+      );
+    });
 
   /** Photo prise par le scanner : une seule photo de la clé, analysée seule. */
   const onScan = (file: File) => {
@@ -641,50 +387,6 @@ export default function App() {
     cameraInput.current?.click();
   };
 
-  const openPhoto = (file: File) =>
-    withBusy(async () => {
-      let uploaded;
-      let angle: number | null = null;
-      try {
-        const a = await uploadAligned(file);
-        uploaded = a.img;
-        angle = a.angle;
-      } catch (e) {
-        alert(errorText(e) || 'Image illisible');
-        return;
-      }
-      const img = { ...uploaded, fileName: file.name };
-      setShowOriginal(false);
-      // Fond retiré automatiquement à l'ouverture : la clé détourée est affichée d'office.
-      setShowCutout(true);
-      setBrightness(0);
-      setContrast(1);
-      setImage(img);
-      setCalib(EMPTY_CALIBRATION);
-      setAnnotations([]);
-      setMarkerMm([]);
-      setSelected(new Set());
-      setMode('pan');
-      setAnnotationStart(null);
-      setResults('');
-      setAxes(null);
-      setFaces(null);
-      fit(img);
-      setInfo(`${file.name} — photo complète${angle === null ? '' : `, clé affichée comme au scan : tête à gauche, dents en haut (tournée de ${angle}°${img.place?.flip ? ', en miroir' : ''})`}.`);
-      // Cran de butée et pointe placés automatiquement dès l'envoi (repère de la clé en pixels si impossible).
-      await autoPlaceEnds(img);
-      await runAnalyze(img, EMPTY_CALIBRATION, 0);
-    });
-
-  /** Repère X,Y dans le plan de l'image, gradué en pixels (pas d'échelle) : posé dès l'ouverture d'une photo. */
-  const pixelAxes = async (img: LoadedImage): Promise<Axes | null> => {
-    try {
-      return await pxAxesOf(toHeadBottom(await api.keyFrame(img)), img);
-    } catch {
-      return null;
-    }
-  };
-
   /** Charge une face (photo + calibration + repères + axes) dans la visionneuse. */
   const loadFace = async (snap: FaceSnap, keepView = false) => {
     setImage(snap.image);
@@ -692,45 +394,41 @@ export default function App() {
     setAnnotations(snap.annotations);
     setMarkerMm(snap.markerMm ?? []);
     setAxes(snap.axes);
+    setGuideY(snap.guideY ?? NO_GUIDES);
     setSelected(new Set());
     setMode('pan');
     setAnnotationStart(null);
     // Recto et verso à la même échelle : le zoom reste fixe quand on change de face.
     if (!keepView) fit(snap.image);
-    await runAnalyze(snap.image, snap.calib, snap.annotations.length);
   };
 
   /** Bascule recto ↔ verso en conservant l'état de la face quittée. */
   const switchFace = (target: Face) => {
     if (!faces || !image || target === face) return;
-    const saved = { ...faces, [face]: { image, calib, annotations, axes, markerMm } };
+    const saved = { ...faces, [face]: { image, calib, annotations, axes, markerMm, guideY } };
     setFaces(saved);
     setFace(target);
     void withBusy(() => loadFace(saved[target], true));
   };
 
   /**
-   * Résultat de l'identification : recto et verso ouverts, repère X,Y posé automatiquement sur les deux
-   * faces avec l'échelle du catalogue. Ébauche introuvable (found = false) : saisie manuelle de l'échelle.
+   * Résultat de l'identification : recto et verso ouverts, sans aucun placement automatique.
+   * Les axes, la butée, la pointe et les repères se posent à la main sur chaque face ;
+   * les cotes du catalogue (si trouvées) pré-remplissent la fenêtre « Échelle (mm) ».
    */
   const applyIdentification = (res: IdentifyResult, recto: File, verso: File) =>
     withBusy(async () => {
       setIdentifyOpen(false);
-      // Même placement que pour une photo ouverte : cran de butée et pointe automatiques, échelle alignée sur l'image et
-      // collée au bas de la tête ; l'échelle en mm du catalogue (si trouvée) est posée sur ces mêmes axes.
-      const snap = async (f: Face, file: File): Promise<FaceSnap> => {
-        const r = res.faces[f];
-        const mm = r.scale?.mmPerPx;
-        const image = { ...r.image, fileName: file.name };
-        const base = await autoAxes(image);
-        const axes: Axes | null =
-          base && res.found && mm
-            ? { ...base, unit: 'mm', mmPerPx: mm, keyLengthMm: Math.round(base.frame.lengthPx * mm * 10) / 10, stepMm: 1, pose: r.pose }
-            : base;
-        return { image, calib: EMPTY_CALIBRATION, annotations: [], axes };
-      };
-      const both = { recto: await snap('recto', recto), verso: await snap('verso', verso) };
+      const snap = (f: Face, file: File): FaceSnap => ({
+        image: { ...res.faces[f].image, fileName: file.name },
+        calib: EMPTY_CALIBRATION,
+        annotations: [],
+        axes: null,
+        guideY: NO_GUIDES,
+      });
+      const both = { recto: snap('recto', recto), verso: snap('verso', verso) };
       setShowOriginal(false);
+      setShowCutout(false);
       setBrightness(0);
       setContrast(1);
       setFaces(both);
@@ -742,21 +440,11 @@ export default function App() {
       const id = res.identification;
       setLastRef({ reference: res.catalog?.reference ?? id.references[0], brand: id.brand ?? id.fabricants[0] });
       const name = id.name ? `Clé ${id.brand ? id.brand + ' ' : ''}${id.name}` : 'Clé non identifiée';
-      const rec = res.recognition;
-      const recTxt = rec?.learned
-        ? ` Ébauche ${rec.learned.reference} apprise par la base locale (${rec.learned.samples} signature${rec.learned.samples > 1 ? 's' : ''}).`
-        : rec?.recognized
-          ? ` Base locale : ${rec.recognized.reference} (ressemblance ${rec.recognized.score} %).`
-          : '';
-      setInfo(`${name} — ${res.message}${recTxt}`);
-      if (!res.found) {
-        // Ébauche introuvable en API et en recherche DOM : l'utilisateur saisit l'échelle (appliquée aux deux faces).
-        setLastAxesInput((prev) => ({ ...prev, keyLengthMm: null }));
-        startScale();
-      }
+      setInfo(
+        `${name} — ${res.message}. Posez les éléments à la main sur chaque face : « X,Y » (cran de butée → pointe), « Butée », « Pointe », « Dent la plus haute », « Côté plat », puis « Échelle (mm) »${res.catalog?.dimensions.bladeLengthMm ? ` (longueur de lame du catalogue : ${res.catalog.dimensions.bladeLengthMm.toLocaleString('fr-FR')} mm)` : ''}.`,
+      );
     });
 
-  /** Reconnaissance de l'ébauche par la base locale (signatures apprises), sans API. */
   // Avis sur le retrait de l'ombre : enregistré dans cleservia, il corrige le perceptron d'ombre pour les photos suivantes.
   const sendShadowFeedback = (verdict: 'ok' | 'ombre' | 'rogne') =>
     image &&
@@ -770,84 +458,14 @@ export default function App() {
       }
     });
 
-  const recognizeBlank = () =>
-    image &&
-    withBusy(async () => {
-      try {
-        const r = await api.matchBlank(image);
-        if (!r.matches.length) return setInfo('Base locale vide : identifiez une clé (référence lue ou saisie) ou « Apprendre l’ébauche » pour la remplir.');
-        const list = r.matches.slice(0, 3).map((m) => `${m.reference}${m.brand ? ` (${m.brand})` : ''} ${m.score} %`).join(' · ');
-        setInfo(
-          r.recognized
-            ? `Ébauche reconnue : ${r.recognized.reference}${r.recognized.brand ? ` (${r.recognized.brand})` : ''}, ressemblance ${r.recognized.score} %. Autres : ${list}.`
-            : `Aucune ébauche au-dessus de ${r.minScore} % de ressemblance. Plus proches : ${list}.`,
-        );
-        if (r.recognized) setLastRef({ reference: r.recognized.reference, brand: r.recognized.brand ?? undefined });
-      } catch (e) {
-        setInfo(errorText(e));
-      }
-    });
-
-  /** Ajoute la signature de cette clé à la base locale, sous la référence saisie. */
-  const learnThisBlank = () => {
-    if (!image) return;
-    const reference = window.prompt('Référence de l’ébauche (ex. AB12) :', lastRef.reference ?? '')?.trim();
-    if (!reference) return;
-    const brand = window.prompt('Marque (facultatif) :', lastRef.brand ?? '')?.trim() || undefined;
-    return withBusy(async () => {
-      try {
-        const r = await api.learnBlank(image, reference, brand, faces ? face : 'recto');
-        setLastRef({ reference, brand });
-        setInfo(`Ébauche ${r.reference} apprise (${r.samples} signature${r.samples > 1 ? 's' : ''}).`);
-      } catch (e) {
-        setInfo(errorText(e));
-      }
-    });
-  };
-
-  const exportBlank = () =>
-    image &&
-    withBusy(async () => {
-      try {
-        const scale = mmAxes?.mmPerPx ?? null;
-        const b = await api.blank(image, scale);
-        download(new Blob([JSON.stringify({ fichier: image.fileName, ...b }, null, 2)], { type: 'application/json' }), 'ebauche_cle.json');
-        const d = b.dimensions;
-        setInfo(
-          d.lengthMm
-            ? `Ébauche : ${d.lengthMm} × ${d.headWidthMm} mm (lame ${d.bladeLengthMm} × ${d.bladeWidthMm} mm).`
-            : `Ébauche : ${d.lengthPx} px de long (aucune échelle).`,
-        );
-      } catch (e) {
-        setInfo(errorText(e));
-      }
-    });
-
-  const exportBlankPng = () =>
-    image &&
-    withBusy(async () => {
-      try {
-        const res = await api.fetchImage(api.blankPngUrl(image));
-        if (!res.ok) throw new Error('Aucune clé détectée sur la photo.');
-        download(await res.blob(), 'ebauche_cle.png');
-        setInfo('Ébauche détourée enregistrée (PNG recadré, fond transparent).');
-      } catch (e) {
-        setInfo(errorText(e));
-      }
-    });
-
   const startAnnotation = () => {
     if (!image) return;
     setMode('annotate');
     setAnnotationStart(null);
     setInfo(
       mobile
-        ? snapToEdge
-          ? 'Repère accroché au contour : appuyez sur la lame à l’endroit voulu — la loupe grossit sous votre doigt, glissez pour viser la croix puis relâchez pour poser le repère (pincez pour zoomer avant de viser).'
-          : 'Repère visuel : appuyez sur le premier point, puis sur le second (la loupe grossit sous votre doigt ; glissez pour viser).'
-        : snapToEdge
-        ? 'Repère accroché au contour : cliquez sur la lame à l’endroit voulu ; le repère se place droit, d’un bord à l’autre. Échap pour terminer.'
-        : 'Repère visuel : cliquez sur le premier point puis sur le second. Deux clics, sans glisser.',
+        ? 'Repère : appuyez sur le premier point, puis sur le second (la loupe grossit sous votre doigt ; glissez pour viser).'
+        : 'Repère : cliquez sur le premier point puis sur le second. Deux clics, sans glisser. Échap pour terminer.',
     );
   };
 
@@ -884,58 +502,74 @@ export default function App() {
       return;
     }
     if (mode === 'scale') {
+      // Axes X,Y posés À LA MAIN : premier appui = cran de butée, second = pointe. Aucun accrochage automatique.
       if (!annotationStart) {
         setAnnotationStart(pt);
         setInfo('Cran de butée placé. Appuyez maintenant sur la pointe de la clé.');
         return;
       }
       const head = annotationStart;
-      void withBusy(async () => {
-        try {
-          const snapped = await api.scaleEnds(image.id, head, pt, 'butee');
-          // Axe Y aligné sur le point placé au cran de butée (l'axe X reste collé au bord bas de la lame).
-          const res = { ...snapped, ...originAt(snapped, head) };
-          // Échelle de l'image (px) : aucune dimension à saisir.
-          setScaleFrame(null);
-          setAxes(await pxAxesOf(res));
-          setAnnotationStart(null);
-          setMode('pan');
-          // Seule la pointe est accrochée : l'axe Y suit le point placé au cran de butée.
-          const loose = res.snapped[1] ? 0 : 1;
-          setInfo(
-            `Axes X,Y, cran de butée → pointe : ${res.lengthPx.toFixed(1)} px (échelle de l'image), axe X collé au bas de la tête.` +
-              (loose ? ' Pointe non accrochée : appui trop loin de la clé.' : ''),
-          );
-        } catch (e) {
-          setAnnotationStart(null);
-          setInfo(errorText(e));
-        }
-      });
+      const len = dist(head, pt);
+      if (len < 5) {
+        setAnnotationStart(null);
+        setMode('pan');
+        return setInfo('Points trop proches : les axes X,Y ne sont pas posés.');
+      }
+      const u: Point = [(pt[0] - head[0]) / len, (pt[1] - head[1]) / len];
+      // Axe Y perpendiculaire, orienté vers le HAUT de l'écran (côté des dents), quel que soit l'affichage.
+      const v = placed(viewStore.get(), placeOf(image));
+      const up = (n: Point) => toScreen(v, [head[0] + n[0] * 50, head[1] + n[1] * 50])[1];
+      const c1: Point = [-u[1], u[0]];
+      const n = up(c1) <= up([u[1], -u[0]]) ? c1 : [u[1], -u[0]];
+      const frame: KeyFrame = { origin: head, u, n, xMin: 0, xMax: len, yMin: 0, yMax: Math.max(len * 0.3, 40), lengthPx: len, headBottom: null };
+      setAnnotationStart(null);
+      setMode('pan');
+      setScaleFrame(frame);
+      setGuideY(NO_GUIDES);
+      setAxes({ frame, keyLengthMm: Math.round(len), stepMm: 10, mmPerPx: 1, unit: 'px', pose: null });
+      setAxesDialog(true);
+      setInfo(
+        `Axes X,Y posés : cran de butée → pointe = ${len.toFixed(1)} px. Saisissez la longueur réelle (mm) pour l’échelle, ou fermez la fenêtre pour rester en pixels.`,
+      );
       return;
     }
-    if (mode === 'annotate' && snapToEdge) {
-      void withBusy(async () => {
-        try {
-          const snapped = await api.snapMarker(image.id, pt);
-          // Le HAUT du repère (fond du creux) est posé exactement à l’endroit du clic : seul le pied du
-          // segment accroché au contour est conservé comme direction, projeté sous le clic. Le repère reste
-          // parallèle à l’axe Y, base posée sur l’axe X (bas de la tête, pas sur l’ombre).
-          const n = yDir(axes?.frame);
-          const lower =
-            n[0] * (snapped.segment[0][0] - snapped.segment[1][0]) + n[1] * (snapped.segment[0][1] - snapped.segment[1][1]) >= 0
-              ? snapped.segment[1]
-              : snapped.segment[0];
-          const droit = alongY(pt, lower, n);
-          const segment = axes ? bottomOnXAxis(droit, axes.frame) : droit;
-          // Mise à jour fonctionnelle : plusieurs clics rapides ne s'écrasent pas.
-          setAnnotations((prev) => {
-            setInfo(`Repère n°${prev.length + 1} accroché au contour (${dist(segment[0], segment[1]).toFixed(1)} px). Cliquez sur une autre entaille, ou Échap pour terminer.`);
-            return [...prev, segment];
-          });
-        } catch (e) {
-          setInfo(errorText(e));
-        }
+    if (mode === 'butee' && axes) {
+      // Repère « 0 · Butée » posé À LA MAIN : du bas (axe X) au point cliqué au cran de butée.
+      const f = axes.frame;
+      const n = yDir(f);
+      const h = (pt[0] - f.origin[0]) * n[0] + (pt[1] - f.origin[1]) * n[1] - f.yMin;
+      if (h < 1) return setInfo('Cliquez plus haut : le repère Butée va de l’axe X au point posé.');
+      setAxes({ ...axes, buteeHeightPx: h });
+      setMode('pan');
+      setInfo(`Repère « 0 · Butée » posé à la main : ${h.toFixed(1)} px au-dessus de l’axe X.`);
+      return;
+    }
+    if (mode === 'pointe' && axes) {
+      // Pointe posée À LA MAIN : fin de l'axe X (projection du clic sur l'axe X depuis l'origine).
+      const f = axes.frame;
+      const lu = Math.hypot(f.u[0], f.u[1]) || 1;
+      const u: Point = [f.u[0] / lu, f.u[1] / lu];
+      const x = (pt[0] - f.origin[0]) * u[0] + (pt[1] - f.origin[1]) * u[1];
+      if (x <= 1) return setInfo('Cliquez au-delà de l’origine : la pointe fixe la fin de l’axe X.');
+      const frame = { ...f, xMax: x, lengthPx: x };
+      setAxes({
+        ...axes,
+        frame,
+        keyLengthMm: axes.unit === 'mm' ? Math.round(x * axes.mmPerPx * 100) / 100 : Math.round(x),
       });
+      setMode('pan');
+      setInfo(`Pointe posée à la main : axe X de ${x.toFixed(1)} px.`);
+      return;
+    }
+    if ((mode === 'dent' || mode === 'plat') && axes) {
+      // Repères « dent la plus haute » / « côté plat » posés À LA MAIN : hauteur du clic le long de l'axe Y.
+      const f = axes.frame;
+      const n = yDir(f);
+      const y = (pt[0] - f.origin[0]) * n[0] + (pt[1] - f.origin[1]) * n[1];
+      const dent = mode === 'dent';
+      setGuideY((g) => (dent ? { ...g, dent: y } : { ...g, plat: y }));
+      setMode('pan');
+      setInfo(`Repère « ${dent ? 'Dent la plus haute' : 'Côté plat · 0'} » posé à la main.`);
       return;
     }
     if (mode === 'annotate') {
@@ -954,17 +588,11 @@ export default function App() {
     }
   };
 
-  /** Rotation de 90° de l'AFFICHAGE : la photo, les repères et les axes ne bougent pas dans l'image. */
   const rotate = (clockwise: boolean) => {
     if (!image) return;
     const pl = placeOf(image);
     const img = { ...image, place: { ...pl, angle: pl.angle + (clockwise ? Math.PI / 2 : -Math.PI / 2) } };
     setImage(img);
-    // Échelle en pixels : réalignée sur la nouvelle inclinaison de l'affichage.
-    if (axes && axes.unit === 'px') {
-      const a = axes;
-      void glueToKey(img, alignFrameToDisplay(a.frame, img.place.angle, img.place.flip)).then((frame) => setAxes({ ...a, frame }));
-    }
     fit(img);
     setInfo('Affichage tourné de 90°. Photo, repères et axes inchangés.');
   };
@@ -1002,45 +630,25 @@ export default function App() {
       setLastAxesInput({ keyLengthMm, stepMm });
       setLastGaps(gapsMm);
       setButeeReal(null);
-      try {
-        // Axes posés cran de butée → pointe s'ils viennent d'être placés, sinon axes existants, sinon repère automatique.
-        const frame = scaleFrame ?? axes?.frame ?? toHeadBottom(await api.keyFrame(image));
-        setScaleFrame(null);
-        const mmPerPx = keyLengthMm / frame.lengthPx;
-        // Perspective : position de la caméra estimée sur la lame (échelle saisie, sans pièce de référence).
-        const pose = await api.pose(image, { mmPerPx }).catch(() => null);
-        setAxes({ frame, keyLengthMm, stepMm, mmPerPx, pose, unit: 'mm' });
-        // Repères créés à partir des écarts saisis (butée → 1, 1 → 2, …), parallèles à Y.
-        if (gapsMm.length) {
-          setAnnotations(markersFromGaps(frame, mmPerPx, gapsMm));
-          setMarkerMm([]);
-          setSelected(new Set());
-          setTab(1);
-        }
-        // Recto / verso : la même dimension de clé calibre aussi l'autre face (sa propre longueur en pixels).
-        if (faces) {
-          const other: Face = face === 'recto' ? 'verso' : 'recto';
-          const snap = faces[other];
-          try {
-            const f2 = snap.axes?.frame ?? toHeadBottom(await api.keyFrame(snap.image));
-            // Même clé sur les deux faces : mm/px de l'autre face = mm/px de celle-ci × (longueur auto ici ÷ longueur auto là-bas).
-            const [autoHere, autoThere] = await Promise.all([api.keyFrame(image), api.keyFrame(snap.image)]);
-            const mm2 = mmPerPx * (autoHere.lengthPx / autoThere.lengthPx);
-            const pose2 = await api.pose(snap.image, { mmPerPx: mm2 }).catch(() => null);
-            setFaces({ ...faces, [other]: { ...snap, axes: { frame: f2, keyLengthMm, stepMm, mmPerPx: mm2, pose: pose2, unit: 'mm' } } });
-          } catch {
-            /* pas de clé détectée sur l'autre face : elle reste sans axes */
-          }
-        }
-        setInfo(
-          `Axes X,Y : échelle chiffrée (${keyLengthEnc.toLocaleString('fr-FR')} saisis = ${frame.lengthPx.toFixed(1)} px) ; graduations tous les ${stepMm.toLocaleString('fr-FR')} mm. ` +
-            (pose
-              ? `Perspective : caméra à ${pose.distanceMm} mm, inclinée de ${pose.tiltDeg}° (focale supposée ${pose.intrinsics.focal35} mm éq. 24×36).`
-              : 'Perspective non calculable : échelle uniforme (indicative).'),
-        );
-      } catch (e) {
-        setInfo(errorText(e));
+      // Axes posés à la main (cran de butée → pointe) s'ils viennent d'être placés, sinon axes existants.
+      const frame = scaleFrame ?? axes?.frame ?? null;
+      if (!frame) {
+        setInfo('Posez d’abord les axes X,Y : cliquez sur le cran de butée, puis sur la pointe de la clé.');
+        return;
       }
+      setScaleFrame(null);
+      const mmPerPx = keyLengthMm / frame.lengthPx;
+      setAxes((a) => (a ? { ...a, frame, keyLengthMm, stepMm, mmPerPx, unit: 'mm', pose: null } : { frame, keyLengthMm, stepMm, mmPerPx, unit: 'mm', pose: null }));
+      // Repères créés à partir des écarts saisis (butée → 1, 1 → 2, …), parallèles à Y.
+      if (gapsMm.length) {
+        setAnnotations(markersFromGaps(frame, mmPerPx, gapsMm));
+        setMarkerMm([]);
+        setSelected(new Set());
+        setTab(1);
+      }
+      setInfo(
+        `Échelle posée : ${keyLengthEnc.toLocaleString('fr-FR')} saisis = ${frame.lengthPx.toFixed(1)} px ; graduations tous les ${stepMm.toLocaleString('fr-FR')} mm.`,
+      );
     });
 
   const openPalette = async () => {
@@ -1096,82 +704,55 @@ export default function App() {
     setInfo(`${nb === 1 ? 'Repère' : `${nb} repères`} ${deltaMm > 0 ? 'allongé' : 'raccourci'}${nb > 1 ? 's' : ''} de ${Math.abs(deltaMm).toLocaleString('fr-FR')} mm vers le ${end}.`);
   };
 
-  /** Axes X,Y en pixels de l'image (aucune dimension saisie) sur un repère cran de butée → pointe. */
-  const pxAxesOf = async (frame: KeyFrame, img: LoadedImage | null = image): Promise<Axes> => {
-    // Échelle alignée sur l'inclinaison de l'image affichée (X horizontal, Y vertical à l'écran) ; la photo ne tourne pas.
-    let f = img ? alignFrameToDisplay(frame, placeOf(img).angle, placeOf(img).flip) : frame;
-    if (img) f = await glueToKey(img, f);
-    return { frame: f, keyLengthMm: Math.round(f.lengthPx), stepMm: 10, mmPerPx: 1, unit: 'px', pose: null };
-  };
-
-  /** Axe X collé à la clé : décalé le long de Y jusqu'à toucher le bas de la tête (tangent), sans la couper. */
-  const glueToKey = async (img: LoadedImage, f: KeyFrame): Promise<KeyFrame> => {
-    try {
-      const { offset } = await api.axisTangent(img.id, f.origin, f.u, f.n);
-      const o = Number.isFinite(offset) ? offset : 0;
-      // L'axe X est le bas de la clé : Y commence à 0 sur l'axe (origin = 0 de l'échelle = cran de butée).
-      return { ...f, origin: [f.origin[0] + o * f.n[0], f.origin[1] + o * f.n[1]], yMin: 0, yMax: Math.max(1, f.yMax - o) };
-    } catch {
-      return { ...f, yMin: 0 };
-    }
-  };
-
-  /**
-   * Replacer les repères « dent la plus haute » et « côté plat » : axe X recollé au bas de la clé (tangente au
-   * contour), puis profil dense recalculé, ce qui repositionne les deux repères et les creux.
-   */
-  const replaceToothFlat = async () => {
-    if (!image || !axes) return setInfo('Ouvrez une clé et posez les axes X,Y avant de replacer les repères.');
-    setMode('pan');
-    try {
-      const frame = await glueToKey(image, axes.frame);
-      setAxes({ ...axes, frame });
-      setInfo('Repères « dent la plus haute » et « côté plat » replacés : axe X recollé au bas de la clé, profil dense recalculé.');
-    } catch (e) {
-      setInfo('Repères : recalcul sans recollage de l\u2019axe X (' + errorText(e) + ').');
-    }
-    setGuidesRedo((n) => n + 1);
-  };
-
-  /**
-   * Cran de butée et pointe placés automatiquement (moteur key-ends) : axes X,Y à l'échelle de l'image (px),
-   * axe Y sur le cran de butée trouvé, axe X sur le bas de la tête. Aucune dimension n'est demandée.
-   */
-  /** Axes X,Y d'une photo dès l'envoi : cran de butée et pointe automatiques, sinon repère de la clé (px). */
-  const autoAxes = async (img: LoadedImage): Promise<Axes | null> => {
-    try {
-      const r = await api.autoKeyEnds(img);
-      return await pxAxesOf({ ...r.ends, ...originAt(r.ends, r.butee) }, img);
-    } catch {
-      return pixelAxes(img);
-    }
-  };
-
-  const autoPlaceEnds = async (img: LoadedImage | null = image) => {
-    if (!img) return;
-    try {
-      const r = await api.autoKeyEnds(img);
-      const res = { ...r.ends, ...originAt(r.ends, r.butee) };
-      setMode('pan');
-      setAnnotationStart(null);
-      setScaleFrame(null);
-      setAxes(await pxAxesOf(res, img));
-      setInfo(
-        `Cran de butée et pointe placés automatiquement : ${res.lengthPx.toFixed(1)} px (échelle de l'image)` +
-          (r.shoulderFound ? `, confiance ${Math.round(r.confidence * 100)} %.` : ' — épaulement peu net, cran de butée estimé : vérifiez ou utilisez « X,Y » manuel.'),
-      );
-    } catch (e) {
-      setAxes(await pixelAxes(img));
-      setInfo(`Placement automatique impossible : ${errorText(e)} Utilisez « X,Y » pour placer le cran de butée et la pointe à la main.`);
-    }
-  };
-
   const startScale = () => {
     if (!image) return;
     setMode('scale');
     setAnnotationStart(null);
     setScaleFrame(null);
-    setInfo('Axes X,Y : appuyez sur le cran de butée (épaulement qui limite l’entrée dans le cylindre), puis sur la pointe de la clé. Échelle de l’image (px), rien à saisir. Échap pour annuler.');
+    setInfo('Axes X,Y : appuyez sur le cran de butée (épaulement qui limite l’entrée dans le cylindre), puis sur la pointe de la clé. Rien n’est accroché automatiquement. Échap pour annuler.');
+  };
+
+  /** Repère « 0 · Butée » posé à la main : du bas (axe X) au point cliqué au cran de butée. */
+  const startButee = () => {
+    if (!image) return;
+    if (!axes) return setInfo('Posez d’abord les axes X,Y (cran de butée → pointe).');
+    setMode('butee');
+    setAnnotationStart(null);
+    setInfo('Butée : cliquez sur le haut de la clé au cran de butée. Le repère « 0 · Butée » s’arrête là. Échap pour annuler.');
+  };
+
+  /** Pointe posée à la main : fin de l'axe X. */
+  const startPointe = () => {
+    if (!image) return;
+    if (!axes) return setInfo('Posez d’abord les axes X,Y (cran de butée → pointe).');
+    setMode('pointe');
+    setAnnotationStart(null);
+    setInfo('Pointe : cliquez sur la pointe de la clé pour fixer la fin de l’axe X. Échap pour annuler.');
+  };
+
+  /** Repère « dent la plus haute » posé à la main. */
+  const startDent = () => {
+    if (!image) return;
+    if (!axes) return setInfo('Posez d’abord les axes X,Y (cran de butée → pointe).');
+    setMode('dent');
+    setAnnotationStart(null);
+    setInfo('Dent la plus haute : cliquez sur le sommet de la dent la plus haute de la clé. Échap pour annuler.');
+  };
+
+  /** Repère « côté plat » posé à la main. */
+  const startPlat = () => {
+    if (!image) return;
+    if (!axes) return setInfo('Posez d’abord les axes X,Y (cran de butée → pointe).');
+    setMode('plat');
+    setAnnotationStart(null);
+    setInfo('Côté plat : cliquez sur le dos de la lame (côté plat de la clé). Échap pour annuler.');
+  };
+
+  /** Échelle en mm : saisie de la longueur réelle cran de butée → pointe (fenêtre X,Y). */
+  const openScaleDialog = () => {
+    if (!image) return;
+    if (!axes && !scaleFrame) return setInfo('Posez d’abord les axes X,Y (cran de butée → pointe).');
+    setAxesDialog(true);
   };
 
   const removeAxes = () => {
@@ -1200,23 +781,12 @@ export default function App() {
       }
     });
 
-  const analyze = () => image && withBusy(async () => void (await runAnalyze(image, calib, annotations.length)));
-
-  const exportReport = () =>
-    image &&
-    withBusy(async () => {
-      const r = await runAnalyze(image, calib, annotations.length);
-      if (!r) return;
-      download(buildReport(r.metrics, annotations, axes), 'rapport_photo.json');
-      setInfo('Rapport enregistré.');
-    });
-
   const saveSession = () =>
     image &&
     withBusy(async () => {
       try {
         const png = await (await api.fetchImage(api.imageUrl(image, 'png'))).blob();
-        download(await buildSession(png, { calib, annotations, brightness, contrast, axes }), 'session.mbsession');
+        download(await buildSession(png, { calib, annotations, brightness, contrast, axes, guidesY: guideY }), 'session.mbsession');
         setInfo('Session enregistrée.');
       } catch (e) {
         alert(`Session : ${errorText(e)}`);
@@ -1234,15 +804,16 @@ export default function App() {
         setAnnotations(session.annotations);
         setMarkerMm([]);
         setAxes(session.axes);
+        setScaleFrame(null);
+        setGuideY(session.guidesY ?? NO_GUIDES);
         setFaces(null);
-          setSelected(new Set());
+        setSelected(new Set());
         setShowOriginal(false);
         setBrightness(session.brightness);
         setContrast(session.contrast);
         setMode('pan');
         setAnnotationStart(null);
         fit(img);
-        await runAnalyze(img, session.calib, session.annotations.length);
         setInfo('Session restaurée.');
       } catch (e) {
         alert(`Session : ${errorText(e)}`);
@@ -1310,13 +881,15 @@ export default function App() {
 
   const actions: Array<{ label: string; short: string; icon: ReactNode; onClick: () => unknown; primary?: boolean; always?: boolean }> = [
     { label: 'Ouvrir une photo', short: 'Ouvrir', icon: <AddPhotoAlternateIcon />, onClick: openPhotos, primary: true, always: true },
+    { label: 'X,Y : cran de butée → pointe', short: 'X,Y', icon: <AddIcon />, onClick: startScale, primary: true },
+    { label: 'Poser la butée', short: 'Butée', icon: <LinearScaleIcon />, onClick: startButee, primary: true },
+    { label: 'Poser la pointe', short: 'Pointe', icon: <LinearScaleIcon />, onClick: startPointe, primary: true },
+    { label: 'Poser la dent la plus haute', short: 'Dent', icon: <LinearScaleIcon />, onClick: startDent, primary: true },
+    { label: 'Poser le côté plat', short: 'Plat', icon: <LinearScaleIcon />, onClick: startPlat, primary: true },
+    { label: 'Échelle (mm)', short: 'Échelle', icon: <TuneIcon />, onClick: openScaleDialog },
     { label: 'Tracer repère', short: 'Repère', icon: <LinearScaleIcon />, onClick: startAnnotation, primary: true },
-    { label: 'X,Y : cran de butée → pointe', short: 'X,Y', icon: <AddIcon />, onClick: startScale },
-    { label: 'Replacer dent la plus haute et côté plat', short: 'Replacer', icon: <TuneIcon />, onClick: () => void replaceToothFlat() },
     { label: 'Effacer repères', short: 'Effacer', icon: <DeleteSweepIcon />, onClick: clearAnnotations },
     { label: 'Enregistrer image', short: 'Image', icon: <SaveIcon />, onClick: saveAnnotated },
-    { label: 'Analyser', short: 'Analyser', icon: <AnalyticsIcon />, onClick: analyze },
-    { label: 'Exporter rapport', short: 'Rapport', icon: <FileDownloadIcon />, onClick: exportReport },
   ];
 
   const menu: Array<{ title: string; items: DrawerItem[] }> = [
@@ -1325,7 +898,6 @@ export default function App() {
       items: [
         { label: 'Ouvrir depuis l’ordinateur', icon: <ComputerIcon />, onClick: () => photoInput.current?.click() },
         { label: 'Scanner une clé (caméra)', icon: <CameraAltIcon />, onClick: () => setScanner(true) },
-        { label: 'Questionnaire du scan (améliorer cleservia)', icon: <QuizIcon />, onClick: () => (image && keyKind ? setFormOpen(true) : setInfo('Ouvrez ou scannez une clé : le questionnaire porte sur le scan affiché.')) },
         { label: 'Tableau de bord du modèle (cleservia)', icon: <InsightsIcon />, onClick: () => setDashboardOpen(true) },
         { label: 'Journal des derniers scans (cleservia)', icon: <HistoryIcon />, onClick: () => setScanLogOpen(true) },
         { label: 'Profondeurs des creux (mm), tous les scans', icon: <HistoryIcon />, onClick: () => setDepthsOpen(true), hint: 'Export CSV' },
@@ -1335,10 +907,6 @@ export default function App() {
         { label: 'Sauver session', icon: <SaveAltIcon />, onClick: saveSession, hint: 'Ctrl+S' },
         { label: 'Ouvrir session', icon: <FolderOpenIcon />, onClick: () => sessionInput.current?.click() },
         { label: 'Exporter clé détourée (PNG)', icon: <ContentCutIcon />, onClick: exportCutout },
-        { label: 'Récupérer l’ébauche (JSON : dimensions, contour)', icon: <KeyIcon />, onClick: exportBlank },
-        { label: 'Ébauche détourée recadrée (PNG)', icon: <KeyIcon />, onClick: exportBlankPng },
-        { label: 'Reconnaître l’ébauche (base locale)', icon: <KeyIcon />, onClick: recognizeBlank },
-        { label: 'Apprendre l’ébauche de cette clé…', icon: <KeyIcon />, onClick: learnThisBlank },
       ],
     },
     {
@@ -1358,10 +926,7 @@ export default function App() {
         { label: 'Réglages image', icon: <TuneIcon />, onClick: () => setSettingsOpen(true) },
         { label: 'Afficher original (sans réglages)', checked: showOriginal, onClick: () => setShowOriginal(!showOriginal) },
         { label: 'Afficher la clé détourée', checked: showCutout, onClick: () => setShowCutout(!showCutout) },
-        { label: 'Profil dense (repères cran → pointe)', checked: showDense, onClick: () => setShowDense(!showDense) },
-        { label: 'Repères des creux automatiques', checked: autoCreux, onClick: () => setAutoCreux(!autoCreux) },
         { label: 'Palette couleur et ombre…', icon: <PaletteIcon />, onClick: () => void openPalette() },
-        { label: 'Vue 3D de la caméra (three.js)', checked: show3d, onClick: () => setShow3d(!show3d) },
         { label: 'Masquer les résultats', checked: hideResults, onClick: () => setHideResults(!hideResults), hint: 'F8' },
         { label: 'Plein écran', checked: fullscreen, onClick: () => toggleFullscreen(), hint: 'F11' },
         { label: 'Rétablir les réglages image', icon: <ImageIcon />, onClick: resetImageSettings },
@@ -1370,11 +935,14 @@ export default function App() {
     {
       title: 'Repères',
       items: [
-        { label: 'Accrocher au contour de la clé', checked: snapToEdge, onClick: () => setSnapToEdge(!snapToEdge) },
         { label: 'Supprimer repère(s) sélectionné(s)', icon: <DeleteIcon />, onClick: deleteSelected },
-        { label: 'Axes X,Y : cran de butée → pointe (mm)', icon: <AddIcon />, onClick: startScale },
+        { label: 'Axes X,Y : cran de butée → pointe', icon: <AddIcon />, onClick: startScale },
+        { label: 'Poser la butée', icon: <LinearScaleIcon />, onClick: startButee },
+        { label: 'Poser la pointe', icon: <LinearScaleIcon />, onClick: startPointe },
+        { label: 'Poser la dent la plus haute', icon: <LinearScaleIcon />, onClick: startDent },
+        { label: 'Poser le côté plat', icon: <LinearScaleIcon />, onClick: startPlat },
+        { label: 'Échelle (mm) : longueur réelle butée → pointe', icon: <TuneIcon />, onClick: openScaleDialog },
         { label: 'Déplacer l’origine des axes', icon: <OpenWithIcon />, onClick: moveAxesOrigin },
-        { label: 'Replacer dent la plus haute et côté plat', icon: <TuneIcon />, onClick: () => void replaceToothFlat() },
       ],
     },
   ];
@@ -1399,34 +967,6 @@ export default function App() {
     return face === 'recto' ? compareFaces(cur, other, faceTolMm) : compareFaces(other, cur, faceTolMm);
   }, [faces, otherSnap, annotations, mmAxes, face, faceTolMm]);
 
-  /** Lecture du code de taille sur la photo affichée, avec l'échelle des axes X,Y et le pas de profondeur. */
-  const readBitting = async () => {
-    if (!image) return;
-    setBittingBusy(true);
-    setBittingError(null);
-    try {
-      setBitting(
-        await api.bitting(image, {
-          mmPerPx: mmAxes?.mmPerPx ?? null,
-          depthStepMm: depthStep.mm,
-          stepSource: depthStep.fromCatalog ? 'catalogue' : 'client',
-        }),
-      );
-    } catch (e) {
-      setBitting(null);
-      setBittingError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBittingBusy(false);
-    }
-  };
-  // Relecture automatique : nouvelle photo (ou rotation), nouvelle échelle, nouveau pas.
-  useEffect(() => {
-    if (image && (SHOW_BITTING || SHOW_PROFILE)) void readBitting();
-    else setBitting(null);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [image?.id, image?.version, mmAxes?.mmPerPx, depthStep.mm]);
-
-
   // Rapport et repères : panneau du bas sur ordinateur, feuille glissante (« Résultats ») sur smartphone.
   const resultsPanel = (
     <>
@@ -1436,25 +976,11 @@ export default function App() {
       </Tabs>
       <Box sx={{ overflow: 'auto', flex: 1 }}>
         {tab === 0 ? (
-          <>
-          {dense && <DenseProfileCard dense={dense} />}
           <Box component="pre" sx={{ m: 0, p: 1.5, fontFamily: 'Consolas, "Roboto Mono", monospace', fontSize: { xs: 11, sm: 13 }, whiteSpace: 'pre-wrap' }}>
             {results}
           </Box>
-          </>
         ) : (
           <>
-            {image && SHOW_BITTING && (
-              <BittingCard
-                bitting={bitting}
-                loading={bittingBusy}
-                error={bittingError}
-                stepMm={depthStep.mm}
-                stepFromCatalog={depthStep.fromCatalog}
-                onStep={(mm) => setDepthStep({ mm, fromCatalog: false })}
-                onRead={() => void readBitting()}
-              />
-            )}
             {annotations.length > 0 && (
               <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, px: 1.5, pt: 1 }}>
                 <Typography variant="caption" color="text.secondary">
@@ -1478,7 +1004,7 @@ export default function App() {
               scaleSource={scaleSource}
               axes={mmAxes}
               depths={markerDepths}
-              measured={refMesures()}
+              measured={measuredPx}
               onRealDim={setRealDim}
             />
             {faceCompare && <FaceCompareCard compare={faceCompare} tolMm={faceTolMm} onTol={setFaceTolMm} />}
@@ -1557,7 +1083,7 @@ export default function App() {
           </ToggleButtonGroup>
         )}
         {mode !== 'pan' && (
-          <Chip size="small" color="warning" label={mode === 'manual' ? 'Calibration' : mode === 'origin' ? 'Origine des axes' : mode === 'scale' ? (annotationStart ? 'X,Y : pointe' : 'X,Y : cran de butée') : 'Tracé des repères'} onDelete={stopMode} />
+          <Chip size="small" color="warning" label={mode === 'origin' ? 'Origine des axes' : mode === 'scale' ? (annotationStart ? 'X,Y : pointe' : 'X,Y : cran de butée') : mode === 'butee' ? 'Butée' : mode === 'pointe' ? 'Pointe' : mode === 'dent' ? 'Dent la plus haute' : mode === 'plat' ? 'Côté plat' : 'Tracé des repères'} onDelete={stopMode} />
         )}
       </Box>
 
@@ -1579,13 +1105,13 @@ export default function App() {
             annotations={annotations}
             annotationStart={annotationStart}
             axes={axes}
-            butee={axes ? buteeMarker(axes.frame, axes.mmPerPx, axes.buteeHeightPx ?? buteeFromDense) : null}
+            butee={axes?.buteeHeightPx ? buteeMarker(axes.frame, axes.mmPerPx, axes.buteeHeightPx) : null}
             factorX={factor.x}
             aiAxis={axes?.frame.u ?? null}
-            bitting={SHOW_PROFILE && !showOriginal && !(showDense && dense) ? bitting : null}
-            dense={showDense && !showOriginal ? dense : null}
+            bitting={null}
+            dense={null}
             depths={showOriginal ? null : markerDepths}
-            guides={axes && dense && !showOriginal ? teethAndFlatGuides(axes.frame, dense.lines, axes.unit === 'px' ? null : axes.mmPerPxY ?? axes.mmPerPx) : null}
+            guides={showOriginal ? null : guides}
             onImageClick={onImageClick}
             compact={mobile}
           />
@@ -1635,8 +1161,8 @@ export default function App() {
           </Box>
         );
       })()}
-        {keyKind && !showOriginal && <KeyKindBadge info={keyKind} />}
-        {show3d && mmAxes?.pose && <Pose3DView pose={mmAxes.pose} onClose={() => setShow3d(false)} />}
+
+
         {!image && !busy && (
           // Accueil : scanner directement depuis l'app, ou importer une photo.
           <div className="pointer-events-none absolute inset-0 z-[3] flex items-center justify-center p-5">
@@ -1645,7 +1171,7 @@ export default function App() {
                 <KeyIcon />
               </div>
               <h2 className="mb-1 text-lg font-bold text-slate-900">Scanner une clé</h2>
-              <p className="mb-5 text-sm text-slate-500">Clé à plat sur un fond uni : détourage, butée, pointe et creux sont trouvés automatiquement.</p>
+              <p className="mb-5 text-sm text-slate-500">Clé à plat sur un fond uni. Butée, pointe, repères et échelle se posent à la main après la photo.</p>
               <button onClick={() => setScanner(true)} className="mb-2 flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-sky-500 to-blue-700 py-3.5 text-base font-semibold text-white shadow-lg shadow-sky-500/30 active:scale-[0.98]">
                 <CameraAltIcon fontSize="small" /> Scanner la clé
               </button>
@@ -1657,22 +1183,6 @@ export default function App() {
         )}
       </Box>
 
-      {mobile && formOpen && keyKind && (
-        // Smartphone : questionnaire SOUS le rendu (la zone photo rétrécit et la clé est recentrée), jamais par-dessus.
-        <ScanForm
-          key={image?.id}
-          mobile
-          detected={{ kind: keyKind.kind, creux: keyKind.creux }}
-          onSubmit={submitScanForm}
-          references={refSuggest}
-          onDims={calibrateFromForm}
-          onClose={() => {
-            setFormOpen(false);
-            window.setTimeout(() => fit(), 80);
-          }}
-          onLayout={() => fit()}
-        />
-      )}
       <Typography variant="body2" color="text.secondary" sx={{ px: 1.5, py: 0.5, minHeight: 28, ...(mobile && { fontSize: 12, minHeight: 0, maxHeight: 54, overflow: 'auto' }) }}>
         {info}
       </Typography>
@@ -1688,7 +1198,7 @@ export default function App() {
           <MobileBar
             hasImage={!!image}
             busy={busy}
-            results={annotations.length + (dense?.creux.length ?? 0)}
+            results={annotations.length}
             onMenu={() => setDrawerOpen(true)}
             onTools={() => setSheet('outils')}
             onScan={() => setScanner(true)}
@@ -1727,7 +1237,6 @@ export default function App() {
           </SwipeableDrawer>
         </>
       )}
-      {!mobile && formOpen && keyKind && <ScanForm key={image?.id} mobile={false} detected={{ kind: keyKind.kind, creux: keyKind.creux }} onSubmit={submitScanForm} references={refSuggest} onDims={calibrateFromForm} onClose={() => setFormOpen(false)} />}
       {dashboardOpen && <ModelDashboard onClose={() => setDashboardOpen(false)} />}
       {scanLogOpen && <ScanLog onClose={() => setScanLogOpen(false)} />}
       {depthsOpen && <DepthsDialog onClose={() => setDepthsOpen(false)} />}
@@ -1859,6 +1368,8 @@ interface FaceSnap {
   axes: Axes | null;
   /** Écarts réels saisis (mm) des repères. */
   markerMm?: Array<number | null>;
+  /** Repères « dent la plus haute » / « côté plat » posés à la main sur cette face. */
+  guideY?: { dent: number | null; plat: number | null };
 }
 
 interface DrawerItem {
