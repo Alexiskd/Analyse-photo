@@ -109,13 +109,13 @@ export const matchBlank = (img: ImageInfo) =>
 export const learnBlank = (img: ImageInfo, reference: string, brand?: string, face: 'recto' | 'verso' = 'recto') =>
   request<{ reference: string; samples: number }>('/api/blanks/learn', json({ imageId: img.id, reference, brand, face }));
 
-/** Avis sur l'ombre retirée d'une photo (apprentissage du perceptron d'ombre, base cleservia). */
+/** Avis sur l'ombre retirée d'une photo : ajuste les seuils du retrait d'ombre (base cleservia). */
 export const shadowFeedback = (img: ImageInfo, verdict: 'ok' | 'ombre' | 'rogne') =>
-  request<{ backend: string; updates: number; weights: number[] }>(`/api/learning/${img.id}/feedback`, json({ verdict }));
+  request<{ backend: string; reglages: { updates: number } }>(`/api/learning/${img.id}/feedback`, json({ verdict }));
 
-/** Clé taillée ou ébauche (au moins 2 creux ?) : enregistré dans cleservia, le perceptron « taille » apprend. */
+/** Clé taillée ou ébauche (au moins 2 creux ?) : type enregistré dans cleservia avec la photo. */
 export const keyKind = (img: ImageInfo, body: { creux: number; depthMax: number; depthStd: number; nominal: number; removedPercent: number; info?: Record<string, string | number | boolean> }) =>
-  request<{ kind: 'taillee' | 'ebauche'; creux: number; confidence: number; updates: number }>(`/api/learning/${img.id}/kind`, json(body));
+  request<{ kind: 'taillee' | 'ebauche'; creux: number }>(`/api/learning/${img.id}/kind`, json(body));
 
 /** Questionnaire d'un scan : enregistré (table scan_feedback) et appliqué au modèle ; renvoie les réglages modifiés. */
 export const sendScanForm = (img: ImageInfo, reponses: object, stats?: { creux: number; depthMax: number; depthStd: number; nominal: number; removedPercent: number }) =>
@@ -169,7 +169,7 @@ export interface ModelStats {
     n_ombre: number; ombre_ok: number; n_butee: number; butee_ok: number; n_pointe: number; pointe_ok: number;
     n_reperes: number; reperes_ok: number; n_detourage: number; detourage_ok: number;
   };
-  series?: { biaisOmbre: SeriesPoint[]; sensibiliteCreux: SeriesPoint[]; couvertureOmbre: SeriesPoint[]; decalageButee: SeriesPoint[]; biaisTaille: SeriesPoint[] };
+  series?: { sensibiliteCreux: SeriesPoint[]; couvertureOmbre: SeriesPoint[]; decalageButee: SeriesPoint[] };
   usage?: { tailleMo?: number; maxMo?: number; lignes?: Record<string, number> };
 }
 export const modelStats = () => request<ModelStats>('/api/learning/stats');

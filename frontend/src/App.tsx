@@ -260,7 +260,7 @@ export default function App() {
 
   // Repère « 0 · Butée » : sur l'origine de l'échelle (X = 0, cran de butée), de l'axe X au haut de la clé mesuré par le
   // profil dense au cran ; il est donc aligné avec l'axe Y de l'échelle et avec le premier repère du profil.
-  // Clé taillée ou ébauche (au moins 2 creux ?) : affichée sur la photo, enregistrée dans cleservia (perceptron « taille »).
+  // Clé taillée ou ébauche (au moins 2 creux ?) : affichée sur la photo, enregistrée dans cleservia.
   const [keyKind, setKeyKind] = useState<KeyKindInfo | null>(null);
   useEffect(() => {
     if (!image || !dense) return setKeyKind(null);
@@ -291,13 +291,13 @@ export default function App() {
           angleDeg: Math.round(((image.place?.angle ?? 0) * 180) / Math.PI),
         },
       })
-      .then((r) => !cancelled && setKeyKind({ ...local, confidence: r.confidence }))
+      .then((r) => !cancelled && setKeyKind(r))
       .catch(() => undefined);
     return () => {
       cancelled = true;
     };
   }, [dense]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Dépend seulement de « type connu » (pas de l'objet keyKind) : la mise à jour du pourcentage du modèle, qui arrive
+  // Dépend seulement de « type connu » (pas de l'objet keyKind) : la réponse du serveur, qui arrive
   // avant 1,5 s, n'annule plus la minuterie. La photo n'est marquée « questionnée » qu'à l'ouverture du pop-up.
   const kindReady = !!keyKind;
   useEffect(() => {
@@ -751,14 +751,14 @@ export default function App() {
     });
 
   /** Reconnaissance de l'ébauche par la base locale (signatures apprises), sans API. */
-  // Avis sur le retrait de l'ombre : enregistré dans cleservia, il corrige le perceptron d'ombre pour les photos suivantes.
+  // Avis sur le retrait de l'ombre : enregistré dans cleservia, il ajuste les seuils pour les photos suivantes.
   const sendShadowFeedback = (verdict: 'ok' | 'ombre' | 'rogne') =>
     image &&
     withBusy(async () => {
       try {
         const r = await api.shadowFeedback(image, verdict);
         const what = verdict === 'ok' ? 'confirmée' : verdict === 'ombre' ? 'ombre restée : la coupe sera plus franche' : 'clé rognée : la coupe sera plus prudente';
-        setInfo(`Avis enregistré (${what}) — modèle d’ombre : ${r.updates} mises à jour, base ${r.backend}.`);
+        setInfo(`Avis enregistré (${what}) — réglages : ${r.reglages.updates} mises à jour, base ${r.backend}.`);
       } catch (e) {
         setInfo(`Avis non enregistré : ${errorText(e)}`);
       }

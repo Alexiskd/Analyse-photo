@@ -1,25 +1,22 @@
 /**
- * Retrait de l'ombre portée (inclinaison de la caméra) gardée par la gomme de fond, avec un perceptron qui apprend
- * à chaque photo.
+ * Retrait de l'ombre portée (inclinaison de la caméra) gardée par la gomme de fond.
  *
  * L'ombre est une copie décalée de la clé : une bande LISSE (pas de texture de métal), collée au bord de la clé, de
  * même épaisseur tout le long, séparée du métal par un bord net (l'arête de la lame). Méthode :
  * 1. axe principal de la clé (ACP du masque) : u le long de la clé, n en travers ;
  * 2. pour chaque colonne le long de u et chaque côté (±n), on part du bord extérieur du découpage vers l'intérieur ;
- *    chaque coupe possible c (0 < c ≤ 45 % de l'épaisseur) est notée par le perceptron sur 7 caractéristiques
- *    (bande extérieure lisse ? bord net ? écart de gris ?…) ; la meilleure coupe de score > 0 est retenue, sinon aucune ;
+ *    chaque coupe possible c (0 < c ≤ 45 % de l'épaisseur) est notée sur 7 caractéristiques
+ *    (bande extérieure lisse ? bord net ? écart de gris ?…) aux poids fixes SHADOW_PRIOR ; la meilleure coupe de score > 0 est retenue, sinon aucune ;
  * 3. consensus le long de la clé : un côté n'est coupé que si la majorité des colonnes y trouvent une bande
  *    d'épaisseur régulière, d'au moins 3 px et 6 % de l'épaisseur de la clé (l'ombre est la même partout ; les dents, irrégulières, ne passent pas) ; l'épaisseur
  *    est lissée par médiane glissante ;
  * 4. la bande est retirée du masque.
- * Apprentissage (perceptron structuré, auto-supervisé) : la coupe retenue par le consensus sert d'étiquette à chaque
- * colonne ; quand le perceptron seul aurait choisi autre chose, ses poids sont corrigés. L'avis de l'utilisateur
- * (ombre restée / clé rognée) déplace le seuil.
+ * L'avis de l'utilisateur (ombre restée / clé rognée) règle les seuils de couverture et de régularité.
  */
 import { Gray } from '../mesure/vision';
 
 export const SHADOW_FEATURES = ['biais', 'texture bande/métal', 'bord net', 'uniformité bande/métal', 'écart de gris', 'épaisseur relative', 'proximité du fond'];
-/** Poids de départ (avant tout apprentissage) : bande lisse et uniforme, bord net, bande fine. */
+/** Poids fixes de notation des coupes : bande lisse et uniforme, bord net, bande fine. */
 export const SHADOW_PRIOR = [-0.6, -1.4, 2.2, -0.8, 1.0, -1.2, 0];
 
 export interface SideReport {
@@ -38,8 +35,6 @@ export interface ShadowReport {
   removedPx: number;
   /** Moyenne des caractéristiques des coupes retenues (paramètres enregistrés pour la photo). */
   features: number[];
-  /** Mise à jour des poids proposée par cette photo (à ajouter aux poids du modèle). */
-  delta: number[];
   columns: number;
 }
 
@@ -72,7 +67,7 @@ const quant = (v: number[], p: number) => {
 };
 
 /**
- * Retire l'ombre du masque (0/1, taille de travail) en place. `weights` : poids du perceptron (SHADOW_PRIOR par défaut).
+ * Retire l'ombre du masque (0/1, taille de travail) en place. Notation des coupes aux poids fixes SHADOW_PRIOR.
  */
 /**
  * Décision par côté, recalibrée sur les questionnaires du 25 nov. 2026 (cleservia) :
@@ -87,9 +82,9 @@ export interface ShadowOptions {
 }
 export const SHADOW_OPTIONS: ShadowOptions = { minCoverage: 0.15, maxSpread: 0.35 };
 
-export function cutShadow(mask: Uint8Array, gray: Gray, weights: number[] = SHADOW_PRIOR, opts: ShadowOptions = SHADOW_OPTIONS): ShadowReport {
+export function cutShadow(mask: Uint8Array, gray: Gray, opts: ShadowOptions = SHADOW_OPTIONS): ShadowReport {
   const { width: w, height: h, data: g } = gray;
-  const empty: ShadowReport = { sides: [], removedPx: 0, features: SHADOW_PRIOR.map(() => 0), delta: SHADOW_PRIOR.map(() => 0), columns: 0 };
+  const empty: ShadowReport = { sides: [], removedPx: 0, features: SHADOW_PRIOR.map(() => 0), columns: 0 };
   // 1) Axe principal (ACP), niveaux de gris du métal et du fond.
   let n0 = 0, mx = 0, my = 0;
   for (let i = 0; i < mask.length; i++) if (mask[i]) { n0++; mx += i % w; my += (i / w) | 0; }
@@ -148,9 +143,8 @@ export function cutShadow(mask: Uint8Array, gray: Gray, weights: number[] = SHAD
   };
 
   const sides: SideReport[] = [];
-  const delta = SHADOW_PRIOR.map(() => 0);
   const featSum = SHADOW_PRIOR.map(() => 0);
-  let featN = 0, updates = 0, removedPx = 0;
+  let featN = 0, removedPx = 0;
   for (const sigma of [1, -1] as const) {
     const edgeT = new Float64Array(cols).fill(NaN), runL = new Float64Array(cols);
     const bandMean = new Float64Array(cols).fill(NaN), metMean = new Float64Array(cols).fill(NaN);
@@ -181,7 +175,7 @@ export function cutShadow(mask: Uint8Array, gray: Gray, weights: number[] = SHAD
       for (let c = 2; c <= Math.floor(0.45 * L); c++) {
         const f = feats(gp, tp, c, L);
         fs[c] = f;
-        const sc = dot(weights, f);
+        const sc = dot(SHADOW_PRIOR, f);
         if (sc > bs) { bs = sc; bc = c; }
       }
       best[k] = bc;
@@ -229,20 +223,11 @@ export function cutShadow(mask: Uint8Array, gray: Gray, weights: number[] = SHAD
         final[k] = Math.min(final[k], Math.floor(0.45 * runL[k]));
       }
     }
-    // Apprentissage auto-supervisé : étiquette = coupe du consensus, SEULEMENT sur un côté coupé. Un côté sans consensus
-    // n'enseigne plus « ne pas couper » à toutes ses colonnes : c'est ce qui faisait dériver le modèle vers « jamais
-    // couper » alors que l'utilisateur signalait de l'ombre restée.
     for (let k = 0; k < cols && cut; k++) {
       const fs = colFeats[k];
       if (!fs) continue;
       const target = Math.round(final[k]);
-      const pred = best[k];
       if (target > 0 && fs[target]) { featSum.forEach((_, i) => (featSum[i] += fs[target][i])); featN++; }
-      if (target === pred) continue;
-      const ft = target > 0 && fs[target] ? fs[target] : null;
-      const fp = pred > 0 ? fs[pred] : null;
-      for (let i = 0; i < delta.length; i++) delta[i] += (ft ? ft[i] : 0) - (fp ? fp[i] : 0);
-      updates++;
     }
     // 4) Retrait de la bande.
     let removed = 0;
@@ -259,13 +244,10 @@ export function cutShadow(mask: Uint8Array, gray: Gray, weights: number[] = SHAD
     removedPx += removed;
     sides.push({ side: sigma > 0 ? 'plus' : 'moins', cut, thicknessPx: Math.round(med * 10) / 10, coverage: Math.round(coverage * 100) / 100, spread: Math.round(spread * 100) / 100, removedPx: removed });
   }
-  // Pas d'apprentissage moyen par colonne corrigée (taux 0,05), borné.
-  const lr = updates ? 0.05 / Math.sqrt(updates) : 0;
   return {
     sides,
     removedPx,
     features: featSum.map((v) => (featN ? Math.round((v / featN) * 1000) / 1000 : 0)),
-    delta: delta.map((v) => Math.max(-0.2, Math.min(0.2, v * lr))),
     columns: cols,
   };
 }

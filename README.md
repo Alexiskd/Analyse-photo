@@ -246,10 +246,9 @@ détourage, ombre, butée, pointe, repères des creux, qualité de la photo, él
 observations. Les réponses vont dans la nouvelle table **`scan_feedback`** de cleservia
 (`POST /api/learning/:imageId/form`) et règlent le modèle :
 
-- **type réel** → apprentissage supervisé du perceptron « taille » (pas 0,3) ;
 - **creux réels ≠ détectés** → **sensibilité des creux** (ligne `reglages` de `shadow_model`, × 1,06 s'il y a trop
   de creux, × 0,94 s'il en manque, entre 0,5 et 2), appliquée au seuil de proéminence du profil dense ;
-- **ombre restée / clé rognée** → seuil du perceptron d'ombre.
+- **ombre restée / clé rognée** → seuils du retrait d'ombre (couverture minimale, régularité maximale).
 
 Les autres réponses (butée, pointe, repères, détourage, qualité, priorités, commentaire) sont gardées pour l'analyse.
 
@@ -322,9 +321,7 @@ miroir (`toScreen` / `toImage` / `alignFrameToDisplay`).
 Pastille sur la photo (`components/KeyKindBadge.tsx`) : **Clé taillée · n creux** (vert) à partir de **2 creux** détectés
 par le profil dense ; 0 ou 1 creux = **Ébauche** (ambre) — sur certaines ébauches, le cran de butée mal placé ressort
 comme un creux. Le type est enregistré dans cleservia (colonnes
-`cle_type` et `creux` de `photos`) et entraîne un nouveau perceptron logistique **« taille »** (ligne `taille` de
-`shadow_model`, 5 poids : biais, creux, creux le plus profond, surface retirée, écart-type des profondeurs) ; la
-pastille affiche son pourcentage d'accord avec la règle. API : `POST /api/learning/:imageId/kind`.
+`cle_type` et `creux` de `photos`). API : `POST /api/learning/:imageId/kind`.
 
 ### Smartphone : scanner intégré et interface mobile (MUI + Tailwind)
 
@@ -341,14 +338,12 @@ pastille affiche son pourcentage d'accord avec la règle. API : `POST /api/learn
 
 L'ombre due à l'inclinaison de la caméra, gardée collée à la clé par la gomme de fond, est retirée après le
 détourage (`backend/src/analysis/shadow-cut.ts`) : le long de l'axe principal de la clé, chaque colonne cherche, depuis
-le bord extérieur du découpage, une bande **lisse** séparée du métal par un **bord net** ; un perceptron note chaque
-coupe possible sur 7 caractéristiques (texture bande/métal, bord net, uniformité, écart de gris, épaisseur relative,
+le bord extérieur du découpage, une bande **lisse** séparée du métal par un **bord net** ; chaque coupe
+possible est notée sur 7 caractéristiques (texture bande/métal, bord net, uniformité, écart de gris, épaisseur relative,
 proximité du fond, biais). Un côté n'est coupé que si la majorité des colonnes y trouvent une bande régulière
 (≥ 3 px et 6 % de l'épaisseur) : l'ombre est une copie décalée de la clé, les dents irrégulières ne passent pas.
 
-Apprentissage à chaque photo (`learning-store.ts`) : la coupe retenue par le consensus sert d'étiquette aux colonnes
-et corrige les poids (perceptron structuré auto-supervisé). Pour chaque photo, les paramètres (taille, poids,
-caractéristiques) et le rendu (bandes retirées, vignette du détourage, avis) sont enregistrés dans la base Postgres
+Pour chaque photo, les paramètres (taille, caractéristiques) et le rendu (bandes retirées, vignette du détourage, avis) sont enregistrés dans la base Postgres
 Render **cleservia** (`DATABASE_URL`, tables `shadow_model` et `photos`) ; sans `DATABASE_URL`, dans
 `data/cleservia.json`. Menu **Ombre (apprentissage)** : « Ombre bien retirée », « Ombre restée sous la clé » (coupe
 plus franche), « Clé rognée » (coupe plus prudente). API : `GET /api/learning`, `POST /api/learning/:imageId/feedback`.

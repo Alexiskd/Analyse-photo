@@ -132,7 +132,7 @@ export class ImageStoreService {
     image.bgError = undefined;
     image.pending = learning
       .load()
-      .then(() => removeBackgroundDetailed(rgb, width, height, learning.weights(), learning.shadowOptions()))
+      .then(() => removeBackgroundDetailed(rgb, width, height, learning.shadowOptions()))
       .then(async ({ alpha, shadow, thumbnail }) => {
         if (image.rgb === rgb) image.alpha = alpha;
         // Scan rechargé depuis cleservia : déjà enregistré et appris, on ne refait que le détourage.
@@ -143,20 +143,17 @@ export class ImageStoreService {
           .jpeg({ quality: 72, mozjpeg: true })
           .toBuffer()
           .catch(() => undefined);
-        // Paramètres et rendu de la photo dans cleservia ; le perceptron d'ombre apprend de cette image.
-        void learning.record(
-          {
-            id: image.id,
-            createdAt: new Date().toISOString(),
-            width,
-            height,
-            params: { version: image.version, weights: learning.weights(), options: learning.shadowOptions(), features: shadow.features, columns: shadow.columns },
-            rendu: { sides: shadow.sides, removedPx: shadow.removedPx },
-            thumbnail,
-            image: photo,
-          },
-          shadow.delta,
-        );
+        // Paramètres et rendu de la photo dans cleservia.
+        void learning.record({
+          id: image.id,
+          createdAt: new Date().toISOString(),
+          width,
+          height,
+          params: { version: image.version, options: learning.shadowOptions(), features: shadow.features, columns: shadow.columns },
+          rendu: { sides: shadow.sides, removedPx: shadow.removedPx },
+          thumbnail,
+          image: photo,
+        });
       })
       .catch((e: Error) => {
         if (image.rgb === rgb) image.bgError = e.message;

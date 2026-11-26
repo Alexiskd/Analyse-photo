@@ -12,9 +12,7 @@
  *   détectés sur une clé taillée (une ébauche n'a pas de creux : critère ignoré).
  *
  * Distance à une référence = moyenne pondérée des distances par critère (chacune ramenée à ≈ 1 pour un écart
- * « typique »), meilleure distance sur les échantillons de la référence. Les poids sont APPRIS : quand une clé est
- * enregistrée sous une référence alors qu'une autre ressortait mieux, les critères qui départagent bien prennent du
- * poids (perceptron de classement, marge 0,1).
+ * « typique », poids fixes REF_PRIOR), meilleure distance sur les échantillons de la référence.
  *
  * Lecture de référence : un texte saisi ou lu (OCR) est ramené à la référence connue la plus proche, en tolérant les
  * confusions de lecture (O/0, I/1, S/5, B/8, Z/2, G/6) et une faute de frappe par tranche de 5 caractères.
@@ -26,8 +24,6 @@ export const REF_PRIOR = [1, 1, 0.6, 1, 1];
 /** Écart ramené à 1 pour chaque critère : 0,15 de signature, 5 % de proportions, 0,05 de profil, 3 % de dimensions, 1 creux. */
 const SCALES = [0.15, 0.05, 0.05, 0.03, 1];
 const MAX_D = 5;
-const LEARN_RATE = 0.1;
-const MARGIN = 0.1;
 export const PROFILE_POINTS = 32;
 
 export type KeyKind = 'taillee' | 'ebauche';
@@ -150,7 +146,7 @@ export function criteriaDistances(q: RefQuery, s: RefSample): Array<number | nul
   return [sig, prop, prof, dim, creux].map((d, i) => (Number.isFinite(d) ? clip(d, i) : null));
 }
 
-/** Distance combinée : moyenne des critères disponibles, pondérée par les poids appris. */
+/** Distance combinée : moyenne des critères disponibles, pondérée par les poids fixes. */
 export function combine(d: Array<number | null>, w: number[]): number {
   let s = 0, ws = 0;
   d.forEach((x, i) => {
@@ -164,12 +160,12 @@ export function combine(d: Array<number | null>, w: number[]): number {
 /** Ressemblance 0 → 100 % (distance 0 → 100 %, 0,5 → 72 %, 1 → 51 %). */
 export const refScore = (d: number) => (Number.isFinite(d) ? Math.round(100 * Math.exp(-d / 1.5)) : 0);
 
-/** Classement des références (meilleur échantillon de chacune) ; une référence lue dans `texte` est favorisée. */
-export function rankReferences(q: RefQuery, samples: RefSample[], refs: RefInfo[], w: number[], texte?: string | null): RefMatch[] {
+/** Classement des références (meilleur échantillon de chacune, poids fixes REF_PRIOR) ; une référence lue dans `texte` est favorisée. */
+export function rankReferences(q: RefQuery, samples: RefSample[], refs: RefInfo[], texte?: string | null): RefMatch[] {
   const byRef = new Map<string, { d: number; crit: Array<number | null> }>();
   for (const s of samples) {
     const crit = criteriaDistances(q, s);
-    const d = combine(crit, w);
+    const d = combine(crit, REF_PRIOR);
     const cur = byRef.get(s.reference);
     if (!cur || d < cur.d) byRef.set(s.reference, { d, crit });
   }
@@ -194,30 +190,3 @@ export function rankReferences(q: RefQuery, samples: RefSample[], refs: RefInfo[
   return out.sort((a, b) => a.distance - b.distance);
 }
 
-/**
- * Apprentissage des poids (perceptron de classement) : la clé appartient à `trueRef`. Si une autre référence a une
- * distance qui ne dépasse pas celle de la bonne de la marge, chaque poids descend le gradient de
- * (D_bonne − D_meilleure_fausse) sur les critères comparables des deux côtés. Renvoie les nouveaux poids, ou null.
- */
-export function learnWeights(q: RefQuery, samples: RefSample[], trueRef: string, w: number[]): number[] | null {
-  const best = new Map<string, { d: number; crit: Array<number | null> }>();
-  for (const s of samples) {
-    const crit = criteriaDistances(q, s);
-    const d = combine(crit, w);
-    const cur = best.get(s.reference);
-    if (!cur || d < cur.d) best.set(s.reference, { d, crit });
-  }
-  const good = best.get(trueRef);
-  if (!good || !Number.isFinite(good.d)) return null;
-  let wrong: { d: number; crit: Array<number | null> } | null = null;
-  for (const [ref, m] of best) if (ref !== trueRef && Number.isFinite(m.d) && (!wrong || m.d < wrong.d)) wrong = m;
-  if (!wrong || good.d + MARGIN < wrong.d) return null;
-  let changed = false;
-  const next = w.map((wk, k) => {
-    const a = good.crit[k], b = wrong!.crit[k];
-    if (a === null || b === null) return wk;
-    changed = true;
-    return Math.round(Math.max(0.1, Math.min(10, wk - LEARN_RATE * (a - b))) * 1000) / 1000;
-  });
-  return changed ? next : null;
-}

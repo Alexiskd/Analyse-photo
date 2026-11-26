@@ -38,7 +38,7 @@ function cleanMesures(v: unknown): Record<string, unknown> | null {
   return JSON.stringify(out).length <= 65536 ? out : null;
 }
 
-/** Base d'apprentissage cleservia : état du perceptron d'ombre et avis de l'utilisateur sur le détourage. */
+/** Base cleservia : réglages ajustés par les avis et questionnaires de l'utilisateur sur le détourage. */
 @Controller('api/learning')
 export class LearningController {
   @Get()
@@ -150,12 +150,10 @@ export class LearningController {
       priorites: Array.isArray(r.priorites) ? r.priorites.filter((x): x is string => typeof x === 'string').map((x) => x.slice(0, 40)).slice(0, 10) : [],
       commentaire: typeof r.commentaire === 'string' ? r.commentaire.slice(0, 1000) : undefined,
     };
-    const st = body?.stats;
-    const k = st ? { creux: num(st.creux), depthMax: num(st.depthMax), depthStd: num(st.depthStd), nominal: num(st.nominal), removedPercent: num(st.removedPercent) } : undefined;
-    return learning.form(imageId, form, k);
+    return learning.form(imageId, form);
   }
 
-  /** Clé taillée ou ébauche (au moins 2 creux ?) : body = statistiques du profil dense ; enregistré et appris. */
+  /** Clé taillée ou ébauche (au moins 2 creux ?) : body = statistiques du profil dense ; type enregistré avec la photo. */
   @Post(':imageId/kind')
   kind(
     @Param('imageId', ParseUUIDPipe) imageId: string,
