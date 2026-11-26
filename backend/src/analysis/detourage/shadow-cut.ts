@@ -153,6 +153,7 @@ export function cutShadow(mask: Uint8Array, gray: Gray, weights: number[] = SHAD
   let featN = 0, updates = 0, removedPx = 0;
   for (const sigma of [1, -1] as const) {
     const edgeT = new Float64Array(cols).fill(NaN), runL = new Float64Array(cols);
+    const bandMean = new Float64Array(cols).fill(NaN), metMean = new Float64Array(cols).fill(NaN);
     const best = new Float64Array(cols);
     const colFeats: Array<Array<number[]> | null> = new Array(cols).fill(null);
     for (let k = 0; k < cols; k++) {
@@ -185,6 +186,14 @@ export function cutShadow(mask: Uint8Array, gray: Gray, weights: number[] = SHAD
       }
       best[k] = bc;
       colFeats[k] = fs;
+      // Gris moyens bande / métal de la coupe retenue (veto teinte du consensus).
+      if (bc > 0) {
+        const K = Math.max(3, Math.min(8, bc));
+        const band = gp.slice(0, bc), met = gp.slice(bc + 1, bc + 1 + K);
+        const mean = (v: number[]) => (v.length ? v.reduce((a, b) => a + b, 0) / v.length : bg);
+        bandMean[k] = mean(band);
+        metMean[k] = mean(met);
+      }
     }
     // 3) Consensus le long de la clé.
     const valid: number[] = [], found: number[] = [];
@@ -195,7 +204,15 @@ export function cutShadow(mask: Uint8Array, gray: Gray, weights: number[] = SHAD
     // Une ombre est une vraie bande (≥ 3 px et ≥ 6 % de l'épaisseur) : l'arête brillante d'un ou deux pixels n'en est pas une.
     const runs: number[] = [];
     for (const k of valid) runs.push(runL[k]);
-    const cut = coverage >= opts.minCoverage && med >= Math.max(3, 0.06 * median(runs)) && spread <= opts.maxSpread;
+    // Veto teinte : une ombre est du FOND assombri — sa bande est nécessairement plus proche du gris
+    // du fond que le métal ne l'est. Une « bande » aussi éloignée du fond que le métal lui-même
+    // (lame lisse et uniforme d'une clé grise) n'est pas une ombre : c'est du métal, jamais coupée.
+    const mbv: number[] = [], mmv: number[] = [];
+    for (const k of valid) if (best[k] > 0 && Number.isFinite(bandMean[k])) { mbv.push(bandMean[k]); mmv.push(metMean[k]); }
+    const gapSpan = Math.abs(metal - bg);
+    const notShadowHue = mbv.length >= 8 && gapSpan >= 12 &&
+      Math.abs(median(mbv) - bg) > 0.85 * Math.max(1, Math.abs(median(mmv) - bg));
+    const cut = !notShadowHue && coverage >= opts.minCoverage && med >= Math.max(3, 0.06 * median(runs)) && spread <= opts.maxSpread;
     const final = new Float64Array(cols);
     if (cut) {
       const R = 10;
