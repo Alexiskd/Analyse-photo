@@ -399,8 +399,13 @@ export function localBackgroundModel(R: Uint8Array, G: Uint8Array, B: Uint8Array
   // est tirée vers l'intrus. On la recalcule sur les seuls pixels proches du modèle (±15 % de
   // luminance), deux fois : les tuiles contaminées reviennent à la couleur du fond qui les entoure.
   for (let pass = 0; pass < 4; pass++) {
+    const starved = new Uint8Array(gw * gh);
     const nextV = V.map((v) => v.slice() as [number, number, number]);
     for (let ty = 0; ty < gh; ty++) for (let tx = 0; tx < gw; tx++) {
+      // Tuile non-fond : sa valeur vient des tuiles voisines ; la recalculer sur ses propres
+      // pixels y réintroduirait la clé (souvent de luminance proche du fond) et recontaminerait
+      // l'interpolation autour de l'objet. On ne raffine que les tuiles de fond.
+      if (!isBg[ty * gw + tx]) continue;
       const r: number[] = [], g: number[] = [], b: number[] = [];
       let total = 0;
       for (let y = ty * tile; y < Ty(ty, tile, h); y += 2)
@@ -412,8 +417,28 @@ export function localBackgroundModel(R: Uint8Array, G: Uint8Array, B: Uint8Array
           r.push(R[i]); g.push(G[i]); b.push(B[i]);
         }
       if (r.length >= total * 0.25) nextV[ty * gw + tx] = [med(r), med(g), med(b)];
+      else starved[ty * gw + tx] = 1;
     }
     for (let k = 0; k < V.length; k++) V[k] = nextV[k];
+    // Tuile affamée (ombre portée, objet : presque aucun pixel proche du modèle) : sa médiane
+    // d'origine est celle de l'intrus. Elle hérite de la couleur de ses voisines, par vagues,
+    // pour ne pas laisser un fond "trop sombre" qui ferait passer le vrai fond pour plus clair.
+    for (let wave = 0; wave < 3; wave++) {
+      let filled = false;
+      for (let k = 0; k < V.length; k++) {
+        if (!starved[k]) continue;
+        const tx = k % gw, ty = (k - tx) / gw;
+        const r: number[] = [], g: number[] = [], b: number[] = [];
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const yy = ty + dy, xx = tx + dx;
+          if ((dx || dy) && yy >= 0 && xx >= 0 && yy < gh && xx < gw && !starved[yy * gw + xx]) {
+            const c = V[yy * gw + xx]; r.push(c[0]); g.push(c[1]); b.push(c[2]);
+          }
+        }
+        if (r.length >= 3) { V[k] = [med(r), med(g), med(b)]; starved[k] = 0; filled = true; }
+      }
+      if (!filled) break;
+    }
   }
   const bgTile = (x: number, y: number) => isBg[Math.min(gh - 1, Math.floor(y / tile)) * gw + Math.min(gw - 1, Math.floor(x / tile))];
   return { model, bgTile, tile, gw, gh, isBg };
@@ -626,8 +651,14 @@ export function eraseBackground(
   const cutScale = Math.min(1, 600 / Math.max(w, h));
   const sc = (src: Uint8Array) => resizeArea({ data: src, width: w, height: h }, cutScale);
   const R = sc(Rw), G = sc(Gw), B = sc(Bw);
+  // Bruit de capteur tué avant toute décision : le grain d'un fond sombre ou texturé fait varier le
+  // ratio au fond de ±0,05 par pixel, ce qui transforme des miettes de bruit en graines objet et
+  // empoisonne le GMM. Un médian 5×5 par canal (les bords restent nets) suffit.
+  const Rb = medianBlur5(R), Gb = medianBlur5(G), Bb = medianBlur5(B);
+  
   const grayS = sc(gray.data);
   const cw = R.width, chh = R.height, cn = cw * chh;
+  const Rc = Rb, Gc = Gb, Bc = Bb;
 
   /* Caractéristiques : R, V, B normalisés + écart de luminance au fond local (sépare métal / ombre). */
   const DIM = 4;
@@ -640,10 +671,10 @@ export function eraseBackground(
     const wx = Math.min(w - 1, x / cutScale), wy = Math.min(h - 1, y / cutScale);
     const e = bg(wx, wy);
     const le = e[0] + e[1] + e[2] + 1;
-    const lp = R.data[i] + G.data[i] + B.data[i] + 1;
-    feat[i * DIM] = R.data[i] / 255;
-    feat[i * DIM + 1] = G.data[i] / 255;
-    feat[i * DIM + 2] = B.data[i] / 255;
+    const lp = Rc.data[i] + Gc.data[i] + Bc.data[i] + 1;
+    feat[i * DIM] = Rc.data[i] / 255;
+    feat[i * DIM + 1] = Gc.data[i] / 255;
+    feat[i * DIM + 2] = Bc.data[i] / 255;
     feat[i * DIM + 3] = Math.max(-1, Math.min(1, Math.log(lp / le))) * 2;
     lumPx[i] = le;
     ratioPx[i] = lp / le;
@@ -655,8 +686,8 @@ export function eraseBackground(
     const wx = Math.min(w - 1, x / cutScale), wy = Math.min(h - 1, y / cutScale);
     const e = bg(wx, wy);
     const le = lumPx[i];
-    const lp = R.data[i] + G.data[i] + B.data[i] + 1;
-    dcPx[i] = Math.abs(R.data[i] / lp - e[0] / le) + Math.abs(G.data[i] / lp - e[1] / le) + Math.abs(B.data[i] / lp - e[2] / le);
+    const lp = Rc.data[i] + Gc.data[i] + Bc.data[i] + 1;
+    dcPx[i] = Math.abs(Rc.data[i] / lp - e[0] / le) + Math.abs(Gc.data[i] / lp - e[1] / le) + Math.abs(Bc.data[i] / lp - e[2] / le);
   }
   // Texture à la taille de coupe (gradient simple) et tuile de fond.
   const texPx = new Float64Array(cn);
@@ -689,7 +720,7 @@ export function eraseBackground(
       const textureT = opts.texture ?? Math.max(5, 1.7 * tHi * relax);
       if (ratioPx[i] > brighterT || ratioPx[i] < darkerT) { s[i] = 1; continue; }
       if (dcPx[i] > chromaT * relax) { s[i] = 1; continue; }
-      if ((ratioPx[i] < 0.95 || dcPx[i] > chromaT / 2) && texPx[i] > textureT) s[i] = 1;
+      if ((ratioPx[i] < 0.95 || dcPx[i] > chromaT / 2) && texPx[i] > textureT) { s[i] = 1; }
     }
     return s;
   };
@@ -724,19 +755,22 @@ export function eraseBackground(
      dégrade doucement : le flot passe ; le bord net métal / fond, lui, bloque). Ces pixels deviennent
      graines FOND dures, l'ombre n'entre donc jamais dans le GMM objet. */
   {
-    const nearFg = morph(seedFg, cw, chh, 2, true); // mur autour des graines objet
     const pseudo = new Uint8Array(cn);
     for (let i = 0; i < cn; i++) {
-      if (seedBg[i] || seedFg[i] || nearFg[i]) continue;
+      if (seedBg[i] || seedFg[i]) continue;
       const x = i % cw, y = (i / cw) | 0;
       const tT = tileField(texL, Math.min(w - 1, x / cutScale), Math.min(h - 1, y / cutScale));
       const lisse = texPx[i] < Math.max(2.5, 1.5 * tT);
+      // Pas de mur près des graines objet : le médian 5×5 fait déborder la couleur de l'objet de
+      // 2 px dans l'ombre, et le mur de 2 px autour de ces fausses graines rendait l'ombre lisse
+      // collée à la lame inatteignable. Un vrai bord a un fort gradient : il rate le test lisse
+      // et n'est jamais pseudo, le bord de l'objet reste protégé sans mur.
       if (lisse && ratioPx[i] >= 0.5 && ratioPx[i] < 1.0 && dcPx[i] < 0.45 * chromaT) pseudo[i] = 1;
     }
     // Flot depuis le bord de l'image : traverse les graines fond et les pseudo, jamais le reste.
     const visited = new Uint8Array(cn);
     const queue: number[] = [];
-    const lumaOf = (i: number) => 0.3 * R.data[i] + 0.59 * G.data[i] + 0.11 * B.data[i];
+    const lumaOf = (i: number) => 0.3 * Rc.data[i] + 0.59 * Gc.data[i] + 0.11 * Bc.data[i];
     const push = (i: number, p = -1) => {
       if (visited[i]) return;
       if (!(seedBg[i] || pseudo[i])) return;
@@ -780,6 +814,7 @@ export function eraseBackground(
      λ = 9, β = 1/(2·moyenne des ||Δc||²). */
   const pairsH = chh * (cw - 1), pairsV = (chh - 1) * cw, nPairs = pairsH + pairsV;
   const cap = new Float64Array(2 * nPairs);
+  let beta = 1;
   {
     let mean = 0;
     for (let i = 0; i < cn; i++) { /* pas de couleur locale ici : moyenne calculée ci-dessous */ }
@@ -797,7 +832,7 @@ export function eraseBackground(
       acc.push(dd);
     }
     mean = acc.length ? acc.reduce((a, b) => a + b, 0) / acc.length : 1e-3;
-    const beta = 1 / (2 * Math.max(1e-4, mean));
+    beta = 1 / (2 * Math.max(1e-4, mean));
     const LAM = 9;
     // Canny à la taille de coupe : affaiblit la frontière sur les bords détectés (le métal y tranche).
     const grayCut = { data: grayS.data, width: cw, height: chh };
@@ -835,7 +870,11 @@ export function eraseBackground(
       if (seedFg[i]) { cut.seedFg(i); continue; }
       const dFg = gmmFg.cost(feat, i * DIM);
       const dBg = gmmBg.cost(feat, i * DIM);
-      cut.setData(i, dBg, dFg);
+      // −log N(x) est négatif quand la densité dépasse 1 : le graphe de flot exige des capacités
+      // ≥ 0. Décaler les deux coûts d'un même minimum par pixel (même coût de toute affectation)
+      // ramène les capacités en terrain positif sans changer la coupe optimale.
+      const sh = Math.min(dBg, dFg, 0);
+      cut.setData(i, dBg - sh, dFg - sh);
     }
     cut.run();
     labels = cut.labels();
