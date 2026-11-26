@@ -123,7 +123,8 @@ CREATE TABLE IF NOT EXISTS scan_feedback (
   reponses jsonb,
   effets jsonb
 );
-CREATE INDEX IF NOT EXISTS scan_feedback_photo ON scan_feedback (photo_id);
+-- Aucune requête ne cherche les questionnaires par photo : index retiré (PgHero : jamais utilisé).
+DROP INDEX IF EXISTS scan_feedback_photo;
 CREATE TABLE IF NOT EXISTS ponderations (
   id bigserial PRIMARY KEY,
   created_at timestamptz NOT NULL DEFAULT now(),
@@ -150,11 +151,17 @@ CREATE TABLE IF NOT EXISTS placements (
   creux jsonb,
   reperes integer
 );
-CREATE INDEX IF NOT EXISTS placements_photo ON placements (photo_id);
 -- Chaque scan est gardé : photo réduite (JPEG ≤ 1200 px) et mesures complètes de chaque placement (profil, creux en px
 -- et en mm, échelles, référence).
 ALTER TABLE photos ADD COLUMN IF NOT EXISTS image bytea;
 ALTER TABLE placements ADD COLUMN IF NOT EXISTS mesures jsonb;
+-- JPEG déjà compressé : stockage hors ligne sans tentative de compression.
+ALTER TABLE photos ALTER COLUMN image SET STORAGE EXTERNAL;
+-- Un seul placement par scan (le dernier calcul, en mm dès que l'échelle est posée) au lieu d'une ligne par recalcul :
+-- doublons existants retirés (le plus récent est gardé), puis index unique sur photo_id (utilisé par l'upsert).
+DELETE FROM placements a USING placements b WHERE a.photo_id = b.photo_id AND a.id < b.id;
+DROP INDEX IF EXISTS placements_photo;
+CREATE UNIQUE INDEX IF NOT EXISTS placements_photo_unique ON placements (photo_id);
 CREATE INDEX IF NOT EXISTS photos_created ON photos (created_at);
 CREATE INDEX IF NOT EXISTS scan_feedback_created ON scan_feedback (created_at);
 CREATE INDEX IF NOT EXISTS placements_created ON placements (created_at);
@@ -570,12 +577,14 @@ class LearningStore {
         const j = (v: unknown) => (v === undefined || v === null ? null : JSON.stringify(v));
         await this.pg.query(
           `INSERT INTO placements (photo_id, butee, pointe, origine, axe_u, axe_n, longueur_px, angle_deg, miroir, hauteur_dents_px, cote_plat_px, creux, reperes, mesures)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+           ON CONFLICT (photo_id) DO UPDATE SET created_at = now(), butee = $2, pointe = $3, origine = $4, axe_u = $5, axe_n = $6,
+             longueur_px = $7, angle_deg = $8, miroir = $9, hauteur_dents_px = $10, cote_plat_px = $11, creux = $12, reperes = $13, mesures = $14`,
           [id, j(p.butee), j(p.pointe), j(p.origine), j(p.u), j(p.n), p.longueurPx ?? null, p.angleDeg ?? null, !!p.miroir, p.hauteurDentsPx ?? null, p.cotePlatPx ?? null, j(p.creux ?? []), p.reperes ?? null, j(p.mesures)],
         );
         if (++this.writes % 25 === 1) void this.prune();
       } else if (this.file) {
-        this.placementsFile = [...this.placementsFile, { photoId: id, createdAt: new Date().toISOString(), ...p }].slice(-MAX_FILE_PHOTOS);
+        this.placementsFile = [...this.placementsFile.filter((x) => x.photoId !== id), { photoId: id, createdAt: new Date().toISOString(), ...p }].slice(-MAX_FILE_PHOTOS);
         await this.saveFile();
       }
     }).catch((e: Error) => console.warn(`[cleservia] placement non enregistré : ${e.message}`));
