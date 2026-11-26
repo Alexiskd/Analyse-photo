@@ -1,5 +1,5 @@
 import { BadRequestException, Body, Controller, Delete, Get, NotFoundException, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
-import { ImageStoreService } from './image-store.service';
+import { ImageStoreService } from '../image-store.service';
 import { blankSignature } from './blank-signature';
 import { KeyKind, normalizeProfile } from './reference-model';
 import { references } from './reference-store';

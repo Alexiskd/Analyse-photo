@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { maskOf } from './helpers';
-import { segment, keyFrame } from '../src/analysis/segmentation';
-import { alignKey } from '../src/analysis/align';
+import { segment, keyFrame } from '../src/analysis/mesure/segmentation';
+import { alignKey } from '../src/analysis/mesure/align';
 
 /** Clé (tête carrée, lame entaillée) tournée de `deg`, tête à droite ou à gauche. */
 function photo(deg: number, headRight: boolean) {

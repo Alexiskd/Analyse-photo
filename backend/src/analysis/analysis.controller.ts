@@ -25,15 +25,15 @@ const imageCache = (res: Response, v?: string) =>
   res.setHeader('Cache-Control', v ? 'private, max-age=31536000, immutable' : 'private, max-age=3600');
 import { ImageStoreService } from './image-store.service';
 import { analyze, detectCoin } from './analysis.logic';
-import { Blank, extractBlank } from './blank';
-import { Bitting, readBitting } from './bitting';
-import { AutoScale, MeasureOptions, autoScale, measure } from './measure';
-import { Pose, estimatePose } from './pose';
-import { KeyFrame, keyFrame, snapMarker } from './segmentation';
-import { ScaleEnds } from './scale-ends';
-import { KeyEnds, bottomTangent, headBottomOffset } from './key-ends';
-import { DenseProfile } from './dense-profile';
-import { Palette } from './palette';
+import { Blank, extractBlank } from './references/blank';
+import { Bitting, readBitting } from './mesure/bitting';
+import { AutoScale, MeasureOptions, autoScale, measure } from './mesure/measure';
+import { Pose, estimatePose } from './mesure/pose';
+import { KeyFrame, keyFrame, snapMarker } from './mesure/segmentation';
+import { ScaleEnds } from './mesure/scale-ends';
+import { KeyEnds, bottomTangent, headBottomOffset } from './mesure/key-ends';
+import { DenseProfile } from './mesure/dense-profile';
+import { Palette } from './mesure/palette';
 import { AnalyzeRequest, AnalyzeResult, DetectCoinResult, ImageInfo, Point } from './analysis.types';
 
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);

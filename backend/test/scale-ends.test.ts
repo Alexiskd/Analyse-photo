@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { maskOf } from './helpers';
-import { segment } from '../src/analysis/segmentation';
-import { scaleFromEnds } from '../src/analysis/scale-ends';
+import { segment } from '../src/analysis/mesure/segmentation';
+import { scaleFromEnds } from '../src/analysis/mesure/scale-ends';
 
 /**
  * Clé synthétique tournée de `deg` autour de (cx, cy). Repère clé : tête x ∈ [0, 320), lame jusqu'à

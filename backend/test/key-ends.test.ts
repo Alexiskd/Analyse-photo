@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { maskOf } from './helpers';
-import { segment } from '../src/analysis/segmentation';
-import { autoKeyEnds } from '../src/analysis/key-ends';
+import { segment } from '../src/analysis/mesure/segmentation';
+import { autoKeyEnds } from '../src/analysis/mesure/key-ends';
 
 /** Clé tournée de `deg` : tête x ∈ [0, 320), épaulement en x = 320, lame jusqu'à x = 1120, entailles côté y = 0. */
 function rotatedKey(deg: number, opts: { headDrop?: number; flip?: boolean } = {}) {
@@ -69,8 +69,8 @@ test('sans épaulement net : butée estimée, confiance basse', () => {
 });
 
 test('bas de la tête : l’ombre sous la lame ne le déplace pas', async () => {
-  const { keyFrame } = await import('../src/analysis/segmentation');
-  const { headBottomOffset } = await import('../src/analysis/key-ends');
+  const { keyFrame } = await import('../src/analysis/mesure/segmentation');
+  const { headBottomOffset } = await import('../src/analysis/mesure/key-ends');
   const { rgb, w, h, toImg } = rotatedKey(0);
   // Ombre sombre collée sous la lame (x 320 → 900, 25 px sous le dos) : gardée par le détourage.
   for (let kx = 330; kx < 900; kx++) for (let ky = 100; ky < 125; ky++) {
@@ -86,7 +86,7 @@ test('bas de la tête : l’ombre sous la lame ne le déplace pas', async () => 
 });
 
 test('axe X collé : tangent au bas de la tête, même pour un axe incliné de quelques degrés', async () => {
-  const { bottomTangent } = await import('../src/analysis/key-ends');
+  const { bottomTangent } = await import('../src/analysis/mesure/key-ends');
   const { rgb, w, h, toImg } = rotatedKey(0);
   const seg = segment(maskOf(rgb, w, h), w, h);
   // Axe horizontal passant 30 px sous le cran de butée : décalage ≈ +30 vers le haut... ici n = (0, −1).

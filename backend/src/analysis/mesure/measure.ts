@@ -4,8 +4,8 @@
  */
 import { Gray } from './vision';
 import { Segmentation, keyFrame } from './segmentation';
-import { Blank, extractBlank } from './blank';
-import { Point } from './analysis.types';
+import { Blank, extractBlank } from '../references/blank';
+import { Point } from '../analysis.types';
 
 export type ScaleSource = 'client' | 'piece' | 'longueur' | null;
 

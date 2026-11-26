@@ -5,7 +5,7 @@
  * Les profondeurs sont ramenées à des niveaux par le pas de profondeur du fabricant (catalogue ou saisi),
  * sinon par un pas estimé à partir des profondeurs mesurées (niveaux alors relatifs).
  */
-import { Point } from './analysis.types';
+import { Point } from '../analysis.types';
 import { Segmentation, keyFrame } from './segmentation';
 import { Gray } from './vision';
 

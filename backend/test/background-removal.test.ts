@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { segment } from '../src/analysis/segmentation';
-import { rotateMask } from '../src/analysis/background-removal';
+import { segment } from '../src/analysis/mesure/segmentation';
+import { rotateMask } from '../src/analysis/detourage/background-removal';
 
 /** Masque alpha type gomme locale : clé plate (tête + lame) sur fond retiré. */
 function keyAlpha(w: number, h: number) {

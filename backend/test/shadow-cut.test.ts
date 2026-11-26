@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cutShadow } from '../src/analysis/shadow-cut';
+import { cutShadow } from '../src/analysis/detourage/shadow-cut';
 
 /** Lame texturée (rangées 60..119) au bord net, ombre lisse dessous (120..139), fond clair ; dents en haut. */
 function scene(withShadow: boolean, angle = 0) {

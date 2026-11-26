@@ -2,7 +2,7 @@ import { BadRequestException, Body, Controller, Get, Headers, Post, Unauthorized
 import { CATALOG_SOURCES, rankSources, searchPageUrl } from './catalog-sources';
 import { addContribution, sanitizeDimensions } from './catalog-lookup';
 import { ocrCatalog } from './catalog-ocr';
-import { decryptJwt, encryptJwt } from '../security/jwe';
+import { decryptJwt, encryptJwt } from '../../security/jwe';
 
 const REF = /^[\w .\-/]{1,40}$/;
 const clean = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 60) : undefined);

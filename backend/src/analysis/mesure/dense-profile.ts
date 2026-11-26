@@ -4,7 +4,7 @@
  * des entailles (bords affinés sur le pixel derrière). Les hauteurs restent mesurées depuis l'axe X. Toute la surface de la lame est couverte ; les hauteurs mesurées donnent les creux et leurs
  * statistiques (nombre, profondeur moyenne / médiane / min / max / écart-type, largeur, espacement, surface retirée).
  */
-import { Point } from './analysis.types';
+import { Point } from '../analysis.types';
 import { Segmentation, keyFrame, refineEdge, refineEdgeBehind } from './segmentation';
 import { Gray } from './vision';
 

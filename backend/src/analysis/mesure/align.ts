@@ -6,7 +6,7 @@
  * photo, couleur médiane du bord de la photo (le fond).
  */
 import { KeyFrame } from './segmentation';
-import { Point } from './analysis.types';
+import { Point } from '../analysis.types';
 
 export interface AlignResult {
   rgb: Uint8Array;

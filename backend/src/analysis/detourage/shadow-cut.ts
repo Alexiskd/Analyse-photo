@@ -16,7 +16,7 @@
  * colonne ; quand le perceptron seul aurait choisi autre chose, ses poids sont corrigés. L'avis de l'utilisateur
  * (ombre restée / clé rognée) déplace le seuil.
  */
-import { Gray } from './vision';
+import { Gray } from '../mesure/vision';
 
 export const SHADOW_FEATURES = ['biais', 'texture bande/métal', 'bord net', 'uniformité bande/métal', 'écart de gris', 'épaisseur relative', 'proximité du fond'];
 /** Poids de départ (avant tout apprentissage) : bande lisse et uniforme, bord net, bande fine. */

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { segment } from '../src/analysis/segmentation';
-import { removeBackground } from '../src/analysis/background-removal';
+import { segment } from '../src/analysis/mesure/segmentation';
+import { removeBackground } from '../src/analysis/detourage/background-removal';
 
 /** Bruit déterministe ([-1, 1]) par pixel. */
 const noise = (x: number, y: number) => {

@@ -2,8 +2,8 @@
  * Ébauche de la clé plate : dimensions, contour et échelle automatique (pièce de 2 € détectée).
  * Aucune identification de référence commerciale : uniquement ce qui est mesuré sur la photo.
  */
-import { Point } from './analysis.types';
-import { KeyFrame, Segmentation, keyFrame } from './segmentation';
+import { Point } from '../analysis.types';
+import { KeyFrame, Segmentation, keyFrame } from '../mesure/segmentation';
 
 export interface BlankScale {
   mmPerPx: number | null;

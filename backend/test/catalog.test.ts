@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { htmlToLines, parseDimensions, parseSearchResults } from '../src/analysis/catalog-lookup';
-import { parseIdentification } from '../src/analysis/identify';
-import { catalogScale } from '../src/analysis/measure';
+import { htmlToLines, parseDimensions, parseSearchResults } from '../src/analysis/catalogue/catalog-lookup';
+import { parseIdentification } from '../src/analysis/identification/identify';
+import { catalogScale } from '../src/analysis/mesure/measure';
 
 test('DOM : tableau « Uses / Blade Length / Blade Width » d’une fiche produit', () => {
   const html = `<html><head><script>var x = "Blade Length 99 mm";</script></head><body>

@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { maskOf } from './helpers';
-import { segment } from '../src/analysis/segmentation';
-import { rgbToGray } from '../src/analysis/vision';
-import { readBitting } from '../src/analysis/bitting';
+import { segment } from '../src/analysis/mesure/segmentation';
+import { rgbToGray } from '../src/analysis/mesure/vision';
+import { readBitting } from '../src/analysis/mesure/bitting';
 
 /**
  * Photo synthétique : tête à gauche, lame dont le dos (bas) est rectiligne et le bord haut porte

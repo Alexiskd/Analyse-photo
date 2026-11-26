@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { filterSurface } from '../src/analysis/surface-filter';
+import { filterSurface } from '../src/analysis/detourage/surface-filter';
 
 test('filtre de surface : trous bouchés, anneau gardé, îlots retirés, contour dé-crénelé', () => {
   const [w, h] = [400, 200];
@@ -27,7 +27,7 @@ test('filtre de surface : trous bouchés, anneau gardé, îlots retirés, contou
 });
 
 test('bord du détourage affiné au mi-niveau : débordement de 2 px corrigé, reflet rogné rendu', async () => {
-  const { refineMaskEdges } = await import('../src/analysis/surface-filter');
+  const { refineMaskEdges } = await import('../src/analysis/detourage/surface-filter');
   const [w, h] = [300, 160];
   const g = new Uint8Array(w * h).fill(210);
   for (let y = 40; y < 120; y++) for (let x = 50; x < 250; x++) g[y * w + x] = 90; // clé
