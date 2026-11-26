@@ -129,8 +129,6 @@ export default function App() {
   const [cutout, setCutout] = useState<ImageBitmap | null>(null);
   // Profil dense (repères du cran de butée à la pointe, creux et statistiques), recalculé avec les axes.
   const [dense, setDense] = useState<DenseProfile | null>(null);
-  /** Repères « dent la plus haute » / « côté plat » : incrémenté par le bouton pour recalculer le profil dense. */
-  const [guidesRedo, setGuidesRedo] = useState(0);
   const [showDense, setShowDense] = useState(true);
   // Repères des creux tracés automatiquement (un par creux du profil dense) ; ceux tracés à la main sont gardés.
   const [autoCreux, setAutoCreux] = useState(true);
@@ -217,7 +215,7 @@ export default function App() {
   }, [yKey]);
 
   // Profil dense : dès que les axes X,Y (cran de butée → pointe) existent ou changent, à l'échelle de l'image.
-  const denseKey = axes ? [axes.frame.origin[0], axes.frame.origin[1], axes.frame.u[0], axes.frame.u[1], axes.frame.xMax, axes.unit ?? 'mm', axes.mmPerPx, axes.mmPerPxY ?? '', String(guidesRedo)].join(',') : '';
+  const denseKey = axes ? [axes.frame.origin[0], axes.frame.origin[1], axes.frame.u[0], axes.frame.u[1], axes.frame.xMax, axes.unit ?? 'mm', axes.mmPerPx, axes.mmPerPxY ?? ''].map(String).join(',') : '';
   useEffect(() => {
     setDense(null);
     if (!image || !axes || !(axes.frame.xMax > 10)) return;
@@ -1105,23 +1103,6 @@ export default function App() {
   };
 
   /**
-   * Replacer les repères « dent la plus haute » et « côté plat » : axe X recollé au bas de la clé (tangente au
-   * contour), puis profil dense recalculé, ce qui repositionne les deux repères et les creux.
-   */
-  const replaceToothFlat = async () => {
-    if (!image || !axes) return setInfo('Ouvrez une clé et posez les axes X,Y avant de replacer les repères.');
-    setMode('pan');
-    try {
-      const frame = await glueToKey(image, axes.frame);
-      setAxes({ ...axes, frame });
-      setInfo('Repères « dent la plus haute » et « côté plat » replacés : axe X recollé au bas de la clé, profil dense recalculé.');
-    } catch (e) {
-      setInfo('Repères : recalcul sans recollage de l\u2019axe X (' + errorText(e) + ').');
-    }
-    setGuidesRedo((n) => n + 1);
-  };
-
-  /**
    * Cran de butée et pointe placés automatiquement (moteur key-ends) : axes X,Y à l'échelle de l'image (px),
    * axe Y sur le cran de butée trouvé, axe X sur le bas de la tête. Aucune dimension n'est demandée.
    */
@@ -1300,7 +1281,6 @@ export default function App() {
     { label: 'Ouvrir une photo', short: 'Ouvrir', icon: <AddPhotoAlternateIcon />, onClick: openPhotos, primary: true, always: true },
     { label: 'Tracer repère', short: 'Repère', icon: <LinearScaleIcon />, onClick: startAnnotation, primary: true },
     { label: 'X,Y : cran de butée → pointe', short: 'X,Y', icon: <AddIcon />, onClick: startScale },
-    { label: 'Replacer dent la plus haute et côté plat', short: 'Replacer', icon: <TuneIcon />, onClick: () => void replaceToothFlat() },
     { label: 'Effacer repères', short: 'Effacer', icon: <DeleteSweepIcon />, onClick: clearAnnotations },
     { label: 'Enregistrer image', short: 'Image', icon: <SaveIcon />, onClick: saveAnnotated },
     { label: 'Analyser', short: 'Analyser', icon: <AnalyticsIcon />, onClick: analyze },
@@ -1362,7 +1342,6 @@ export default function App() {
         { label: 'Supprimer repère(s) sélectionné(s)', icon: <DeleteIcon />, onClick: deleteSelected },
         { label: 'Axes X,Y : cran de butée → pointe (mm)', icon: <AddIcon />, onClick: startScale },
         { label: 'Déplacer l’origine des axes', icon: <OpenWithIcon />, onClick: moveAxesOrigin },
-        { label: 'Replacer dent la plus haute et côté plat', icon: <TuneIcon />, onClick: () => void replaceToothFlat() },
       ],
     },
   ];
