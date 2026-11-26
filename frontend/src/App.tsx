@@ -387,6 +387,23 @@ export default function App() {
     setAxes({ ...axes, unit: 'mm', mmPerPx, mmPerPxY: y ?? mmPerPx, keyLengthMm: Math.round(axes.frame.lengthPx * mmPerPx * 100) / 100, stepMm: 1, pose: null, fromMarkers: undefined });
     setRefScale({ imageId: image.id, libelle: d.libelle || 'cotes du questionnaire' });
   };
+  /**
+   * Distance réelle saisie dans le résultat des repères : X = butée → pointe, Y = côté plat → dent la plus haute.
+   * Seule l'échelle de l'axe saisi change (mm/px) ; aucun point n'est déplacé. L'autre axe garde son échelle
+   * (ou prend la même tant qu'aucune échelle en mm n'existe).
+   */
+  const setRealDim = (axis: 'x' | 'y', mm: number) => {
+    const m = refMesures();
+    if (!image || !axes || !m) return setInfo('Échelle impossible : la clé (butée, pointe, profil) n’est pas encore détectée.');
+    const px = axis === 'x' ? m.longueurPx : m.largeurPx;
+    if (!px) return setInfo(axis === 'x' ? 'Butée → pointe non détectée.' : 'Côté plat → dent la plus haute non détecté.');
+    const k = mm / px;
+    const isMm = axes.unit === 'mm';
+    const mmPerPx = axis === 'x' ? k : isMm ? axes.mmPerPx : k;
+    const mmPerPxY = axis === 'y' ? k : isMm ? (axes.mmPerPxY ?? axes.mmPerPx) : k;
+    setAxes({ ...axes, unit: 'mm', mmPerPx, mmPerPxY, keyLengthMm: Math.round(axes.frame.lengthPx * mmPerPx * 1000) / 1000, stepMm: 1, pose: null, fromMarkers: undefined });
+    setRefScale({ imageId: image.id, libelle: 'distances saisies (repères)' });
+  };
   // Reconnaissance de l'ébauche dès le premier profil dense de chaque photo : la référence reconnue pose les échelles.
   const refMatched = useRef(new Set<string>());
   useEffect(() => {
@@ -1323,7 +1340,6 @@ export default function App() {
   const factor = (image?.factorsToken && factorsByToken[image.factorsToken]) || NO_FACTOR;
   const otherFactor = (otherSnap?.image.factorsToken && factorsByToken[otherSnap.image.factorsToken]) || NO_FACTOR;
   const mmAxes = axes && axes.unit !== 'px' ? axes : null;
-  const umPerPx = mmAxes ? mmAxes.mmPerPx * 1000 : null;
   const scaleSource = mmAxes?.fromMarkers
     ? `Échelle chiffrée : écarts réels saisis (${mmAxes.fromMarkers}). X, écarts, longueurs chiffrés ; profondeurs en clair.`
     : mmAxes
@@ -1409,7 +1425,17 @@ export default function App() {
                 </ButtonGroup>
               </Box>
             )}
-            <MeasureTable annotations={annotations} onButeeAdjust={adjustButee} selected={selected} onSelect={setSelected} umPerPx={umPerPx} scaleSource={scaleSource} axes={mmAxes} depths={markerDepths} />
+            <MeasureTable
+              annotations={annotations}
+              onButeeAdjust={adjustButee}
+              selected={selected}
+              onSelect={setSelected}
+              scaleSource={scaleSource}
+              axes={mmAxes}
+              depths={markerDepths}
+              measured={refMesures()}
+              onRealDim={setRealDim}
+            />
             {faceCompare && <FaceCompareCard compare={faceCompare} tolMm={faceTolMm} onTol={setFaceTolMm} />}
           </>
         )}
