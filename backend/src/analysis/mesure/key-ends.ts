@@ -3,11 +3,11 @@
  *
  * Dans le repère de la clé (keyFrame : X de la tête vers la pointe, Y du dos vers les entailles), la silhouette
  * détourée est découpée en colonnes de 1 px le long de X ; pour chaque colonne on garde le haut (côté entailles).
- * - Pointe : colonne la plus avancée vers la pointe ; point = milieu de la silhouette sur ses 0,5 % finaux.
- * - Cran de butée : en remontant de la pointe vers la tête, première position où le haut de la clé dépasse
- *   nettement (≥ 20 % de la hauteur de lame, sur 3 colonnes de suite) le haut nominal de la lame : c'est
- *   l'épaulement côté entailles, qui bute contre le cylindre. Le haut nominal est le 90e centile des colonnes
- *   de lame (les entailles, plus basses, ne le tirent pas vers le bas).
+ * - Pointe : extrémité de la silhouette le long de X ; point au milieu de la dernière colonne de 1 px.
+ * - Cran de butée : la plus forte marche ascendante du contour haut, c'est-à-dire la discontinuité
+ *   dominante de la silhouette (l'épaulement de la tête, côté entailles, qui bute contre le cylindre).
+ *   Aucun seuil, centile ni fenêtre pondérée : la marche dominante se désigne par sa taille elle-même ;
+ *   les entailles, graduelles et peu profondes, ne peuvent pas l'emporter sur le saut de hauteur de la tête.
  * Les deux points sont ensuite donnés au moteur d'axes X,Y (scaleFromEnds, mode « butée ») : mêmes accroches
  * et même axe X collé au bas de la tête qu'un placement manuel.
  */
@@ -23,14 +23,30 @@ export interface KeyEnds {
   tip: Point;
   /** Épaulement net trouvé (sinon cran de butée estimé au tiers de la longueur, côté tête). */
   shoulderFound: boolean;
-  /** Confiance 0 → 1 (netteté de l'épaulement). */
+  /** Confiance 0 → 1 : 1 si l'épaulement est trouvé, 0.3 pour la butée estimée au tiers. */
   confidence: number;
 }
 
-const percentile = (v: number[], p: number) => {
-  const s = [...v].sort((a, b) => a - b);
-  return s.length ? s[Math.min(s.length - 1, Math.max(0, Math.round((s.length - 1) * p)))] : NaN;
-};
+/**
+ * Plus forte marche ascendante du contour haut : discontinuité dominante de la silhouette le long de X
+ * (hauteur de la colonne k moins la plus basse des trois colonnes précédentes). Sans pondération ni seuil :
+ * l'épaulement de la tête est la marche la plus haute de la silhouette ; les entailles sont des marches
+ * graduelles et faibles. −1 si aucune marche montante.
+ */
+export function shoulderStepIndex(hi: Float64Array, nb: number): number {
+  let best = -1, bestJump = 0;
+  for (let k = 3; k < nb; k++) {
+    if (!Number.isFinite(hi[k])) continue;
+    const before = Math.min(hi[k - 1], hi[k - 2], hi[k - 3]);
+    if (!Number.isFinite(before)) continue;
+    const jump = hi[k] - before;
+    if (jump > bestJump) {
+      bestJump = jump;
+      best = k;
+    }
+  }
+  return bestJump > 0 ? best : -1;
+}
 
 export function autoKeyEnds(seg: Segmentation): KeyEnds | null {
   const f = keyFrame(seg);
@@ -64,43 +80,26 @@ export function autoKeyEnds(seg: Segmentation): KeyEnds | null {
   }
   const toImg = (s: number, t: number): Point => [(ox + s * ux + t * nx) / scale, (oy + s * uy + t * ny) / scale];
 
-  // Pointe : milieu de la silhouette sur les 0,5 % finaux (au moins 2 px).
-  const tipFrom = sMax - Math.max(2, 0.005 * L);
-  let tSum = 0, tN = 0;
-  for (let i = 0; i < ss.length; i++) if (ss[i] >= tipFrom) { tSum += ts[i]; tN++; }
-  const tip = toImg(sMax, tN ? tSum / tN : 0);
+  // Pointe : extrémité de la silhouette (s = sMax) ; point au milieu de cette colonne, sans fenêtre pondérée.
+  const kTip = nb - 1;
+  const tipT = Number.isFinite(hi[kTip]) && Number.isFinite(lo[kTip]) ? (hi[kTip] + lo[kTip]) / 2 : 0;
+  const tip = toImg(sMax, tipT);
 
-  // Lame : 50 % à 88 % de la longueur depuis la tête.
-  const bladeHi: number[] = [], bladeLo: number[] = [];
-  for (let k = Math.floor(0.5 * nb); k < Math.floor(0.88 * nb); k++) {
-    if (!Number.isFinite(hi[k])) continue;
-    bladeHi.push(hi[k]);
-    bladeLo.push(lo[k]);
-  }
-  const top = percentile(bladeHi, 0.9);
-  const bottom = percentile(bladeLo, 0.5);
-  const H = top - bottom;
-  let shoulder = -1;
-  let rise = 0;
-  if (Number.isFinite(H) && H > 2) {
-    const above = (k: number) => Number.isFinite(hi[k]) && hi[k] > top + 0.2 * H;
-    for (let k = Math.floor(0.88 * nb); k >= Math.floor(0.03 * nb) + 2; k--) {
-      if (above(k) && above(k - 1) && above(k - 2)) {
-        shoulder = k + 1;
-        // Netteté : hauteur de la tête au-dessus de la lame, sur 5 % de longueur après l'épaulement.
-        const headTop = Math.max(...Array.from(hi.subarray(Math.max(0, k - Math.ceil(0.05 * nb)), k + 1)).filter(Number.isFinite));
-        rise = (headTop - top) / H;
-        break;
-      }
-    }
-  }
-  const shoulderFound = shoulder > 0.05 * nb && shoulder < 0.7 * nb;
+  // Cran de butée : la plus forte marche ascendante du contour haut (l'épaulement de la tête, au-dessus du
+  // haut de la lame). Le point est posé sur le contour haut de la colonne côté lame, juste sous la marche ;
+  // sans marche (pas d'épaulement), la butée reste estimée au tiers de la longueur, côté tête.
+  const shoulder = shoulderStepIndex(hi, nb);
+  const shoulderFound = shoulder > 0;
   const sButee = shoulderFound ? sMin + shoulder : sMin + L / 3;
-  const butee = toImg(sButee, Number.isFinite(top) ? top : 0);
+  const kButee = shoulderFound
+    ? Math.max(0, Math.min(nb - 1, shoulder - 1))
+    : Math.max(0, Math.min(nb - 1, Math.floor(sButee - sMin)));
+  const butee = toImg(sButee, Number.isFinite(hi[kButee]) ? hi[kButee] : 0);
 
   const ends = scaleFromEnds(seg, butee, tip, null, 'butee');
   if (!ends) return null;
-  const confidence = shoulderFound ? Math.round(Math.min(1, 0.5 + rise) * 100) / 100 : 0.3;
+  // Confiance fonctionnelle (aucune formule pondérée) : épaulement trouvé, ou butée estimée.
+  const confidence = shoulderFound ? 1 : 0.3;
   return { ends, butee, tip, shoulderFound, confidence };
 }
 
@@ -140,27 +139,11 @@ export function headBottomOffset(seg: Segmentation, f = keyFrame(seg)): number |
   return mins[Math.min(2, mins.length - 1)] / scale;
 }
 
-/** Indice de colonne de l'épaulement (haut de la clé nettement au-dessus du haut de la lame), ou −1. */
-export function shoulderIndex(hi: Float64Array, lo: Float64Array, nb: number): number {
-  const bladeHi: number[] = [], bladeLo: number[] = [];
-  for (let k = Math.floor(0.5 * nb); k < Math.floor(0.88 * nb); k++) {
-    if (!Number.isFinite(hi[k])) continue;
-    bladeHi.push(hi[k]);
-    bladeLo.push(lo[k]);
-  }
-  const top = percentile(bladeHi, 0.9);
-  const H = top - percentile(bladeLo, 0.5);
-  if (!(H > 2)) return -1;
-  const above = (k: number) => Number.isFinite(hi[k]) && hi[k] > top + 0.2 * H;
-  for (let k = Math.floor(0.88 * nb); k >= Math.floor(0.03 * nb) + 2; k--) {
-    if (above(k) && above(k - 1) && above(k - 2)) {
-      const sh = k + 1;
-      return sh > 0.05 * nb && sh < 0.7 * nb ? sh : -1;
-    }
-  }
-  return -1;
+/** Indice de colonne de l'épaulement : la plus forte marche ascendante du contour haut, ou −1. */
+export function shoulderIndex(hi: Float64Array, _lo: Float64Array, nb: number): number {
+  void _lo;
+  return shoulderStepIndex(hi, nb);
 }
-
 
 /**
  * Axe X collé à la clé : pour un axe de direction u (normale n, vers les entailles) passant par `origin`, décalage
