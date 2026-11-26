@@ -952,7 +952,18 @@ export default function App() {
     bitmap &&
     withBusy(async () => {
       try {
-        download(await renderAnnotated(bitmap, image.width, image.height, annotations, markerDepths), 'photo_annotee.png');
+        download(
+          await renderAnnotated(
+            bitmap,
+            image.width,
+            image.height,
+            annotations,
+            markerDepths,
+            // Échelle donnée par l'utilisateur : conversion px → mm adaptée à la photo (X le long de la lame, Y = profondeur).
+            axes?.unit === 'mm' && axes.mmPerPx > 0 ? { mmPerPx: axes.mmPerPx, mmPerPxY: axes.mmPerPxY } : null,
+          ),
+          'photo_annotee.png',
+        );
         setInfo('Image annotée enregistrée.');
       } catch (e) {
         alert(errorText(e));
