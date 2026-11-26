@@ -1,5 +1,14 @@
 import { type ReactNode, useEffect, useState } from 'react';
 import { Button, TextField } from '@mui/material';
+import type { RefMatch } from '../lib/api';
+
+/** Référence de la clé et cotes de la référence (saisies, en mm), enregistrées dans la table references_cles. */
+export interface ScanReference {
+  libelle: string;
+  longueurMm: number | null;
+  largeurMm: number | null;
+  creux: number | null;
+}
 
 export interface ScanAnswers {
   cleTypeReel?: 'taillee' | 'ebauche' | 'inconnu';
@@ -13,6 +22,7 @@ export interface ScanAnswers {
   qualite?: 'bonne' | 'floue' | 'sombre' | 'reflets';
   priorites?: string[];
   commentaire?: string;
+  reference?: ScanReference;
 }
 
 interface Props {
@@ -24,6 +34,8 @@ interface Props {
   mobile: boolean;
   /** Appelé quand le panneau change de taille (ouverture, réduction) : la vue de la photo se recentre. */
   onLayout?: () => void;
+  /** Références les plus ressemblantes (modèle de reconnaissance) : la première pré-remplit la fiche si elle est reconnue. */
+  references?: { matches: RefMatch[]; recognized: RefMatch | null } | null;
 }
 
 type Opt<T extends string> = Array<[T, string]>;
@@ -78,7 +90,13 @@ function Q({ n, title, hint, children }: { n: number; title: string; hint?: stri
  * table scan_feedback de cleservia et règlent le modèle (type réel → perceptron « taille », creux réels → sensibilité
  * des creux, ombre → perceptron d'ombre).
  */
-export function ScanForm({ detected, onSubmit, onClose, mobile, onLayout }: Props) {
+const mmText = (v: number | null | undefined) => (v === null || v === undefined ? '' : String(v).replace('.', ','));
+const toNum = (v: string) => {
+  const n = Number(v.trim().replace(',', '.'));
+  return v.trim() && Number.isFinite(n) && n > 0 ? n : null;
+};
+
+export function ScanForm({ detected, onSubmit, onClose, mobile, onLayout, references }: Props) {
   const [collapsed, setCollapsed] = useState(false);
   useEffect(() => {
     const t = window.setTimeout(() => onLayout?.(), 80);
@@ -89,11 +107,30 @@ export function ScanForm({ detected, onSubmit, onClose, mobile, onLayout }: Prop
   const set = <K extends keyof ScanAnswers>(k: K) => (v: ScanAnswers[K]) => setA((p) => ({ ...p, [k]: p[k] === v ? undefined : v }));
   const togglePrio = (v: string) => setA((p) => ({ ...p, priorites: p.priorites?.includes(v) ? p.priorites.filter((x) => x !== v) : [...(p.priorites ?? []), v] }));
   const creux = a.creuxReel ?? 0;
+  // Fiche de la référence (texte saisi) ; pré-remplie par l'ébauche reconnue tant que l'utilisateur n'a rien tapé.
+  const [ref, setRef] = useState({ libelle: '', longueurMm: '', largeurMm: '', creux: '' });
+  const [refTouched, setRefTouched] = useState(false);
+  const pick = (m: RefMatch) =>
+    setRef({ libelle: m.libelle, longueurMm: mmText(m.longueurMm), largeurMm: mmText(m.largeurMm), creux: m.creux === null ? '' : String(m.creux) });
+  useEffect(() => {
+    if (!refTouched && references?.recognized) pick(references.recognized);
+  }, [references]); // eslint-disable-line react-hooks/exhaustive-deps
+  const editRef = (k: keyof typeof ref) => (v: string) => {
+    setRefTouched(true);
+    setRef((p) => ({ ...p, [k]: v }));
+  };
 
   const send = async () => {
     setSending(true);
     try {
-      await onSubmit(a);
+      const libelle = ref.libelle.trim();
+      const c = Number(ref.creux);
+      await onSubmit({
+        ...a,
+        reference: libelle
+          ? { libelle, longueurMm: toNum(ref.longueurMm), largeurMm: toNum(ref.largeurMm), creux: ref.creux.trim() && Number.isInteger(c) && c >= 0 ? c : null }
+          : undefined,
+      });
     } finally {
       setSending(false);
     }
@@ -143,28 +180,70 @@ export function ScanForm({ detected, onSubmit, onClose, mobile, onLayout }: Prop
               <span className="text-xs text-slate-500">détectés : {detected.creux}</span>
             </div>
           </Q>
-          <Q n={3} title="Détourage de la clé">
+          <Q n={3} title="Référence de la clé" hint="Facultatif. Une référence = des cotes et un nombre de creux fixes ; la clé est ajoutée à la base des ébauches.">
+            {!!references?.matches.length && (
+              <div className="mb-2 flex flex-wrap gap-1.5">
+                {references.matches.slice(0, 3).map((m) => (
+                  <button
+                    key={m.reference}
+                    type="button"
+                    onClick={() => {
+                      setRefTouched(true);
+                      pick(m);
+                    }}
+                    className={`rounded-full px-3 py-1 text-[12px] font-medium ring-1 active:scale-95 ${
+                      ref.libelle === m.libelle ? 'bg-blue-700 text-white ring-blue-700' : 'bg-white text-slate-700 ring-slate-300'
+                    }`}
+                  >
+                    {m.libelle} · {m.score} %
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="grid grid-cols-2 gap-2">
+              <TextField
+                size="small"
+                label="Référence"
+                placeholder="Ex. AB12"
+                value={ref.libelle}
+                onChange={(e) => editRef('libelle')(e.target.value)}
+                inputProps={{ maxLength: 40, autoCapitalize: 'characters' }}
+                sx={{ bgcolor: 'white', gridColumn: '1 / -1' }}
+              />
+              <TextField size="small" label="Butée → pointe (mm)" inputMode="decimal" value={ref.longueurMm} onChange={(e) => editRef('longueurMm')(e.target.value)} sx={{ bgcolor: 'white' }} />
+              <TextField size="small" label="Plat → dent (mm)" inputMode="decimal" value={ref.largeurMm} onChange={(e) => editRef('largeurMm')(e.target.value)} sx={{ bgcolor: 'white' }} />
+              <TextField
+                size="small"
+                label="Creux de la référence"
+                inputMode="numeric"
+                value={ref.creux}
+                onChange={(e) => editRef('creux')(e.target.value.replace(/\D/g, '').slice(0, 2))}
+                sx={{ bgcolor: 'white', gridColumn: '1 / -1' }}
+              />
+            </div>
+          </Q>
+          <Q n={4} title="Détourage de la clé">
             <Choices value={a.detourage} options={[['ok', 'Bon'], ['mauvais', 'Mauvais']]} onChange={set('detourage')} />
           </Q>
-          <Q n={4} title="Ombre sous la clé">
+          <Q n={5} title="Ombre sous la clé">
             <Choices value={a.ombre} options={[['ok', 'Bien retirée'], ['ombre', 'Ombre restée'], ['rogne', 'Clé rognée'], ['sans', 'Pas d’ombre']]} onChange={set('ombre')} />
           </Q>
-          <Q n={5} title="Repère « 0 · Butée »">
+          <Q n={6} title="Repère « 0 · Butée »">
             <Choices value={a.butee} options={[['ok', 'Bien placé'], ['trop-tete', 'Trop vers la tête'], ['trop-pointe', 'Trop vers la pointe']]} onChange={set('butee')} />
           </Q>
-          <Q n={6} title="Repère de la pointe">
+          <Q n={7} title="Repère de la pointe">
             <Choices value={a.pointe} options={[['ok', 'Bien placé'], ['mal', 'Mal placé']]} onChange={set('pointe')} />
           </Q>
-          <Q n={7} title="Repères des creux">
+          <Q n={8} title="Repères des creux">
             <Choices value={a.reperes} options={[['ok', 'Bien placés'], ['faux', 'Certains faux'], ['manquants', 'Il en manque']]} onChange={set('reperes')} />
           </Q>
-          <Q n={8} title="Qualité de la photo">
+          <Q n={9} title="Qualité de la photo">
             <Choices value={a.qualite} options={[['bonne', 'Bonne'], ['floue', 'Floue'], ['sombre', 'Sombre'], ['reflets', 'Reflets']]} onChange={set('qualite')} />
           </Q>
-          <Q n={9} title="À optimiser en priorité" hint="Plusieurs choix possibles.">
+          <Q n={10} title="À optimiser en priorité" hint="Plusieurs choix possibles.">
             <Choices value={a.priorites} options={PRIORITES} onChange={togglePrio} />
           </Q>
-          <Q n={10} title="Ce que vous observez">
+          <Q n={11} title="Ce que vous observez">
             <TextField
               fullWidth
               multiline

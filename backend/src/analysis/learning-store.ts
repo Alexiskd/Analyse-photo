@@ -80,7 +80,7 @@ interface Model {
   updates: number;
 }
 
-interface PgClient {
+export interface PgClient {
   query(sql: string, params?: unknown[]): Promise<{ rows: Array<Record<string, unknown>> }>;
 }
 
@@ -151,11 +151,39 @@ CREATE TABLE IF NOT EXISTS placements (
 CREATE INDEX IF NOT EXISTS placements_photo ON placements (photo_id);
 CREATE INDEX IF NOT EXISTS photos_created ON photos (created_at);
 CREATE INDEX IF NOT EXISTS scan_feedback_created ON scan_feedback (created_at);
-CREATE INDEX IF NOT EXISTS placements_created ON placements (created_at);`;
+CREATE INDEX IF NOT EXISTS placements_created ON placements (created_at);
+CREATE TABLE IF NOT EXISTS references_cles (
+  reference text PRIMARY KEY,
+  libelle text NOT NULL,
+  marque text,
+  longueur_mm real,
+  largeur_mm real,
+  creux integer,
+  echantillons integer NOT NULL DEFAULT 0,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS reference_profils (
+  id bigserial PRIMARY KEY,
+  reference text NOT NULL REFERENCES references_cles (reference) ON DELETE CASCADE,
+  photo_id uuid,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  cle_type text,
+  longueur_px real,
+  largeur_px real,
+  ratio real,
+  longueur_mm real,
+  largeur_mm real,
+  creux_detectes integer,
+  signature jsonb,
+  profil jsonb
+);
+CREATE INDEX IF NOT EXISTS reference_profils_ref ON reference_profils (reference);`;
 
 /**
  * Tables de journal purgées quand la base est pleine (les plus anciennes lignes d'abord). La table « ponderations »
- * (historique des poids) et « shadow_model » (poids courants) ne sont JAMAIS purgées.
+ * (historique des poids), « shadow_model » (poids courants) et les références (« references_cles »,
+ * « reference_profils ») ne sont JAMAIS purgées.
  */
 const LOG_TABLES = ['photos', 'scan_feedback', 'placements'] as const;
 /** Taille max de la base avant purge (Mo) ; la base Render gratuite fait 1 Go. */
@@ -244,6 +272,11 @@ class LearningStore {
       this.backend = 'fichier';
     }
     console.log(`[cleservia] modèle d'ombre chargé (${this.backend}, ${this.model.updates} mises à jour).`);
+  }
+
+  /** Connexion Postgres de cleservia (après load()), null en mode fichier ou mémoire. */
+  db(): PgClient | null {
+    return this.pg;
   }
 
   weights(): number[] {
@@ -590,7 +623,7 @@ class LearningStore {
     if (!this.pg) return { backend: this.backend };
     const size = await this.pg.query('SELECT pg_database_size(current_database())::bigint AS b');
     const counts: Record<string, number> = {};
-    for (const t of [...LOG_TABLES, 'ponderations']) {
+    for (const t of [...LOG_TABLES, 'ponderations', 'references_cles', 'reference_profils']) {
       const { rows } = await this.pg.query(`SELECT count(*)::int AS n FROM ${t}`);
       counts[t] = Number(rows[0].n);
     }
