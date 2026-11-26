@@ -28,10 +28,10 @@ export interface KeyEnds {
 }
 
 /**
- * Plus forte discontinuité du contour haut : saut de hauteur de la colonne k par rapport à la plus basse des
- * trois colonnes précédentes, en valeur absolue (la tête est un épaulement dans un sens comme dans l'autre,
- * selon l'orientation de la clé). Sans pondération ni seuil : l'épaulement de la tête est la marche la plus
- * haute de la silhouette ; les entailles sont des marches graduelles et faibles. −1 si aucune marche.
+ * Plus forte marche ascendante du contour haut : discontinuité dominante de la silhouette le long de X
+ * (hauteur de la colonne k moins la plus basse des trois colonnes précédentes). Sans pondération ni seuil :
+ * l'épaulement de la tête est la marche la plus haute de la silhouette ; les entailles sont des marches
+ * graduelles et faibles. −1 si aucune marche montante.
  */
 export function shoulderStepIndex(hi: Float64Array, nb: number): number {
   let best = -1, bestJump = 0;
@@ -39,7 +39,7 @@ export function shoulderStepIndex(hi: Float64Array, nb: number): number {
     if (!Number.isFinite(hi[k])) continue;
     const before = Math.min(hi[k - 1], hi[k - 2], hi[k - 3]);
     if (!Number.isFinite(before)) continue;
-    const jump = Math.abs(hi[k] - before);
+    const jump = hi[k] - before;
     if (jump > bestJump) {
       bestJump = jump;
       best = k;
@@ -91,13 +91,10 @@ export function autoKeyEnds(seg: Segmentation): KeyEnds | null {
   const shoulder = shoulderStepIndex(hi, nb);
   const shoulderFound = shoulder > 0;
   const sButee = shoulderFound ? sMin + shoulder : sMin + L / 3;
-  // Niveau du point : le bas des deux niveaux de la marche (le haut de la lame), quel que soit le sens.
-  const buteeT = shoulderFound
-    ? Math.min(hi[Math.max(0, shoulder - 1)], hi[Math.min(nb - 1, shoulder)])
-    : Number.isFinite(hi[Math.max(0, Math.min(nb - 1, Math.floor(sButee - sMin)))])
-      ? hi[Math.max(0, Math.min(nb - 1, Math.floor(sButee - sMin)))]
-      : 0;
-  const butee = toImg(sButee, Number.isFinite(buteeT) ? buteeT : 0);
+  const kButee = shoulderFound
+    ? Math.max(0, Math.min(nb - 1, shoulder - 1))
+    : Math.max(0, Math.min(nb - 1, Math.floor(sButee - sMin)));
+  const butee = toImg(sButee, Number.isFinite(hi[kButee]) ? hi[kButee] : 0);
 
   const ends = scaleFromEnds(seg, butee, tip, null, 'butee');
   if (!ends) return null;
