@@ -1,45 +1,37 @@
 import { useEffect, useState } from 'react';
 import { AntiOcrText } from './AntiOcr';
-import { Box, Button, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
-import type { Annotation, Axes, Point } from '../types';
-import { depthMm, mm3 } from '../lib/depth';
+import { Box, Button, InputAdornment, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
+import type { Annotation, Axes } from '../types';
+import { mm3 } from '../lib/depth';
 
 interface Props {
   annotations: Annotation[];
-  /** Écarts réels saisis (mm) avec le repère précédent (le premier : la butée), même indice que annotations. */
-  realMm?: Array<number | null>;
-  /** Saisie (ou effacement : null) de l'écart réel d'un repère ; l'échelle est recalculée. */
-  onRealMm?: (i: number, mm: number | null) => void;
-  /** Hauteur réelle de la butée saisie (chiffrée), et sa saisie / son effacement. */
-  buteeReal?: number | null;
-  onButeeReal?: (v: number | null) => void;
   /** Allonger (+1) ou raccourcir (−1) le repère Butée. */
   onButeeAdjust?: (dir: 1 | -1) => void;
   selected: Set<number>;
   onSelect: (s: Set<number>) => void;
-  /** Échelle en micromètres par pixel (null si aucune échelle). */
-  umPerPx: number | null;
   /** Origine de l'échelle, affichée sous le tableau. */
   scaleSource: string;
-  /** Perspective connue : photo (px) → plan de la clé (mm). */
-  toMm?: ((p: Point) => Point) | null;
-  /** Axes X,Y en mm : position X et profondeur (distance au bas de la clé) de chaque repère. */
+  /** Axes X,Y (null tant qu'aucune échelle en mm n'est posée). */
   axes?: Axes | null;
-  /**
-   * Facteurs de chiffrement des mesures : x pour l'axe X (position X, écart), y pour l'axe Y (longueur).
-   * La profondeur seule est affichée déchiffrée (valeur réelle).
-   */
-  factor?: { x: number; y: number };
-  /** Profondeur de chaque repère en mm (du haut de la dent la plus haute au bas du repère). */
+  /** Profondeur de chaque repère en mm (du haut de la dent la plus haute au bas du repère), même indice que annotations. */
   depths?: Array<number | null> | null;
+  /** Distances mesurées sur la photo (px) : butée → pointe (X) et côté plat → dent la plus haute (Y). */
+  measured?: { longueurPx: number | null; largeurPx: number | null } | null;
+  /**
+   * Distance réelle saisie (mm) entre les deux points d'un axe : seule l'échelle change (mm/px),
+   * la butée, la pointe, le plat et les dents restent où ils sont sur la photo.
+   */
+  onRealDim?: (axis: 'x' | 'y', mm: number) => void;
 }
 
+const fr = (v: number) => v.toLocaleString('fr-FR', { maximumFractionDigits: 3 });
+
 /**
- * Tableau des repères : seule la profondeur (depuis le bas de la clé, le long de Y) est affichée, en clair.
- * Les dimensions réelles (hauteur de la butée, écarts réels) se saisissent masquées, comme un mot de passe.
- * Un appui sélectionne / désélectionne une ligne.
+ * Résultat des repères : échelles X / Y saisies en mm (distances réelles butée → pointe et plat → dent la plus haute),
+ * puis la profondeur de chaque repère en mm. Un appui sur une ligne la sélectionne / désélectionne.
  */
-export function MeasureTable({ annotations, realMm, onRealMm, buteeReal, onButeeReal, onButeeAdjust, selected, onSelect, umPerPx, scaleSource, axes, depths }: Props) {
+export function MeasureTable({ annotations, onButeeAdjust, selected, onSelect, scaleSource, axes, depths, measured, onRealDim }: Props) {
   const hasScale = !!axes && axes.unit !== 'px';
   const toggle = (i: number) => {
     const next = new Set(selected);
@@ -47,90 +39,118 @@ export function MeasureTable({ annotations, realMm, onRealMm, buteeReal, onButee
     else next.add(i);
     onSelect(next);
   };
+  const lx = measured?.longueurPx ?? null;
+  const ly = measured?.largeurPx ?? null;
+  const curX = hasScale && lx ? lx * axes!.mmPerPx : null;
+  const curY = hasScale && ly ? ly * (axes!.mmPerPxY ?? axes!.mmPerPx) : null;
+  const vals = (depths ?? []).filter((v): v is number => v !== null);
+  const mean = vals.length ? vals.reduce((s, v) => s + v, 0) / vals.length : null;
+  const max = vals.length ? Math.max(...vals) : null;
+
   return (
     <>
+      {onRealDim && (
+        <Box sx={{ px: 1.5, pt: 1.5, pb: 1, borderBottom: 1, borderColor: 'divider' }}>
+          <Typography variant="subtitle2" sx={{ mb: 1 }}>Échelle (distances réelles)</Typography>
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 1.5 }}>
+            <DimInput
+              label="X : butée → pointe"
+              value={curX}
+              disabled={!lx}
+              helper={lx ? `${fr(lx)} px sur la photo${hasScale ? ` · ${fr(axes!.mmPerPx * 1000)} µm/px` : ''}` : 'Butée / pointe non détectées'}
+              onCommit={(v) => onRealDim('x', v)}
+            />
+            <DimInput
+              label="Y : côté plat → dent la plus haute"
+              value={curY}
+              disabled={!ly}
+              helper={ly ? `${fr(ly)} px sur la photo${hasScale ? ` · ${fr((axes!.mmPerPxY ?? axes!.mmPerPx) * 1000)} µm/px` : ''}` : 'Plat / dents non détectés'}
+              onCommit={(v) => onRealDim('y', v)}
+            />
+          </Box>
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
+            Saisir la distance réelle entre les deux points : seule l’échelle change, rien n’est déplacé sur la photo.
+          </Typography>
+        </Box>
+      )}
+      {hasScale && vals.length > 0 && (
+        <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap', px: 1.5, py: 1, fontSize: 13 }}>
+          <span>{vals.length} repère{vals.length > 1 ? 's' : ''}</span>
+          <span>Profondeur moyenne : <b>{mm3(mean!)} mm</b></span>
+          <span>Max : <b>{mm3(max!)} mm</b></span>
+        </Box>
+      )}
       <Table size="small" stickyHeader>
         <TableHead>
           <TableRow>
             <TableCell align="center">Repère</TableCell>
             <TableCell align="center">Profondeur (mm)</TableCell>
-            {onRealMm && <TableCell align="center">Dimension réelle</TableCell>}
           </TableRow>
         </TableHead>
         <TableBody>
-          {hasScale && (
+          {hasScale && onButeeAdjust && (
             <TableRow>
               <TableCell align="center" sx={{ color: '#ff8a00', fontWeight: 600 }}>0 · Butée</TableCell>
               <TableCell align="center">
-                {onButeeAdjust && (
-                  <Box sx={{ display: 'inline-flex', gap: 0.5 }}>
-                    <Button size="small" variant="outlined" sx={{ minWidth: 32, px: 0.5 }} title="Raccourcir le repère Butée" onClick={() => onButeeAdjust(-1)}>−</Button>
-                    <Button size="small" variant="outlined" sx={{ minWidth: 32, px: 0.5 }} title="Allonger le repère Butée" onClick={() => onButeeAdjust(1)}>+</Button>
-                  </Box>
-                )}
+                <Box sx={{ display: 'inline-flex', gap: 0.5 }}>
+                  <Button size="small" variant="outlined" sx={{ minWidth: 32, px: 0.5 }} title="Raccourcir le repère Butée" onClick={() => onButeeAdjust(-1)}>−</Button>
+                  <Button size="small" variant="outlined" sx={{ minWidth: 32, px: 0.5 }} title="Allonger le repère Butée" onClick={() => onButeeAdjust(1)}>+</Button>
+                </Box>
               </TableCell>
-              {onRealMm && (
-                <TableCell align="center">
-                  {onButeeReal && <RealInput value={buteeReal ?? null} onCommit={onButeeReal} placeholder="hauteur" />}
-                </TableCell>
-              )}
             </TableRow>
           )}
-          {annotations.map(([a, b], i) => (
-            <TableRow key={i} hover selected={selected.has(i)} onClick={() => toggle(i)} sx={{ cursor: 'pointer' }}>
-              <TableCell align="center">{i + 1}</TableCell>
-              <TableCell align="center" data-anti-ocr>{(() => { const v = depths ? (depths[i] ?? null) : depthMm([a, b], axes); return v === null ? '—' : <AntiOcrText text={mm3(v)} size={13} />; })()}</TableCell>
-              {onRealMm && (
-                <TableCell align="center" onClick={(e) => e.stopPropagation()}>
-                  <RealInput value={realMm?.[i] ?? null} onCommit={(v) => onRealMm(i, v)} placeholder="écart" />
+          {annotations.map((_, i) => {
+            const v = hasScale && depths ? (depths[i] ?? null) : null;
+            return (
+              <TableRow key={i} hover selected={selected.has(i)} onClick={() => toggle(i)} sx={{ cursor: 'pointer' }}>
+                <TableCell align="center">{i + 1}</TableCell>
+                <TableCell align="center" data-anti-ocr>
+                  {v === null ? '—' : <AntiOcrText text={mm3(v)} size={13} />}
                 </TableCell>
-              )}
-            </TableRow>
-          ))}
+              </TableRow>
+            );
+          })}
         </TableBody>
       </Table>
       {!annotations.length && (
         <Typography variant="body2" color="text.secondary" sx={{ p: 2 }}>
-          Aucun repère. Bouton « Repère » puis appui sur la lame, ou écarts entre repères dans la fenêtre « X,Y ».
+          Aucun repère. Les repères des creux se posent automatiquement dès que la clé est détectée.
         </Typography>
       )}
-      <Typography variant="caption" color={umPerPx ? 'text.secondary' : 'warning.main'} sx={{ display: 'block', px: 2, py: 1 }}>
-        {scaleSource}
+      <Typography variant="caption" color={hasScale ? 'text.secondary' : 'warning.main'} sx={{ display: 'block', px: 2, py: 1 }}>
+        {hasScale ? scaleSource : 'Pas encore d’échelle en mm : saisir la distance réelle X et/ou Y ci-dessus pour obtenir les profondeurs en mm.'}
       </Typography>
     </>
   );
 }
 
-/** Saisie masquée (comme un mot de passe) d'une dimension (virgule ou point), validée à la sortie du champ ou par Entrée. */
-function RealInput({ value, onCommit, placeholder = 'saisir' }: { value: number | null; onCommit: (v: number | null) => void; placeholder?: string }) {
+/** Champ texte d'une distance réelle en mm (virgule ou point), validé à la sortie du champ ou par Entrée. */
+function DimInput({ label, value, helper, disabled, onCommit }: { label: string; value: number | null; helper: string; disabled?: boolean; onCommit: (v: number) => void }) {
   const fmt = (v: number | null) => (v === null ? '' : v.toLocaleString('fr-FR', { maximumFractionDigits: 3 }));
   const [text, setText] = useState(fmt(value));
   useEffect(() => setText(fmt(value)), [value]);
   const commit = () => {
-    const t = text.trim().replace(',', '.');
-    if (!t) {
-      if (value !== null) onCommit(null);
-      return;
-    }
+    const t = text.trim().replace(/\s/g, '').replace(',', '.');
     const v = Number(t);
-    if (!Number.isFinite(v) || v <= 0) {
-      setText(fmt(value));
-      return;
-    }
-    if (v !== value) onCommit(Math.round(v * 1000) / 1000);
+    if (!t || !Number.isFinite(v) || v <= 0) return setText(fmt(value));
+    const r = Math.round(v * 1000) / 1000;
+    if (value === null || Math.abs(r - value) > 1e-4) onCommit(r);
   };
   return (
     <TextField
       size="small"
-      variant="standard"
-      placeholder={placeholder}
-      type="password"
-      autoComplete="off"
+      label={label}
       value={text}
+      disabled={disabled}
+      helperText={helper}
+      autoComplete="off"
       onChange={(e) => setText(e.target.value)}
       onBlur={commit}
-      onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
-      inputProps={{ inputMode: 'decimal', style: { textAlign: 'center', width: 72 } }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+      }}
+      InputProps={{ endAdornment: <InputAdornment position="end">mm</InputAdornment> }}
+      inputProps={{ inputMode: 'decimal' }}
     />
   );
 }
