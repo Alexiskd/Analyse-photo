@@ -82,6 +82,7 @@ import { ScanLog } from './components/ScanLog';
 import { ModelDashboard } from './components/ModelDashboard';
 import InsightsIcon from '@mui/icons-material/Insights';
 import { ScanForm, type ScanAnswers } from './components/ScanForm';
+import { DepthsDialog } from './components/DepthsDialog';
 import QuizIcon from '@mui/icons-material/Quiz';
 import { MobileBar } from './components/MobileBar';
 import {
@@ -179,6 +180,7 @@ export default function App() {
   const [scanner, setScanner] = useState(false);
   const [sheet, setSheet] = useState<'outils' | 'resultats' | null>(null);
   const [scanLogOpen, setScanLogOpen] = useState(false);
+  const [depthsOpen, setDepthsOpen] = useState(false);
   const [dashboardOpen, setDashboardOpen] = useState(false);
   // Questionnaire après chaque scan (une fois par photo, à l'apparition du type de clé) ; « Plus tard » le referme.
   const [formOpen, setFormOpen] = useState(false);
@@ -1281,6 +1283,7 @@ export default function App() {
         { label: 'Questionnaire du scan (améliorer cleservia)', icon: <QuizIcon />, onClick: () => (image && keyKind ? setFormOpen(true) : setInfo('Ouvrez ou scannez une clé : le questionnaire porte sur le scan affiché.')) },
         { label: 'Tableau de bord du modèle (cleservia)', icon: <InsightsIcon />, onClick: () => setDashboardOpen(true) },
         { label: 'Journal des derniers scans (cleservia)', icon: <HistoryIcon />, onClick: () => setScanLogOpen(true) },
+        { label: 'Profondeurs des creux (mm), tous les scans', icon: <HistoryIcon />, onClick: () => setDepthsOpen(true), hint: 'Export CSV' },
         { label: 'Appareil photo du téléphone', icon: <CameraAltIcon />, onClick: () => cameraInput.current?.click() },
         { label: 'Identifier la clé (recto / verso)', icon: <KeyIcon />, onClick: () => setIdentifyOpen(true) },
         { label: 'Catalogues d’ébauches (Silca, JMA…)', icon: <KeyIcon />, onClick: () => setCatalogOpen(true), hint: 'Extension navigateur, OCR, proxy' },
@@ -1670,6 +1673,7 @@ export default function App() {
       {!mobile && formOpen && keyKind && <ScanForm key={image?.id} mobile={false} detected={{ kind: keyKind.kind, creux: keyKind.creux }} onSubmit={submitScanForm} references={refSuggest} onClose={() => setFormOpen(false)} />}
       {dashboardOpen && <ModelDashboard onClose={() => setDashboardOpen(false)} />}
       {scanLogOpen && <ScanLog onClose={() => setScanLogOpen(false)} />}
+      {depthsOpen && <DepthsDialog onClose={() => setDepthsOpen(false)} />}
       {scanner && <KeyScanner onCapture={onScan} onGallery={scanFallback} onClose={() => setScanner(false)} />}
 
       <Drawer anchor="left" open={drawerOpen} onClose={() => setDrawerOpen(false)}>

@@ -251,6 +251,18 @@ export interface ScanRecord {
   thumbnail?: string;
   feedback?: 'ok' | 'ombre' | 'rogne';
 }
+/** Profondeur des creux en mm d'un scan (butée → pointe ; null pour un creux mesuré sans échelle). */
+export interface ScanDepths {
+  id: string;
+  createdAt: string;
+  fichier: string | null;
+  reference: string | null;
+  cleType: string | null;
+  profondeursMm: Array<number | null>;
+}
+/** Profondeurs en mm de tous les scans enregistrés dans cleservia (plus récents d'abord). */
+export const scanDepths = (limit = 500) => request<ScanDepths[]>(`/api/learning/profondeurs?limit=${limit}`);
+
 /** Derniers scans enregistrés (plus récents d'abord). */
 export const recentScans = (limit = 20) => request<ScanRecord[]>(`/api/learning/photos?limit=${limit}`);
 

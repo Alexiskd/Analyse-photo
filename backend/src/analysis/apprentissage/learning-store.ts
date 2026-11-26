@@ -205,6 +205,16 @@ const MAX_DB_BYTES = Math.max(50, Number(process.env.CLESERVIA_MAX_MB) || 900) *
 const PURGE_FRACTION = 0.1;
 
 /** Placement d'un scan : butée, pointe, axes, repères « dent la plus haute » / « côté plat » et creux. */
+/** Profondeurs des creux d'un scan, en mm (ordre butée → pointe ; null pour un creux sans échelle). */
+export interface ScanDepths {
+  id: string;
+  createdAt: string;
+  fichier: string | null;
+  reference: string | null;
+  cleType: string | null;
+  profondeursMm: Array<number | null>;
+}
+
 export interface Placement {
   butee?: number[] | null;
   pointe?: number[] | null;
@@ -692,6 +702,37 @@ class LearningStore {
   }
 
   /** Journal des derniers scans (plus récents d'abord), avec vignette, paramètres, rendu, type de clé et avis. */
+  /**
+   * Profondeur des creux en mm de chaque scan enregistré (dernier placement de chaque photo, le plus récent d'abord).
+   * Seules les profondeurs en mm sont rendues : un scan sans échelle a une liste vide.
+   */
+  async depths(limit = 500): Promise<ScanDepths[]> {
+    await this.load();
+    const n = Math.max(1, Math.min(2000, Math.round(limit) || 500));
+    const out = (id: string, createdAt: string, rendu: Record<string, unknown>, cleType: unknown, m: Record<string, unknown> | null): ScanDepths => {
+      const creux = Array.isArray(m?.creux) ? (m!.creux as Array<Record<string, unknown>>) : [];
+      const mm = creux.map((c) => (typeof c.profondeurMm === 'number' && Number.isFinite(c.profondeurMm) ? Math.round(c.profondeurMm * 100) / 100 : null));
+      return {
+        id,
+        createdAt,
+        fichier: (typeof m?.fichier === 'string' ? m.fichier : typeof rendu.fileName === 'string' ? rendu.fileName : null) as string | null,
+        reference: typeof m?.reference === 'string' ? m.reference : null,
+        cleType: typeof cleType === 'string' ? cleType : typeof rendu.cleType === 'string' ? (rendu.cleType as string) : null,
+        profondeursMm: mm.every((v) => v === null) ? [] : mm,
+      };
+    };
+    if (this.pg) {
+      const { rows } = await this.pg.query(
+        `SELECT p.id, p.created_at, p.rendu, p.cle_type, pl.mesures FROM photos p LEFT JOIN placements pl ON pl.photo_id = p.id
+         ORDER BY p.created_at DESC LIMIT $1`,
+        [n],
+      );
+      return rows.map((r) => out(String(r.id), new Date(r.created_at as string).toISOString(), (r.rendu as Record<string, unknown>) ?? {}, r.cle_type, (r.mesures as Record<string, unknown>) ?? null));
+    }
+    const pl = new Map(this.placementsFile.map((x) => [x.photoId, x.mesures ?? null]));
+    return [...(this.file?.photos ?? [])].reverse().slice(0, n).map((p) => out(p.id, p.createdAt, p.rendu ?? {}, null, pl.get(p.id) ?? null));
+  }
+
   /** Photo réduite d'un scan (JPEG), null si absente ou hors Postgres. */
   async photoImage(id: string): Promise<Buffer | null> {
     await this.load();

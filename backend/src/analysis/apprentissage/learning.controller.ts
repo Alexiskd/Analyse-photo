@@ -88,6 +88,25 @@ export class LearningController {
     return learning.placement(imageId, p);
   }
 
+  /**
+   * Profondeur des creux en mm de tous les scans enregistrés (?limit=500, max 2000). ?format=csv : fichier CSV
+   * (séparateur « ; », virgule décimale, une colonne par creux) à ouvrir dans Excel.
+   */
+  @Get('profondeurs')
+  async depths(@Query('limit') limit?: string, @Query('format') format?: string) {
+    const rows = await learning.depths(Number(limit) || 500);
+    if (format !== 'csv') return rows;
+    const max = rows.reduce((m, r) => Math.max(m, r.profondeursMm.length), 0);
+    const cell = (v: string | null) => (v === null ? '' : /[;"\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+    const mm = (v: number | null | undefined) => (typeof v === 'number' ? v.toFixed(2).replace('.', ',') : '');
+    const head = ['date', 'reference', 'fichier', 'type', ...Array.from({ length: max }, (_, i) => `creux ${i + 1} (mm)`)].join(';');
+    const lines = rows.map((r) => [r.createdAt, cell(r.reference), cell(r.fichier), cell(r.cleType), ...Array.from({ length: max }, (_, i) => mm(r.profondeursMm[i]))].join(';'));
+    return new StreamableFile(Buffer.from('\ufeff' + [head, ...lines].join('\r\n'), 'utf8'), {
+      type: 'text/csv; charset=utf-8',
+      disposition: 'attachment; filename="profondeurs-creux-mm.csv"',
+    });
+  }
+
   /** Photo réduite d'un scan enregistré (JPEG). */
   @Get('photos/:imageId/image')
   @Header('Content-Type', 'image/jpeg')
