@@ -34,7 +34,10 @@ interface Mesures {
  */
 @Controller('api/references')
 export class ReferencesController {
-  constructor(private readonly store: ImageStoreService) {}
+  constructor(private readonly store: ImageStoreService) {
+    // Chargement au démarrage : importe le catalogue d'ébauches dans cleservia s'il ne l'est pas encore.
+    void references.load();
+  }
 
   /** Signature de forme de la clé de la photo (null si la clé n'est pas détectée). */
   private async signatureOf(imageId: string) {
