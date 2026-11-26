@@ -288,7 +288,6 @@ coupée, « ombre ok ») ; mais creux **manqués** sur 4 scans sur 6 (3/6, 3/5, 
 - Sensibilité des creux recalculée sur toute la table : exp(0,6 × moyenne ln(détectés/réels)) ≈ **0,77** ; elle
   s'applique au seuil de proéminence ET à l'écart minimal entre deux creux (creux voisins fusionnés).
 - Chaque nouveau questionnaire corrige en proportion de l'écart : sens × (détectés/réels)^0,35 (3 sur 6 → × 0,78).
-- Perceptron « taille » : 5 passes supervisées sur les types réels déclarés.
 - Version de calibrage stockée dans les réglages ([3] = 3) ; tracé dans `ponderations` (source « recalibrage-v3 »).
 
 ### cleservia : historique des pondérations, placements et purge
