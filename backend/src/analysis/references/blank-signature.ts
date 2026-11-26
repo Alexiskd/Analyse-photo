@@ -12,9 +12,9 @@
  */
 import { promises as fs } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { Segmentation, keyFrame } from './segmentation';
-import { shoulderIndex } from './key-ends';
-import { Gray } from './vision';
+import { Segmentation, keyFrame } from '../mesure/segmentation';
+import { shoulderIndex } from '../mesure/key-ends';
+import { Gray } from '../mesure/vision';
 
 export interface BlankSignature {
   v: number[];

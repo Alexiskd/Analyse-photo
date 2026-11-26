@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyH, decompose, homography4 } from '../src/analysis/pose';
+import { applyH, decompose, homography4 } from '../src/analysis/mesure/pose';
 
 type V = [number, number, number];
 const rotX = (a: number) => [[1, 0, 0], [0, Math.cos(a), -Math.sin(a)], [0, Math.sin(a), Math.cos(a)]];

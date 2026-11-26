@@ -1,7 +1,7 @@
 /**
  * Aide de test : masque d'une photo synthétique (clé plus sombre que le fond clair).
  */
-import { rgbToGray } from '../src/analysis/vision';
+import { rgbToGray } from '../src/analysis/mesure/vision';
 
 /** Masque alpha (0 / 255) : pixels nettement plus sombres que le fond clair des photos de test. */
 export function maskOf(rgb: Uint8Array, w: number, h: number, threshold = 140): Uint8Array {

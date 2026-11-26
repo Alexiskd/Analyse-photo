@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { rgbToGray, laplacianVariance, medianBlur5, resizeArea, glareAndDark } from '../src/analysis/vision';
+import { rgbToGray, laplacianVariance, medianBlur5, resizeArea, glareAndDark } from '../src/analysis/mesure/vision';
 import { analyze, detectCoin, validDiameter } from '../src/analysis/analysis.logic';
 
 /** Photo synthétique : fond texturé + disque (pièce) avec bord anti-crénelé. */

@@ -2,7 +2,7 @@
  * Logique métier portée de maison_bouvet_analyse_v2_5.py (auto_coin, analyze, valid_diameter).
  * Contrôle photographique et calibration indicative uniquement : aucun code de clé n'est calculé.
  */
-import { Gray, canny, houghCircles, laplacianVariance, medianBlur5, resizeArea } from './vision';
+import { Gray, canny, houghCircles, laplacianVariance, medianBlur5, resizeArea } from './mesure/vision';
 import { AnalyzeRequest, AnalyzeResult, DetectCoinResult } from './analysis.types';
 
 export const COIN_MM = 25.75;

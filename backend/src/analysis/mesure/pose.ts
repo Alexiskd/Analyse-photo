@@ -5,7 +5,7 @@
  * Repère de la clé (mm) : origine à l'épaulement sur le dos de la lame, X vers la pointe,
  * Y vers les entailles, Z vers la caméra (hors du plan).
  */
-import { Point } from './analysis.types';
+import { Point } from '../analysis.types';
 import { Segmentation, keyFrame } from './segmentation';
 
 export type Mat3 = [number, number, number, number, number, number, number, number, number];

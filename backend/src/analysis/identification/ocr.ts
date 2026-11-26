@@ -6,9 +6,9 @@
 import { tmpdir } from 'node:os';
 import sharp from 'sharp';
 import { createWorker, PSM, type Worker } from 'tesseract.js';
-import { Point } from './analysis.types';
-import { Segmentation, keyFrame } from './segmentation';
-import { extractBlank } from './blank';
+import { Point } from '../analysis.types';
+import { Segmentation, keyFrame } from '../mesure/segmentation';
+import { extractBlank } from '../references/blank';
 import { OcrWord, levelAngle, rotatedSize, unrotate } from './ocr-text';
 
 let workerPromise: Promise<Worker> | null = null;

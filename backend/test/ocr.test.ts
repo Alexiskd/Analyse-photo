@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { assembleIdentification, classify, levelAngle, normalize, rotatedSize, unrotate } from '../src/analysis/ocr-text';
+import { assembleIdentification, classify, levelAngle, normalize, rotatedSize, unrotate } from '../src/analysis/identification/ocr-text';
 
 test('OCR : classement fabricant / référence / autre', () => {
   assert.equal(classify('Silca'), 'fabricant');

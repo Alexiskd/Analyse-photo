@@ -1,17 +1,17 @@
 import { BadRequestException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import sharp from 'sharp';
-import { Gray, glareAndDark, laplacianVariance, rgbToGray } from './vision';
-import { Segmentation, alphaMask, keyFrame, segment } from './segmentation';
-import { alignKey } from './align';
+import { Gray, glareAndDark, laplacianVariance, rgbToGray } from './mesure/vision';
+import { Segmentation, alphaMask, keyFrame, segment } from './mesure/segmentation';
+import { alignKey } from './mesure/align';
 import { encryptJwt } from '../security/jwe';
 import { randomQuadratic } from '../security/quadratic';
-import { ScaleEnds, scaleFromEnds } from './scale-ends';
-import { KeyEnds, autoKeyEnds } from './key-ends';
-import { DenseProfile, DenseRequest, denseProfile } from './dense-profile';
-import { Palette, colorPalette } from './palette';
-import { removeBackgroundDetailed, rotateMask } from './background-removal';
-import { learning } from './learning-store';
+import { ScaleEnds, scaleFromEnds } from './mesure/scale-ends';
+import { KeyEnds, autoKeyEnds } from './mesure/key-ends';
+import { DenseProfile, DenseRequest, denseProfile } from './mesure/dense-profile';
+import { Palette, colorPalette } from './mesure/palette';
+import { removeBackgroundDetailed, rotateMask } from './detourage/background-removal';
+import { learning } from './apprentissage/learning-store';
 import { GlobalStats } from './analysis.logic';
 import { ImageInfo, Point } from './analysis.types';
 

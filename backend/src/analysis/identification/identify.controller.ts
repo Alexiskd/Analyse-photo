@@ -1,14 +1,14 @@
 import { BadRequestException, Body, Controller, Get, Param, Post, UnprocessableEntityException, UploadedFiles, UseInterceptors } from '@nestjs/common';
 import { FileFieldsInterceptor } from '@nestjs/platform-express';
-import { ImageStoreService } from './image-store.service';
-import { extractBlank } from './blank';
-import { catalogScale } from './measure';
-import { estimatePose } from './pose';
+import { ImageStoreService } from '../image-store.service';
+import { extractBlank } from '../references/blank';
+import { catalogScale } from '../mesure/measure';
+import { estimatePose } from '../mesure/pose';
 import { KeyIdentification } from './identify';
 import { readFace } from './ocr';
 import { OcrWord, assembleIdentification } from './ocr-text';
-import { CatalogResult, lookupBlank } from './catalog-lookup';
-import { BlankMatch, RECOGNITION_MIN_SCORE, blankBase, blankSignature } from './blank-signature';
+import { CatalogResult, lookupBlank } from '../catalogue/catalog-lookup';
+import { BlankMatch, RECOGNITION_MIN_SCORE, blankBase, blankSignature } from '../references/blank-signature';
 
 const clean = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 60) : undefined);
 

@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { maskOf } from './helpers';
-import { segment } from '../src/analysis/segmentation';
-import { rgbToGray } from '../src/analysis/vision';
-import { denseProfile } from '../src/analysis/dense-profile';
+import { segment } from '../src/analysis/mesure/segmentation';
+import { rgbToGray } from '../src/analysis/mesure/vision';
+import { denseProfile } from '../src/analysis/mesure/dense-profile';
 
 /**
  * Clé horizontale : tête x ∈ [300, 620), lame x ∈ [620, 1420) entre y = 380 (haut) et y = 480 (dos), cinq creux en V

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { embeddedJson, parseJsonDimensions, parsePage, sanitizeDimensions } from '../src/analysis/catalog-lookup';
-import { rankSources, sourceOfHost } from '../src/analysis/catalog-sources';
+import { embeddedJson, parseJsonDimensions, parsePage, sanitizeDimensions } from '../src/analysis/catalogue/catalog-lookup';
+import { rankSources, sourceOfHost } from '../src/analysis/catalogue/catalog-sources';
 
 test('JSON : clés de cotes à toute profondeur (réponse d’API interne)', () => {
   const api = { data: { product: { code: 'LW4', specs: { blade_length_mm: '27,0', bladeWidth: 8.4, depthIncrement: { value: '0.38 mm' } } } } };

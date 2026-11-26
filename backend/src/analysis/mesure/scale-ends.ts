@@ -5,7 +5,7 @@
  * la texture du métal et celle du fond (moteur de texture appris sur la ligne cliquée). L'axe X va du cran (0) à la pointe,
  * PARALLÈLE au bord bas de la lame (dos, côté opposé aux entailles), donc perpendiculaire à Y, et collé au bas de la tête.
  */
-import { Point } from './analysis.types';
+import { Point } from '../analysis.types';
 import { KeyFrame, Segmentation, keyFrame } from './segmentation';
 
 export interface ScaleEnds extends KeyFrame {

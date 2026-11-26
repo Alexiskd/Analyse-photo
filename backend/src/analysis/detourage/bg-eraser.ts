@@ -13,7 +13,7 @@
  *    - sinon → fond (l'ombre portée lisse reste donc du fond).
  * 3. Nettoyage : fermeture, remplissage des trous (le métal uniforme entre deux contours), ouverture.
  */
-import { Gray, canny, medianBlur5, resizeArea, sobel } from './vision';
+import { Gray, canny, medianBlur5, resizeArea, sobel } from '../mesure/vision';
 
 export interface EraserResult {
   /** Masque objet (0/1) à la taille de travail. */

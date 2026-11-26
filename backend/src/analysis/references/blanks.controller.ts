@@ -1,5 +1,5 @@
 import { BadRequestException, Body, Controller, Delete, Get, NotFoundException, Param, ParseUUIDPipe, Post, UnprocessableEntityException } from '@nestjs/common';
-import { ImageStoreService } from './image-store.service';
+import { ImageStoreService } from '../image-store.service';
 import { BlankMatch, RECOGNITION_MIN_SCORE, blankBase, blankSignature } from './blank-signature';
 
 const clean = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 60) : undefined);

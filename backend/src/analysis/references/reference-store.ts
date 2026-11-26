@@ -8,7 +8,7 @@
  */
 import { promises as fs } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { learning, PgClient } from './learning-store';
+import { learning, PgClient } from '../apprentissage/learning-store';
 import { BlankSignature } from './blank-signature';
 import { CATALOGUE_EBAUCHES, CATALOGUE_SOURCE } from './ebauches-catalogue';
 import { KeyKind, REF_FEATURES, REF_PRIOR, RefInfo, RefMatch, RefQuery, RefSample, learnWeights, rankReferences, readReference, refKey } from './reference-model';

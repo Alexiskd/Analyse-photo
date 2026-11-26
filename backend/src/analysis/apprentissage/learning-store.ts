@@ -9,7 +9,7 @@
  */
 import { promises as fs } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { SHADOW_OPTIONS, SHADOW_PRIOR, ShadowOptions } from './shadow-cut';
+import { SHADOW_OPTIONS, SHADOW_PRIOR, ShadowOptions } from '../detourage/shadow-cut';
 
 export type Verdict = 'ok' | 'ombre' | 'rogne';
 export type KeyKind = 'taillee' | 'ebauche';

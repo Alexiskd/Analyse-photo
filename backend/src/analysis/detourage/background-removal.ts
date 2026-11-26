@@ -6,8 +6,8 @@
  */
 import sharp from 'sharp';
 import { eraseBackground } from './bg-eraser';
-import { resizeArea, rgbToGray } from './vision';
-import { workChannels } from './segmentation';
+import { resizeArea, rgbToGray } from '../mesure/vision';
+import { workChannels } from '../mesure/segmentation';
 import { filterSurface, refineMaskEdges } from './surface-filter';
 import { cutShadow, ShadowOptions, ShadowReport } from './shadow-cut';
 

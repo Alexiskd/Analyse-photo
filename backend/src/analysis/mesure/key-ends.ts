@@ -11,7 +11,7 @@
  * Les deux points sont ensuite donnés au moteur d'axes X,Y (scaleFromEnds, mode « butée ») : mêmes accroches
  * et même axe X collé au bas de la tête qu'un placement manuel.
  */
-import { Point } from './analysis.types';
+import { Point } from '../analysis.types';
 import { ScaleEnds, scaleFromEnds } from './scale-ends';
 import { Segmentation, keyFrame } from './segmentation';
 

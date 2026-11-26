@@ -3,7 +3,7 @@
  * axe de la lame, dos rectiligne, accrochage des repères. Aucun filtre local (texture, palette, ombre).
  */
 import { Gray, resizeArea, resizeAreaStrided } from './vision';
-import { Point } from './analysis.types';
+import { Point } from '../analysis.types';
 
 export interface Component {
   id: number;

@@ -2,7 +2,7 @@
  * Partie pure (testable) de la lecture OCR : géométrie des rotations, classement des textes
  * (fabricant / référence / autre) et remise dans l'ordre selon l'orientation de la clé.
  */
-import { Point } from './analysis.types';
+import { Point } from '../analysis.types';
 import { KeyIdentification, KeyText } from './identify';
 
 /** Fabricants de clés, cylindres et ébauches (forme normalisée : majuscules, sans accents ni espaces). */

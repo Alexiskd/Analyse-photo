@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { RefInfo, RefSample, REF_PRIOR, criteriaDistances, learnWeights, rankReferences, readReference } from '../src/analysis/reference-model';
+import { RefInfo, RefSample, REF_PRIOR, criteriaDistances, learnWeights, rankReferences, readReference } from '../src/analysis/references/reference-model';
 
 const fiche = (reference: string, creux: number, longueurMm: number, largeurMm: number): RefInfo => ({
   reference, libelle: reference, marque: null, longueurMm, largeurMm, creux, echantillons: 1,

@@ -4,9 +4,9 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { maskOf } from './helpers';
-import { segment } from '../src/analysis/segmentation';
-import { rgbToGray } from '../src/analysis/vision';
-import { BlankBase, blankSignature } from '../src/analysis/blank-signature';
+import { segment } from '../src/analysis/mesure/segmentation';
+import { rgbToGray } from '../src/analysis/mesure/vision';
+import { BlankBase, blankSignature } from '../src/analysis/references/blank-signature';
 
 type Model = { headLen: number; headTop: number; headDrop: number; bladeLen: number; tipBevel: number; groove: number };
 const A: Model = { headLen: 320, headTop: 180, headDrop: 0, bladeLen: 800, tipBevel: 40, groove: 0.35 };
