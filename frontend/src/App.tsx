@@ -50,7 +50,7 @@ import TuneIcon from '@mui/icons-material/Tune';
 import ComputerIcon from '@mui/icons-material/Computer';
 import HistoryIcon from '@mui/icons-material/History';
 import * as api from './lib/api';
-import { alignFrameToDisplay, alongY, teethAndFlatGuides, bottomOnXAxis, buteeHeightPx, buteeMarker, dist, extendAlongY, fitPlaced, markersFromGaps, originAt, parallelToY, placeOf, toHeadBottom, yDir } from './lib/geometry';
+import { alignFrameToDisplay, alongY, teethAndFlatGuides, bottomOnXAxis, buteeHeightPx, buteeMarker, dist, extendAlongY, fitPlaced, markersFromGaps, originAt, placeOf, toHeadBottom, yDir } from './lib/geometry';
 import { buildReport, buildSession, download, readSession, renderAnnotated } from './lib/files';
 import { shrinkPhoto } from './lib/photo';
 import { composeCutout } from './lib/cutout';
@@ -248,8 +248,12 @@ export default function App() {
     const next: Annotation[] =
       autoCreux && dense
         ? dense.creux.map((c) => {
+            const f = axes?.frame;
             const l = dense.lines.reduce((best, x) => (Math.abs(x.x - c.xBottomPx) < Math.abs(best.x - c.xBottomPx) ? x : best), dense.lines[0]);
-            return [l.base, c.bottom] as Annotation;
+            // Placement affiné : le haut du repère reste exactement au fond du creux détecté ; la base
+            // est projetée dessous puis posée sur l'axe X (repère droit, parallèle à Y, d'un bord à l'autre).
+            const droit = alongY(c.bottom, l.base, yDir(f));
+            return (f ? bottomOnXAxis(droit, f) : droit) as Annotation;
           })
         : [];
     autoTops.current = new Set(next.map((a) => key(a[1])));
@@ -909,8 +913,16 @@ export default function App() {
       void withBusy(async () => {
         try {
           const snapped = await api.snapMarker(image.id, pt);
-          // Repère toujours parallèle à l'axe Y, bas posé sur l'axe X (bas de la tête, pas sur l'ombre).
-          const segment = axes ? bottomOnXAxis(snapped.segment, axes.frame) : parallelToY(snapped.segment, yDir(undefined));
+          // Le HAUT du repère (fond du creux) est posé exactement à l’endroit du clic : seul le pied du
+          // segment accroché au contour est conservé comme direction, projeté sous le clic. Le repère reste
+          // parallèle à l’axe Y, base posée sur l’axe X (bas de la tête, pas sur l’ombre).
+          const n = yDir(axes?.frame);
+          const lower =
+            n[0] * (snapped.segment[0][0] - snapped.segment[1][0]) + n[1] * (snapped.segment[0][1] - snapped.segment[1][1]) >= 0
+              ? snapped.segment[1]
+              : snapped.segment[0];
+          const droit = alongY(pt, lower, n);
+          const segment = axes ? bottomOnXAxis(droit, axes.frame) : droit;
           // Mise à jour fonctionnelle : plusieurs clics rapides ne s'écrasent pas.
           setAnnotations((prev) => {
             setInfo(`Repère n°${prev.length + 1} accroché au contour (${dist(segment[0], segment[1]).toFixed(1)} px). Cliquez sur une autre entaille, ou Échap pour terminer.`);
