@@ -636,9 +636,10 @@ export function Viewer(p: Props) {
       loupe.current = null;
       schedule('overlay');
     }
-    if (!d || !p.source || p.mode === 'pan' || (d.dragged && !aimed)) return;
+    if (!d || !p.source || (d.dragged && !aimed)) return;
     const [x, y] = local(e);
-    // Double appui au doigt : ajuster la vue (équivalent du double-clic souris).
+    // Double appui au doigt : ajuster la vue (équivalent du double-clic souris),
+    // y compris en mode déplacement (double appui = double-clic souris).
     if (e.pointerType === 'touch' && !d.dragged && p.mode === 'pan') {
       const t0 = lastTap.current;
       const now = performance.now();
@@ -649,6 +650,7 @@ export function Viewer(p: Props) {
       }
       lastTap.current = { t: now, x, y };
     }
+    if (p.mode === 'pan') return;
     const pt = toImage(effView(), x, y);
     p.onImageClick(pt, pt[0] >= 0 && pt[0] < p.width && pt[1] >= 0 && pt[1] < p.height);
   };
