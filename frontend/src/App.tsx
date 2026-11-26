@@ -54,7 +54,7 @@ import { alignFrameToDisplay, alongY, teethAndFlatGuides, bottomOnXAxis, buteeHe
 import { buildReport, buildSession, download, readSession, renderAnnotated } from './lib/files';
 import { shrinkPhoto } from './lib/photo';
 import { composeCutout } from './lib/cutout';
-import { gapPx } from './lib/depth';
+import { depthMm } from './lib/depth';
 import { adjustImage } from './lib/adjust';
 import { viewStore } from './lib/viewStore';
 import { Viewer } from './components/Viewer';
@@ -355,6 +355,38 @@ export default function App() {
     setRefScale({ imageId: image.id, libelle: f.libelle });
     return true;
   };
+  /**
+   * Profondeur de chaque repère en mm : du haut de la dent la plus haute (repère vert) au bas du repère, le long de Y.
+   * null sans échelle en mm.
+   */
+  const markerDepths = useMemo(() => {
+    if (!axes || axes.unit === 'px' || !dense?.lines.length) return null;
+    const g = teethAndFlatGuides(axes.frame, dense.lines, null)[0];
+    if (!g) return null;
+    const n = yDir(axes.frame);
+    const topPx = Math.abs((g.seg[0][0] - axes.frame.origin[0]) * n[0] + (g.seg[0][1] - axes.frame.origin[1]) * n[1]);
+    const topMm = topPx * (axes.mmPerPxY ?? axes.mmPerPx);
+    return annotations.map((a) => {
+      const h = depthMm(a, axes);
+      return h === null ? null : Math.round(Math.max(0, topMm - h) * 1000) / 1000;
+    });
+  }, [axes, dense, annotations]);
+  const markerDepthsRef = useRef<Array<number | null> | null>(null);
+  markerDepthsRef.current = markerDepths;
+  /**
+   * Cotes saisies dans le questionnaire : X = longueur butée → pointe ÷ longueur mesurée (px), Y = largeur plat → dent
+   * ÷ largeur mesurée (px). Une seule cote : elle fixe les deux axes. Les profondeurs des repères passent en mm.
+   */
+  const calibrateFromForm = (d: { libelle: string; longueurMm: number | null; largeurMm: number | null }) => {
+    const m = refMesures();
+    if (!image || !axes || !m) return setInfo('Calibrage impossible : la clé (butée, pointe, profil) n’est pas encore détectée.');
+    const x = d.longueurMm && m.longueurPx ? d.longueurMm / m.longueurPx : null;
+    const y = d.largeurMm && m.largeurPx ? d.largeurMm / m.largeurPx : null;
+    const mmPerPx = x ?? y;
+    if (!mmPerPx) return;
+    setAxes({ ...axes, unit: 'mm', mmPerPx, mmPerPxY: y ?? mmPerPx, keyLengthMm: Math.round(axes.frame.lengthPx * mmPerPx * 100) / 100, stepMm: 1, pose: null, fromMarkers: undefined });
+    setRefScale({ imageId: image.id, libelle: d.libelle || 'cotes du questionnaire' });
+  };
   // Reconnaissance de l'ébauche dès le premier profil dense de chaque photo : la référence reconnue pose les échelles.
   const refMatched = useRef(new Set<string>());
   useEffect(() => {
@@ -372,13 +404,13 @@ export default function App() {
       })
       .catch(() => undefined);
   }, [image?.id, !!dense]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Profondeur de chaque creux en mm, dès que le profil est recalculé à l'échelle de la référence.
+  // Profondeur de chaque repère de creux en mm (mêmes valeurs que sur la photo et dans le tableau), dès l'échelle posée.
   useEffect(() => {
-    if (!image || !dense || refScale?.imageId !== image.id || dense.stats.unit !== 'mm') return;
+    if (!image || !dense || refScale?.imageId !== image.id || dense.stats.unit !== 'mm' || !markerDepths?.length) return;
     const f = (v: number | null) => (v === null ? '?' : v.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
-    const list = dense.creux.map((c) => `${c.index} : ${f(c.depthMm)} mm`).join(' · ');
-    setInfo(`Échelles de la référence ${refScale.libelle} posées. Profondeur des creux — ${list || 'aucun creux'}.`);
-  }, [dense, refScale]); // eslint-disable-line react-hooks/exhaustive-deps
+    const list = markerDepths.map((v, i) => `${i + 1} : ${f(v)} mm`).join(' · ');
+    setInfo(`Échelle calibrée (${refScale.libelle}). Profondeur des repères — ${list}.`);
+  }, [markerDepths, refScale]); // eslint-disable-line react-hooks/exhaustive-deps
   const submitScanForm = async (a: ScanAnswers) => {
     if (!image) return;
     const s = dense?.stats;
@@ -441,6 +473,8 @@ export default function App() {
             cleType: keyKind?.kind ?? null,
             stats: dense.stats,
             creux: dense.creux.map((c) => ({ n: c.index, xPx: c.xBottomPx, profondeurPx: c.depthPx, largeurPx: c.widthPx, xMm: c.xMm, profondeurMm: c.depthMm, largeurMm: c.widthMm })),
+            // Profondeur des repères (dent la plus haute → bas du repère), celle affichée sur la photo.
+            profondeursReperesMm: markerDepthsRef.current,
           },
         })
         .catch(() => undefined);
@@ -980,50 +1014,8 @@ export default function App() {
     }
   };
 
-  /**
-   * Échelle recalculée à partir des écarts réels saisis entre repères : écart mesuré en px entre repères
-   * parallèles, perpendiculairement (repère précédent, ou butée pour le premier), mm/px par moindres carrés (Σ mm·px / Σ px²).
-   * Les profondeurs des crans, positions X, écarts et longueurs suivent la nouvelle échelle.
-   */
-  const recalibrateFromMarkers = (values: Array<number | null>) =>
-    image &&
-    withBusy(async () => {
-      try {
-        const frame = axes?.frame ?? toHeadBottom(await api.keyFrame(image));
-        // Écart du repère n (px) : distance à la perpendiculaire du repère n − 1 (repère 0 = butée).
-        const pairs = annotations
-          // Écarts saisis dans l'unité affichée (× facteur) : ramenés à l'échelle des axes.
-          .map((a, i) => [gapPx(a, i === 0 ? null : annotations[i - 1], frame.origin, frame.n), values[i] == null ? null : values[i]! / factor.x] as const)
-          .filter((p): p is readonly [number, number] => p[1] !== null && p[1] > 0 && p[0] > 0);
-        if (!pairs.length) return;
-        let num = 0, den = 0;
-        for (const [px, mm] of pairs) { num += mm * px; den += px * px; }
-        const mmPerPx = num / den;
-        const stepMm = axes && axes.unit !== 'px' ? axes.stepMm : 1;
-        // Échelle uniforme issue des repères : la perspective estimée avec l'ancienne échelle n'est plus utilisée.
-        // Axe X fixé par les écarts réels ; l'échelle Y (hauteur de la butée) et la hauteur du repère Butée sont gardées.
-        setAxes({ frame, keyLengthMm: Math.round(frame.lengthPx * mmPerPx * 100) / 100, stepMm, mmPerPx, pose: null, unit: 'mm', fromMarkers: pairs.length, mmPerPxY: axes?.mmPerPxY, buteeHeightPx: axes?.buteeHeightPx });
-        const worst = Math.max(...pairs.map(([px, mm]) => Math.abs(px * mmPerPx - mm)));
-        setInfo(
-          `Échelle recalculée (chiffrée) sur ${pairs.length} écart(s) réel(s) saisi(s). ` +
-            (pairs.length > 1 ? `Différence max. entre écart saisi et mesuré : ${(worst * factor.x).toFixed(3).replace('.', ',')}. ` : '') +
-            'Profondeurs des crans, positions X, écarts et longueurs recalculés.',
-        );
-      } catch (e) {
-        setInfo(errorText(e));
-      }
-    });
-
   /** Hauteur (px) du repère Butée : modifiée par l'utilisateur, sinon hauteur de la clé au cran de butée. */
   const buteeHeight = (a: Axes) => a.buteeHeightPx ?? buteeHeightPx(a.frame, a.mmPerPx);
-
-  /** Hauteur réelle de la butée saisie (chiffrée) : l'échelle de l'axe Y = hauteur réelle ÷ hauteur du repère Butée. */
-  const changeButeeReal = (enc: number | null) => {
-    if (!axes || axes.unit === 'px') return setInfo('Posez d’abord les axes X,Y.');
-    setButeeReal(enc);
-    setAxes({ ...axes, mmPerPxY: enc === null ? undefined : enc / factor.y / buteeHeight(axes) });
-    setInfo(enc === null ? 'Hauteur de la butée effacée : axe Y à l’échelle de l’axe X.' : 'Axe Y fixé par la hauteur de la butée (saisie chiffrée) : profondeurs recalculées.');
-  };
 
   /** Allonge (+1) ou raccourcit (−1) le repère Butée de 2 % ; l'échelle Y suit si la hauteur réelle est saisie. */
   const adjustButee = (dir: 1 | -1) => {
@@ -1042,14 +1034,6 @@ export default function App() {
       if (axis === 'y') return { ...a, mmPerPxY: (a.mmPerPxY ?? a.mmPerPx) * k };
       return { ...a, mmPerPx: a.mmPerPx * k, keyLengthMm: a.keyLengthMm * k, mmPerPxY: a.mmPerPxY ?? a.mmPerPx, pose: null, fromMarkers: undefined };
     });
-
-  /** Écart réel d'un repère (avec le précédent ou la butée) saisi (mm) ou effacé (null) : l'échelle est recalculée aussitôt. */
-  const setMarkerLength = (i: number, mm: number | null) => {
-    const next = annotations.map((_, k) => (k === i ? mm : markerMm[k] ?? null));
-    setMarkerMm(next);
-    if (next.some((v) => v !== null)) void recalibrateFromMarkers(next);
-    else setInfo('Écart saisi effacé : échelle inchangée (posez les axes X,Y pour la refaire).');
-  };
 
   /**
    * Allonge ou raccourcit les repères sélectionnés (sinon le dernier) de deltaMm, par le haut (Y croissant)
@@ -1425,7 +1409,7 @@ export default function App() {
                 </ButtonGroup>
               </Box>
             )}
-            <MeasureTable annotations={annotations} realMm={markerMm} onRealMm={setMarkerLength} buteeReal={buteeReal} onButeeReal={changeButeeReal} onButeeAdjust={adjustButee} selected={selected} onSelect={setSelected} umPerPx={umPerPx} scaleSource={scaleSource} axes={mmAxes} />
+            <MeasureTable annotations={annotations} onButeeAdjust={adjustButee} selected={selected} onSelect={setSelected} umPerPx={umPerPx} scaleSource={scaleSource} axes={mmAxes} depths={markerDepths} />
             {faceCompare && <FaceCompareCard compare={faceCompare} tolMm={faceTolMm} onTol={setFaceTolMm} />}
           </>
         )}
@@ -1529,6 +1513,7 @@ export default function App() {
             aiAxis={axes?.frame.u ?? null}
             bitting={SHOW_PROFILE && !showOriginal && !(showDense && dense) ? bitting : null}
             dense={showDense && !showOriginal ? dense : null}
+            depths={showOriginal ? null : markerDepths}
             guides={axes && dense && !showOriginal ? teethAndFlatGuides(axes.frame, dense.lines, axes.unit === 'px' ? null : axes.mmPerPxY ?? axes.mmPerPx) : null}
             onImageClick={onImageClick}
             compact={mobile}
@@ -1609,6 +1594,7 @@ export default function App() {
           detected={{ kind: keyKind.kind, creux: keyKind.creux }}
           onSubmit={submitScanForm}
           references={refSuggest}
+          onDims={calibrateFromForm}
           onClose={() => {
             setFormOpen(false);
             window.setTimeout(() => fit(), 80);
@@ -1670,7 +1656,7 @@ export default function App() {
           </SwipeableDrawer>
         </>
       )}
-      {!mobile && formOpen && keyKind && <ScanForm key={image?.id} mobile={false} detected={{ kind: keyKind.kind, creux: keyKind.creux }} onSubmit={submitScanForm} references={refSuggest} onClose={() => setFormOpen(false)} />}
+      {!mobile && formOpen && keyKind && <ScanForm key={image?.id} mobile={false} detected={{ kind: keyKind.kind, creux: keyKind.creux }} onSubmit={submitScanForm} references={refSuggest} onDims={calibrateFromForm} onClose={() => setFormOpen(false)} />}
       {dashboardOpen && <ModelDashboard onClose={() => setDashboardOpen(false)} />}
       {scanLogOpen && <ScanLog onClose={() => setScanLogOpen(false)} />}
       {depthsOpen && <DepthsDialog onClose={() => setDepthsOpen(false)} />}

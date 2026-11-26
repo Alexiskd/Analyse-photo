@@ -30,6 +30,8 @@ interface Props {
    * La profondeur seule est affichée déchiffrée (valeur réelle).
    */
   factor?: { x: number; y: number };
+  /** Profondeur de chaque repère en mm (du haut de la dent la plus haute au bas du repère). */
+  depths?: Array<number | null> | null;
 }
 
 /**
@@ -37,7 +39,7 @@ interface Props {
  * Les dimensions réelles (hauteur de la butée, écarts réels) se saisissent masquées, comme un mot de passe.
  * Un appui sélectionne / désélectionne une ligne.
  */
-export function MeasureTable({ annotations, realMm, onRealMm, buteeReal, onButeeReal, onButeeAdjust, selected, onSelect, umPerPx, scaleSource, axes }: Props) {
+export function MeasureTable({ annotations, realMm, onRealMm, buteeReal, onButeeReal, onButeeAdjust, selected, onSelect, umPerPx, scaleSource, axes, depths }: Props) {
   const hasScale = !!axes && axes.unit !== 'px';
   const toggle = (i: number) => {
     const next = new Set(selected);
@@ -77,7 +79,7 @@ export function MeasureTable({ annotations, realMm, onRealMm, buteeReal, onButee
           {annotations.map(([a, b], i) => (
             <TableRow key={i} hover selected={selected.has(i)} onClick={() => toggle(i)} sx={{ cursor: 'pointer' }}>
               <TableCell align="center">{i + 1}</TableCell>
-              <TableCell align="center" data-anti-ocr>{(() => { const v = depthMm([a, b], axes); return v === null ? '—' : <AntiOcrText text={mm3(v)} size={13} />; })()}</TableCell>
+              <TableCell align="center" data-anti-ocr>{(() => { const v = depths ? (depths[i] ?? null) : depthMm([a, b], axes); return v === null ? '—' : <AntiOcrText text={mm3(v)} size={13} />; })()}</TableCell>
               {onRealMm && (
                 <TableCell align="center" onClick={(e) => e.stopPropagation()}>
                   <RealInput value={realMm?.[i] ?? null} onCommit={(v) => onRealMm(i, v)} placeholder="écart" />

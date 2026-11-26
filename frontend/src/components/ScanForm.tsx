@@ -36,6 +36,8 @@ interface Props {
   onLayout?: () => void;
   /** Références les plus ressemblantes (modèle de reconnaissance) : la première pré-remplit la fiche si elle est reconnue. */
   references?: { matches: RefMatch[]; recognized: RefMatch | null } | null;
+  /** Cotes saisies (mm) : l'échelle de la photo est calibrée dessus en direct (X = butée → pointe, Y = plat → dent). */
+  onDims?: (d: { libelle: string; longueurMm: number | null; largeurMm: number | null }) => void;
 }
 
 type Opt<T extends string> = Array<[T, string]>;
@@ -96,7 +98,7 @@ const toNum = (v: string) => {
   return v.trim() && Number.isFinite(n) && n > 0 ? n : null;
 };
 
-export function ScanForm({ detected, onSubmit, onClose, mobile, onLayout, references }: Props) {
+export function ScanForm({ detected, onSubmit, onClose, mobile, onLayout, references, onDims }: Props) {
   const [collapsed, setCollapsed] = useState(false);
   useEffect(() => {
     const t = window.setTimeout(() => onLayout?.(), 80);
@@ -115,6 +117,14 @@ export function ScanForm({ detected, onSubmit, onClose, mobile, onLayout, refere
   useEffect(() => {
     if (!refTouched && references?.recognized) pick(references.recognized);
   }, [references]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Calibrage en direct : dès qu'une cote est saisie (ou une référence choisie), l'échelle suit (0,5 s après la frappe).
+  useEffect(() => {
+    if (!refTouched || !onDims) return;
+    const l = toNum(ref.longueurMm), w = toNum(ref.largeurMm);
+    if (l === null && w === null) return;
+    const t = window.setTimeout(() => onDims({ libelle: ref.libelle.trim(), longueurMm: l, largeurMm: w }), 500);
+    return () => window.clearTimeout(t);
+  }, [ref.longueurMm, ref.largeurMm, refTouched]); // eslint-disable-line react-hooks/exhaustive-deps
   const editRef = (k: keyof typeof ref) => (v: string) => {
     setRefTouched(true);
     setRef((p) => ({ ...p, [k]: v }));
