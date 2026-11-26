@@ -51,7 +51,7 @@ import * as api from './lib/api';
 import { placed, toScreen, alongY, bottomOnXAxis, buteeHeightPx, buteeMarker, dist, extendAlongY, fitPlaced, markersFromGaps, placeOf, yDir, type Guide } from './lib/geometry';
 import { buildSession, download, readSession, renderAnnotated } from './lib/files';
 import { shrinkPhoto } from './lib/photo';
-import { composeCutout } from './lib/cutout';
+import { composeCutout, cutoutPng } from './lib/cutout';
 import { depthMm } from './lib/depth';
 import { adjustImage } from './lib/adjust';
 import { viewStore } from './lib/viewStore';
@@ -262,18 +262,17 @@ export default function App() {
   };
 
 
-  // Clé détourée (fond transparent), chargée à la demande.
+  // Clé détourée (fond transparent), chargée à la demande : détourage IA exécuté dans le navigateur.
   useEffect(() => {
     setCutout(null);
     if (!image || !showCutout || !bitmap) return;
     let cancelled = false;
-    setInfo('Détourage de la clé (gomme locale)…');
-    // Masque léger du serveur posé sur la photo déjà chargée (pas de PNG détouré de toute la photo).
-    composeCutout(bitmap, api.maskUrl(image))
+    setInfo('Détourage de la clé (IA dans le navigateur, premier usage : téléchargement du modèle)…');
+    composeCutout(bitmap)
       .then((bmp) => {
         if (cancelled) return;
         setCutout(bmp);
-        setInfo('Clé détourée : arrière-plan retiré automatiquement (gomme locale).');
+        setInfo('Clé détourée : arrière-plan retiré par l’IA (@imgly/background-removal), sans envoyer la photo au serveur.');
       })
       .catch((e) => !cancelled && setInfo(errorText(e)));
     return () => {
@@ -303,7 +302,7 @@ export default function App() {
     api.fetchImage(api.imageUrl(otherSnap.image))
       .then((r) => (r.ok ? r.blob() : Promise.reject(new Error('Autre face indisponible'))))
       .then((b) => createImageBitmap(b))
-      .then((photo) => (showCutout ? composeCutout(photo, api.maskUrl(otherSnap.image)).finally(() => photo.close()) : photo))
+      .then((photo) => (showCutout ? composeCutout(photo).finally(() => photo.close()) : photo))
       .then((bmp) => !cancelled && setOtherBitmap(bmp))
       .catch(() => undefined);
     return () => {
@@ -768,14 +767,14 @@ export default function App() {
     setInfo('Cliquez sur la clé à l’endroit où l’axe Y doit croiser l’axe X. Échap pour annuler.');
   };
 
+  /** Export PNG détouré : détourage IA dans le navigateur, la photo ne quitte pas l'appareil. */
   const exportCutout = () =>
     image &&
+    bitmap &&
     withBusy(async () => {
       try {
-        const res = await api.fetchImage(api.cutoutUrl(image));
-        if (!res.ok) throw new Error('Détourage impossible');
-        download(await res.blob(), 'cle_detouree.png');
-        setInfo('Clé détourée enregistrée (PNG, fond transparent).');
+        download(await cutoutPng(bitmap), 'cle_detouree.png');
+        setInfo('Clé détourée enregistrée (PNG, fond transparent, détourage IA dans le navigateur).');
       } catch (e) {
         alert(errorText(e));
       }
