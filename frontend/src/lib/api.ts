@@ -187,6 +187,42 @@ export const keyKind = (img: ImageInfo, body: { creux: number; depthMax: number;
 export const sendScanForm = (img: ImageInfo, reponses: object, stats?: { creux: number; depthMax: number; depthStd: number; nominal: number; removedPercent: number }) =>
   request<{ effets: string[]; reglages: { updates: number; creuxSensibilite: number } }>(`/api/learning/${img.id}/form`, json({ reponses, stats }));
 
+/** Mesures d'un scan pour la base des références (px ; mm si l'échelle est connue). */
+export interface RefMesures {
+  longueurPx: number | null;
+  largeurPx: number | null;
+  profil: number[] | null;
+  cleType: 'taillee' | 'ebauche' | null;
+  creuxDetectes: number | null;
+  mmPerPx: number | null;
+}
+/** Fiche d'une référence (table references_cles de cleservia). */
+export interface RefFiche {
+  reference: string;
+  libelle: string;
+  marque: string | null;
+  longueurMm: number | null;
+  largeurMm: number | null;
+  creux: number | null;
+  echantillons: number;
+}
+export interface RefMatch extends RefFiche {
+  score: number;
+  distance: number;
+  lue: boolean;
+  criteres: Record<string, number | null>;
+}
+
+/** Reconnaissance de l'ébauche : références les plus ressemblantes (signature, proportions, profil, cotes, creux). */
+export const matchReference = (img: ImageInfo, body: RefMesures & { texte?: string }) =>
+  request<{ matches: RefMatch[]; recognized: RefMatch | null; minScore: number }>(`/api/references/${img.id}/match`, json(body));
+
+/** Enregistre la clé sous sa référence (cotes et creux de la référence saisis dans le questionnaire). */
+export const addReference = (
+  img: ImageInfo,
+  body: RefMesures & { reference: string; longueurMm?: number | null; largeurMm?: number | null; creux?: number | null },
+) => request<{ reference: string; libelle: string; echantillons: number; effets: string[] }>(`/api/references/${img.id}`, json(body));
+
 /** Placement d'un scan (butée, pointe, axes, repères, creux) → table placements de cleservia. */
 export const sendPlacement = (img: ImageInfo, body: object) => request<{ ok: boolean }>(`/api/learning/${img.id}/placement`, json(body));
 

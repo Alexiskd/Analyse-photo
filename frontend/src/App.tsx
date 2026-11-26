@@ -314,16 +314,67 @@ export default function App() {
     }, 1500);
     return () => window.clearTimeout(t);
   }, [image?.id, kindReady]); // eslint-disable-line react-hooks/exhaustive-deps
+  /**
+   * Mesures du scan pour la base des références : longueur butée → pointe et largeur plat → dent (px, mm si l'échelle
+   * est connue), profil de l'ébauche (hauteur du bord des dents ÷ hauteur nominale) et creux détectés.
+   */
+  const refMesures = (a?: ScanAnswers): api.RefMesures | null => {
+    if (!axes || !dense?.lines.length) return null;
+    const f = axes.frame;
+    const n = yDir(f);
+    const g = teethAndFlatGuides(f, dense.lines, null);
+    const hOf = (p?: Point) => (p ? (p[0] - f.origin[0]) * n[0] + (p[1] - f.origin[1]) * n[1] : null);
+    const ht = hOf(g[0]?.seg[0]), hp = hOf(g[1]?.seg[0]);
+    const hs = dense.lines.map((l) => l.heightPx).filter((h) => h > 0).sort((x, y) => x - y);
+    const nominalPx = hs[Math.floor((hs.length - 1) * 0.95)] || 0;
+    const type = a?.cleTypeReel === 'taillee' || a?.cleTypeReel === 'ebauche' ? a.cleTypeReel : (keyKind?.kind ?? null);
+    return {
+      longueurPx: f.lengthPx,
+      largeurPx: ht !== null && hp !== null ? Math.abs(ht - hp) : null,
+      profil: nominalPx > 0 ? dense.lines.map((l) => Math.round((l.heightPx / nominalPx) * 1000) / 1000) : null,
+      cleType: type,
+      creuxDetectes: a?.creuxReel ?? keyKind?.creux ?? dense.stats.count,
+      mmPerPx: axes.unit === 'mm' ? axes.mmPerPx : null,
+    };
+  };
+  // Reconnaissance de l'ébauche dans la base des références dès que le questionnaire s'ouvre (pré-remplit la fiche).
+  const [refSuggest, setRefSuggest] = useState<{ matches: api.RefMatch[]; recognized: api.RefMatch | null } | null>(null);
+  useEffect(() => {
+    setRefSuggest(null);
+    const m = refMesures();
+    if (!image || !formOpen || !m) return;
+    let cancelled = false;
+    api
+      .matchReference(image, m)
+      .then((r) => !cancelled && setRefSuggest(r))
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [image?.id, formOpen]); // eslint-disable-line react-hooks/exhaustive-deps
   const submitScanForm = async (a: ScanAnswers) => {
     if (!image) return;
     const s = dense?.stats;
+    const msgs: string[] = [];
     try {
       const r = await api.sendScanForm(image, a, s ? { creux: s.count, depthMax: s.depthMax, depthStd: s.depthStd, nominal: s.nominal, removedPercent: s.removedPercent } : undefined);
-      setFormOpen(false);
-      setInfo(`Merci, questionnaire enregistré dans cleservia : ${r.effets.join(' ; ')}.`);
+      msgs.push(`Merci, questionnaire enregistré dans cleservia : ${r.effets.join(' ; ')}.`);
     } catch (e) {
-      setInfo(`Questionnaire non enregistré : ${errorText(e)}`);
+      msgs.push(`Questionnaire non enregistré : ${errorText(e)}.`);
     }
+    // Référence saisie : fiche (cotes, creux) dans references_cles et profil de cette clé dans reference_profils.
+    if (a.reference) {
+      try {
+        const m = refMesures(a) ?? { longueurPx: null, largeurPx: null, profil: null, cleType: null, creuxDetectes: a.creuxReel ?? null, mmPerPx: null };
+        const r = await api.addReference(image, { ...m, reference: a.reference.libelle, longueurMm: a.reference.longueurMm, largeurMm: a.reference.largeurMm, creux: a.reference.creux });
+        setLastRef((p) => ({ ...p, reference: r.libelle }));
+        msgs.push(`Référence : ${r.effets.join(' ; ')}.`);
+      } catch (e) {
+        msgs.push(`Référence non enregistrée : ${errorText(e)}.`);
+      }
+    }
+    setFormOpen(false);
+    setInfo(msgs.join(' '));
   };
   // Placement de chaque scan (butée, pointe, axes, repères « dent la plus haute » / « côté plat », creux) → cleservia.
   useEffect(() => {
@@ -1514,6 +1565,7 @@ export default function App() {
           mobile
           detected={{ kind: keyKind.kind, creux: keyKind.creux }}
           onSubmit={submitScanForm}
+          references={refSuggest}
           onClose={() => {
             setFormOpen(false);
             window.setTimeout(() => fit(), 80);
@@ -1575,7 +1627,7 @@ export default function App() {
           </SwipeableDrawer>
         </>
       )}
-      {!mobile && formOpen && keyKind && <ScanForm key={image?.id} mobile={false} detected={{ kind: keyKind.kind, creux: keyKind.creux }} onSubmit={submitScanForm} onClose={() => setFormOpen(false)} />}
+      {!mobile && formOpen && keyKind && <ScanForm key={image?.id} mobile={false} detected={{ kind: keyKind.kind, creux: keyKind.creux }} onSubmit={submitScanForm} references={refSuggest} onClose={() => setFormOpen(false)} />}
       {dashboardOpen && <ModelDashboard onClose={() => setDashboardOpen(false)} />}
       {scanLogOpen && <ScanLog onClose={() => setScanLogOpen(false)} />}
       {scanner && <KeyScanner onCapture={onScan} onGallery={scanFallback} onClose={() => setScanner(false)} />}
