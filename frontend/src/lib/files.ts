@@ -99,6 +99,8 @@ export function renderAnnotated(
   height: number,
   annotations: Annotation[],
   depths?: Array<number | null> | null,
+  /** Échelle donnée par l'utilisateur : conversion px (image) → mm, sur Y (profondeur) et X. */
+  scale?: { mmPerPx: number; mmPerPxY?: number | null } | null,
 ): Promise<Blob> {
   const canvas = document.createElement('canvas');
   canvas.width = width;
@@ -108,6 +110,8 @@ export function renderAnnotated(
   ctx.strokeStyle = ctx.fillStyle = '#ffd700';
   ctx.lineWidth = 2;
   ctx.font = 'bold 20px Arial';
+  // Variable de conversion enregistrée : mm par px selon l'échelle de l'image donnée par l'utilisateur (Y = profondeur).
+  const mmPerPxY = scale ? (scale.mmPerPxY ?? scale.mmPerPx) : null;
   annotations.forEach(([a, b], i) => {
     const p1 = a.map(Math.round);
     const p2 = b.map(Math.round);
@@ -115,8 +119,9 @@ export function renderAnnotated(
     ctx.moveTo(p1[0], p1[1]);
     ctx.lineTo(p2[0], p2[1]);
     ctx.stroke();
-    // Profondeur du repère en mm (en clair, jamais chiffrée) quand l'échelle est connue.
-    const d = depths ? (depths[i] ?? null) : null;
+    // Conversion px → mm selon l'échelle donnée par l'utilisateur, enregistrée une fois pour tous les repères.
+    // Profondeur connue (repères posés + dent la plus haute) ; sinon longueur exacte du repère : px × mm/px (en clair, jamais chiffrée).
+    const d = depths ? (depths[i] ?? null) : mmPerPxY !== null ? Math.round(Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) * mmPerPxY * 1000) / 1000 : null;
     const label = d === null ? String(i + 1) : `${i + 1} · ${d.toLocaleString('fr-FR', { minimumFractionDigits: 3, maximumFractionDigits: 3 })} mm`;
     ctx.fillText(label, p2[0] + 7, p2[1] - 7);
   });
