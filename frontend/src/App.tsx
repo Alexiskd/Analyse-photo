@@ -952,7 +952,7 @@ export default function App() {
     bitmap &&
     withBusy(async () => {
       try {
-        download(await renderAnnotated(bitmap, image.width, image.height, annotations), 'photo_annotee.png');
+        download(await renderAnnotated(bitmap, image.width, image.height, annotations, markerDepths), 'photo_annotee.png');
         setInfo('Image annotée enregistrée.');
       } catch (e) {
         alert(errorText(e));
