@@ -231,7 +231,7 @@ const DENSE_COLOR = 'rgba(255, 213, 0, 0.35)';
 const CREUX_COLOR = '#ff4081';
 
 /** Profil dense : un trait par repère (axe X → contour), fonds de creux numérotés avec leur profondeur. */
-function drawDense(ctx: CanvasRenderingContext2D, view: View, d: DenseProfile, labels = true) {
+function drawDense(ctx: CanvasRenderingContext2D, view: View, d: DenseProfile, labels = true, compact = false) {
   ctx.save();
   ctx.strokeStyle = DENSE_COLOR;
   ctx.lineWidth = 1;
@@ -242,7 +242,8 @@ function drawDense(ctx: CanvasRenderingContext2D, view: View, d: DenseProfile, l
     ctx.lineTo(b[0], b[1]);
   }
   ctx.stroke();
-  ctx.font = 'bold 11px Roboto, Arial';
+  // Smartphone : libellés des creux (numéro + profondeur) un peu plus petits sur petit écran.
+  ctx.font = `bold ${compact ? 10 : 11}px Roboto, Arial`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'bottom';
   for (const c of d.creux) {
@@ -328,7 +329,7 @@ export function Viewer(p: Props) {
     ctx.clearRect(0, 0, w, h);
     if (!source) return;
     if (axes) drawAxes(ctx, view, axes, latest.current.factorX ?? 1);
-    if (latest.current.dense?.lines.length) drawDense(ctx, view, latest.current.dense, !latest.current.depths?.some((v) => v !== null));
+    if (latest.current.dense?.lines.length) drawDense(ctx, view, latest.current.dense, !latest.current.depths?.some((v) => v !== null), !!latest.current.compact);
     const { bitting } = latest.current;
     if (bitting && (bitting.profile?.length || bitting.cuts.length)) {
       // Clé affichée dents au nord : numéros posés au-dessus des entailles.
@@ -357,7 +358,8 @@ export function Viewer(p: Props) {
         ctx.fillText(String(i + 1), x + 12, y - 8);
       });
     }
-    ctx.font = 'bold 14px Arial';
+    // Smartphone : numéro + profondeur (mm) du repère en police un peu plus petite, lisible à côté du trait.
+    ctx.font = `bold ${latest.current.compact ? 12 : 14}px Arial`;
     const { butee } = latest.current;
     if (butee) {
       const [x1, y1] = toScreen(view, butee[0]);
@@ -430,11 +432,52 @@ export function Viewer(p: Props) {
     ctx.fillStyle = 'white';
     ctx.fillText(
       latest.current.compact
-        ? `Zoom ${Math.round(view.zoom * 100)}% · 2 doigts : zoom · glisser : déplacer`
+        ? `Zoom ${Math.round(view.zoom * 100)}% · 2 doigts : zoom · glisser : déplacer · double appui : ajuster`
         : `Zoom : ${Math.round(view.zoom * 100)}% | Molette : zoom | Glisser : déplacer | Double-clic : ajuster`,
       12,
       22,
     );
+    // Loupe (smartphone) : grossit la photo autour du doigt pendant l'appui dans un mode de placement
+    // (repères, X,Y, origine) ; le point visé est la croix, posé exactement au relâcher.
+    const lp = loupe.current;
+    if (lp) {
+      const r = 56;
+      const Z = 3; // grossissement
+      const cx = Math.min(Math.max(lp.x, r + 4), Math.max(r + 4, w - r - 4));
+      const above = lp.y - r - 30;
+      const cy = above >= r + 4 ? above : Math.max(r + 4, Math.min(lp.y + r + 30, h - r - 4));
+      const sw = (2 * r) / Z;
+      const sh = (2 * r) / Z;
+      const sx = Math.min(Math.max(lp.x - sw / 2, 0), Math.max(0, w - sw));
+      const sy = Math.min(Math.max(lp.y - sh / 2, 0), Math.max(0, h - sh));
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.fillStyle = '#20252b';
+      ctx.fillRect(cx - r, cy - r, 2 * r, 2 * r);
+      ctx.drawImage(photoRef.current!, sx * dpr, sy * dpr, sw * dpr, sh * dpr, cx - r, cy - r, 2 * r, 2 * r);
+      // Croix au point exact du doigt (le repère se pose là où elle est au relâcher).
+      const px = cx + (lp.x - (sx + sw / 2)) * Z;
+      const py = cy + (lp.y - (sy + sh / 2)) * Z;
+      ctx.strokeStyle = '#ffd500';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(px - 10, py);
+      ctx.lineTo(px + 10, py);
+      ctx.moveTo(px, py - 10);
+      ctx.lineTo(px, py + 10);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(px, py, 2.5, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+      ctx.strokeStyle = 'rgba(255, 213, 0, 0.9)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
   };
 
   const run = () => {
@@ -519,6 +562,10 @@ export function Viewer(p: Props) {
     const [a, b] = [...pointers.current.values()];
     return { dist: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
   };
+  /** Loupe tactile : position du doigt pendant l'appui dans un mode de placement (repères, X,Y, origine). */
+  const loupe = useRef<{ x: number; y: number } | null>(null);
+  /** Double appui (recentrer) : dernier appui tactile court. */
+  const lastTap = useRef<{ t: number; x: number; y: number } | null>(null);
 
   const onPointerDown = (e: React.PointerEvent) => {
     if (!p.source || (e.pointerType === 'mouse' && e.button !== 0)) return;
@@ -528,8 +575,17 @@ export function Viewer(p: Props) {
     if (pointers.current.size === 2) {
       pinch.current = pinchState();
       drag.current = null; // un pincement n'est jamais un clic
+      if (loupe.current) {
+        loupe.current = null;
+        schedule('overlay');
+      }
     } else if (pointers.current.size === 1) {
       drag.current = { x, y, dragged: false };
+      // Mode de placement au doigt : la loupe s'ouvre (le doigt cache le creux visé).
+      if (e.pointerType === 'touch' && p.mode !== 'pan') {
+        loupe.current = { x, y };
+        schedule('overlay');
+      }
     }
   };
 
@@ -556,6 +612,12 @@ export function Viewer(p: Props) {
     d.dragged = true;
     d.x = x;
     d.y = y;
+    if (e.pointerType === 'touch' && loupe.current) {
+      // Viser au doigt : la loupe (et sa croix) suit le doigt, la photo ne bouge pas.
+      loupe.current = { x, y };
+      schedule('overlay');
+      return;
+    }
     // Pendant un tracé, un glissement au doigt déplace quand même la photo (pas de clic).
     if (p.mode === 'pan' || e.pointerType === 'touch') {
       const v = viewStore.get();
@@ -568,8 +630,25 @@ export function Viewer(p: Props) {
     if (pointers.current.size < 2) pinch.current = null;
     const d = drag.current;
     drag.current = null;
-    if (!d || !p.source || p.mode === 'pan' || d.dragged) return;
+    // Viser au doigt : même après un glissement, le point posé est l'endroit du relâcher (croix de la loupe).
+    const aimed = e.pointerType === 'touch' && loupe.current !== null;
+    if (loupe.current) {
+      loupe.current = null;
+      schedule('overlay');
+    }
+    if (!d || !p.source || p.mode === 'pan' || (d.dragged && !aimed)) return;
     const [x, y] = local(e);
+    // Double appui au doigt : ajuster la vue (équivalent du double-clic souris).
+    if (e.pointerType === 'touch' && !d.dragged && p.mode === 'pan') {
+      const t0 = lastTap.current;
+      const now = performance.now();
+      if (t0 && now - t0.t < 350 && Math.hypot(x - t0.x, y - t0.y) < 36) {
+        lastTap.current = null;
+        p.onFit();
+        return;
+      }
+      lastTap.current = { t: now, x, y };
+    }
     const pt = toImage(effView(), x, y);
     p.onImageClick(pt, pt[0] >= 0 && pt[0] < p.width && pt[1] >= 0 && pt[1] < p.height);
   };
@@ -578,6 +657,10 @@ export function Viewer(p: Props) {
     pointers.current.delete(e.pointerId);
     pinch.current = null;
     drag.current = null;
+    if (loupe.current) {
+      loupe.current = null;
+      schedule('overlay');
+    }
   };
 
   return (
