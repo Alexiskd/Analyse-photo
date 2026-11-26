@@ -827,7 +827,7 @@ export function eraseBackground(
   }
 
   /* Deux passes GrabCut : coupe, réapprentissage des GMM sur la segmentation, nouvelle coupe. */
-  let labels = new Uint8Array(cn);
+  let labels: Uint8Array = new Uint8Array(cn);
   for (let pass = 0; pass < 2; pass++) {
     const cut = new GridCut(cw, chh, cap);
     for (let i = 0; i < cn; i++) {
