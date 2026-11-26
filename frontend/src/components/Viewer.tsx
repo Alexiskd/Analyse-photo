@@ -230,14 +230,41 @@ function drawProfile(ctx: CanvasRenderingContext2D, view: View, b: Bitting, up: 
 const DENSE_COLOR = 'rgba(255, 213, 0, 0.35)';
 const CREUX_COLOR = '#ff4081';
 
-/** Profil dense : un trait par repère (axe X → contour), fonds de creux numérotés avec leur profondeur. */
-function drawDense(ctx: CanvasRenderingContext2D, view: View, d: DenseProfile, labels = true, compact = false) {
+/**
+ * Profil dense : un trait par repère (axe X → contour), fonds de creux numérotés avec leur profondeur.
+ * Chaque repère s'arrête sur la ligne du côté plat (`flat`, segment du guide « Côté plat ») : la base du trait
+ * est ramenée à l'intersection avec cette ligne (raccourcie sous la tête ronde, prolongée si elle la dépassait).
+ */
+function drawDense(
+  ctx: CanvasRenderingContext2D,
+  view: View,
+  d: DenseProfile,
+  labels = true,
+  compact = false,
+  flat: [Point, Point] | null = null,
+) {
   ctx.save();
   ctx.strokeStyle = DENSE_COLOR;
   ctx.lineWidth = 1;
   ctx.beginPath();
   for (const l of d.lines) {
-    const a = toScreen(view, l.base), b = toScreen(view, l.top);
+    let p0: Point = l.base;
+    if (flat) {
+      const d1x = l.top[0] - l.base[0], d1y = l.top[1] - l.base[1];
+      const d2x = flat[1][0] - flat[0][0], d2y = flat[1][1] - flat[0][1];
+      const den = d1x * d2y - d1y * d2x;
+      if (Math.abs(den) > 1e-9) {
+        const qx = flat[0][0] - l.base[0], qy = flat[0][1] - l.base[1];
+        const t = (qx * d2y - qy * d2x) / den;
+        const s = (qx * d1y - qy * d1x) / den;
+        const len = Math.hypot(d1x, d1y) || 1;
+        // Base déplacée sur la ligne du côté plat : intersection dans l'étendue du guide, trait encore visible
+        // (≥ 1,5 px) et pas de prolongement démesuré vers le bas.
+        if (s >= 0 && s <= 1 && t > -0.97 && t < 0.97 && len * (1 - Math.max(0, t)) >= 1.5 && t * len >= -12)
+          p0 = [l.base[0] + t * d1x, l.base[1] + t * d1y];
+      }
+    }
+    const a = toScreen(view, p0), b = toScreen(view, l.top);
     ctx.moveTo(a[0], a[1]);
     ctx.lineTo(b[0], b[1]);
   }
@@ -329,7 +356,10 @@ export function Viewer(p: Props) {
     ctx.clearRect(0, 0, w, h);
     if (!source) return;
     if (axes) drawAxes(ctx, view, axes, latest.current.factorX ?? 1);
-    if (latest.current.dense?.lines.length) drawDense(ctx, view, latest.current.dense, !latest.current.depths?.some((v) => v !== null), !!latest.current.compact);
+    // Ligne du côté plat (dos de la lame) : les repères du profil dense s'y arrêtent.
+    const flatGuide = latest.current.guides?.find((g) => g.label.startsWith('Côté plat')) ?? null;
+    if (latest.current.dense?.lines.length)
+      drawDense(ctx, view, latest.current.dense, !latest.current.depths?.some((v) => v !== null), !!latest.current.compact, flatGuide?.seg ?? null);
     const { bitting } = latest.current;
     if (bitting && (bitting.profile?.length || bitting.cuts.length)) {
       // Clé affichée dents au nord : numéros posés au-dessus des entailles.
