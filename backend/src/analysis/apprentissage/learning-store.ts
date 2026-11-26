@@ -157,6 +157,10 @@ ALTER TABLE photos ADD COLUMN IF NOT EXISTS image bytea;
 ALTER TABLE placements ADD COLUMN IF NOT EXISTS mesures jsonb;
 -- JPEG déjà compressé : stockage hors ligne sans tentative de compression.
 ALTER TABLE photos ALTER COLUMN image SET STORAGE EXTERNAL;
+-- Photo complète du scan (JPEG, version courante) : enregistrée dès l'envoi, relue par le serveur après un redémarrage.
+-- Le navigateur ne garde plus aucune copie des scans.
+ALTER TABLE photos ADD COLUMN IF NOT EXISTS original bytea;
+ALTER TABLE photos ALTER COLUMN original SET STORAGE EXTERNAL;
 -- Un seul placement par scan (le dernier calcul, en mm dès que l'échelle est posée) au lieu d'une ligne par recalcul :
 -- doublons existants retirés (le plus récent est gardé), puis index unique sur photo_id (utilisé par l'upsert).
 DELETE FROM placements a USING placements b WHERE a.photo_id = b.photo_id AND a.id < b.id;
@@ -735,6 +739,34 @@ class LearningStore {
     }
     const pl = new Map(this.placementsFile.map((x) => [x.photoId, x.mesures ?? null]));
     return [...(this.file?.photos ?? [])].reverse().slice(0, n).map((p) => out(p.id, p.createdAt, p.rendu ?? {}, null, pl.get(p.id) ?? null));
+  }
+
+  /**
+   * Scan enregistré dans cleservia dès l'envoi : photo complète (JPEG de la version courante), dimensions et nom.
+   * Réécrit à chaque nouvelle version (rotation, alignement, mise à l'échelle).
+   */
+  async saveScan(id: string, jpeg: Buffer, width: number, height: number, info: Record<string, unknown> = {}) {
+    await this.load();
+    if (!this.pg) return;
+    this.saving = this.saving
+      .then(async () => {
+        await this.pg!.query(
+          `INSERT INTO photos (id, width, height, original, rendu) VALUES ($1, $2, $3, $4, $5::jsonb)
+           ON CONFLICT (id) DO UPDATE SET width = $2, height = $3, original = $4, rendu = COALESCE(photos.rendu, '{}'::jsonb) || $5::jsonb`,
+          [id, width, height, jpeg, JSON.stringify(info)],
+        );
+      })
+      .catch((e: Error) => console.warn(`[cleservia] scan non enregistré : ${e.message}`));
+    await this.saving;
+  }
+
+  /** Photo complète d'un scan (sinon la photo réduite), pour le recharger en mémoire ; null si inconnue. */
+  async scanImage(id: string): Promise<{ jpeg: Buffer; version: number } | null> {
+    await this.load();
+    if (!this.pg) return null;
+    const { rows } = await this.pg.query(`SELECT COALESCE(original, image) AS img, rendu->>'version' AS version FROM photos WHERE id = $1`, [id]);
+    const img = rows[0]?.img as Buffer | undefined;
+    return img ? { jpeg: img, version: Number(rows[0].version) || 1 } : null;
   }
 
   /** Photo réduite d'un scan (JPEG), null si absente ou hors Postgres. */

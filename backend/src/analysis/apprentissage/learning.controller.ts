@@ -110,7 +110,7 @@ export class LearningController {
   /** Photo réduite d'un scan enregistré (JPEG). */
   @Get('photos/:imageId/image')
   @Header('Content-Type', 'image/jpeg')
-  @Header('Cache-Control', 'private, max-age=86400')
+  @Header('Cache-Control', 'no-store')
   async photoImage(@Param('imageId', ParseUUIDPipe) imageId: string) {
     const img = await learning.photoImage(imageId);
     if (!img) throw new NotFoundException('Photo non enregistrée.');

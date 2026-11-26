@@ -17,12 +17,9 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
 
-/**
- * En-tête de cache des images : une adresse versionnée (?v=…) ne change jamais de contenu (immuable, 1 an) ;
- * sans version, une heure seulement.
- */
-const imageCache = (res: Response, v?: string) =>
-  res.setHeader('Cache-Control', v ? 'private, max-age=31536000, immutable' : 'private, max-age=3600');
+/** Scans : aucune copie gardée par le navigateur (cache HTTP désactivé), ils ne sont stockés que dans cleservia. */
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+const imageCache = (res: Response, _v?: string) => res.setHeader('Cache-Control', 'no-store');
 import { ImageStoreService } from './image-store.service';
 import { analyze, detectCoin } from './analysis.logic';
 import { Blank, extractBlank } from './references/blank';
@@ -277,7 +274,7 @@ export class AnalysisController {
 
   /** Ébauche détourée, recadrée sur la clé (PNG à fond transparent). */
   @Get(':id/blank/png')
-  @Header('Cache-Control', 'private, max-age=3600')
+  @Header('Cache-Control', 'no-store')
   async blankPng(@Param('id', ParseUUIDPipe) id: string): Promise<StreamableFile> {
     const res = extractBlank(this.store.segmentation(id), { mmPerPx: null, source: null, coinDiameterPx: null });
     if (!res) throw new UnprocessableEntityException('Aucune clé détectée sur la photo.');
