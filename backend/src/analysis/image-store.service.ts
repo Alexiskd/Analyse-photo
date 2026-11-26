@@ -131,8 +131,14 @@ export class ImageStoreService {
     image.pending = learning
       .load()
       .then(() => removeBackgroundDetailed(rgb, width, height, learning.weights(), learning.shadowOptions()))
-      .then(({ alpha, shadow, thumbnail }) => {
+      .then(async ({ alpha, shadow, thumbnail }) => {
         if (image.rgb === rgb) image.alpha = alpha;
+        // Photo du scan gardée dans cleservia, réduite à 1200 px (≈ 100 Ko) pour tenir dans la base.
+        const photo = await sharp(Buffer.from(rgb.buffer, rgb.byteOffset, rgb.length), { raw: { width, height, channels: 3 } })
+          .resize({ width: 1200, height: 1200, fit: 'inside', withoutEnlargement: true })
+          .jpeg({ quality: 72, mozjpeg: true })
+          .toBuffer()
+          .catch(() => undefined);
         // Paramètres et rendu de la photo dans cleservia ; le perceptron d'ombre apprend de cette image.
         void learning.record(
           {
@@ -143,6 +149,7 @@ export class ImageStoreService {
             params: { version: image.version, weights: learning.weights(), options: learning.shadowOptions(), features: shadow.features, columns: shadow.columns },
             rendu: { sides: shadow.sides, removedPx: shadow.removedPx },
             thumbnail,
+            image: photo,
           },
           shadow.delta,
         );

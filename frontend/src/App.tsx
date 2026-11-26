@@ -429,6 +429,17 @@ export default function App() {
           cotePlatPx: hOf(g[1]?.seg[0]),
           creux: dense.creux.map((c) => ({ x: c.xBottomPx, profondeur: c.depthPx })),
           reperes: dense.lines.length,
+          // Mesures complètes du scan (enregistrées à chaque recalcul : en px, puis en mm dès que l'échelle est posée).
+          mesures: {
+            fichier: image.fileName ?? null,
+            unite: dense.stats.unit,
+            mmPerPx: axes.unit === 'mm' ? axes.mmPerPx : null,
+            mmPerPxY: axes.unit === 'mm' ? (axes.mmPerPxY ?? axes.mmPerPx) : null,
+            reference: refScale?.imageId === image.id ? refScale.libelle : (lastRef.reference ?? null),
+            cleType: keyKind?.kind ?? null,
+            stats: dense.stats,
+            creux: dense.creux.map((c) => ({ n: c.index, xPx: c.xBottomPx, profondeurPx: c.depthPx, largeurPx: c.widthPx, xMm: c.xMm, profondeurMm: c.depthMm, largeurMm: c.widthMm })),
+          },
         })
         .catch(() => undefined);
     }, 800);
