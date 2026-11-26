@@ -237,13 +237,6 @@ export default function App() {
     };
   }, [image?.id, image?.version, denseKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Photo renvoyée automatiquement au serveur (redémarrage ou mise en veille) : on le signale.
-  useEffect(() => {
-    const onRevived = () => setInfo('Le serveur avait perdu la photo (redémarrage ou mise en veille) : elle a été renvoyée automatiquement.');
-    window.addEventListener('ap-photo-revived', onRevived);
-    return () => window.removeEventListener('ap-photo-revived', onRevived);
-  }, []);
-
   // Repères des creux tracés automatiquement : à chaque profil dense, un repère par creux, du bas de la clé (découpage)
   // au fond du creux, parallèle à Y. Les anciens repères automatiques sont remplacés, les repères manuels restent.
   useEffect(() => {

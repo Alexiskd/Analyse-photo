@@ -117,6 +117,8 @@ export class ImageStoreService {
     // Nouvelle photo : nouvelle équation, chiffrée dans un jeton JWE (24 h).
     image.factorsToken = encryptJwt({ img: image.id, ...randomQuadratic(), iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 86400 });
     this.images.set(image.id, image);
+    // Scan enregistré dans cleservia (photo complète) : le navigateur n'en garde aucune copie.
+    void this.persistScan(image);
     // Arrière-plan retiré par la gomme locale, après la réponse : la réponse part tout de suite (photo affichée),
     // les routes qui ont besoin du détourage attendent ready().
     this.startBackground(image);
@@ -125,7 +127,7 @@ export class ImageStoreService {
   }
 
   /** Lance la gomme de fond locale sur la version courante de la photo. */
-  private startBackground(image: StoredImage) {
+  private startBackground(image: StoredImage, record = true) {
     const { rgb, width, height } = image;
     image.bgError = undefined;
     image.pending = learning
@@ -133,6 +135,8 @@ export class ImageStoreService {
       .then(() => removeBackgroundDetailed(rgb, width, height, learning.weights(), learning.shadowOptions()))
       .then(async ({ alpha, shadow, thumbnail }) => {
         if (image.rgb === rgb) image.alpha = alpha;
+        // Scan rechargé depuis cleservia : déjà enregistré et appris, on ne refait que le détourage.
+        if (!record) return;
         // Photo du scan gardée dans cleservia, réduite à 1200 px (≈ 100 Ko) pour tenir dans la base.
         const photo = await sharp(Buffer.from(rgb.buffer, rgb.byteOffset, rgb.length), { raw: { width, height, channels: 3 } })
           .resize({ width: 1200, height: 1200, fit: 'inside', withoutEnlargement: true })
@@ -169,9 +173,52 @@ export class ImageStoreService {
     while (image?.pending) await image.pending;
   }
 
+  /** Scan enregistré dans cleservia : photo complète de la version courante (JPEG), dimensions et version. */
+  private async persistScan(image: StoredImage) {
+    const version = image.version;
+    const jpeg = await this.encode(image.id, 'jpeg').catch(() => null);
+    if (!jpeg || image.version !== version) return;
+    await learning.saveScan(image.id, jpeg, image.width, image.height, { version });
+  }
+
+  private readonly restoring = new Map<string, Promise<void>>();
+  /**
+   * Scan absent de la mémoire (redémarrage, mise en veille, photo évincée) : relu depuis cleservia, même identifiant
+   * et même version ; détourage refait. Sans effet si la photo est déjà en mémoire ou inconnue de la base.
+   */
+  restore(id: string): Promise<void> {
+    if (this.images.has(id)) return Promise.resolve();
+    let p = this.restoring.get(id);
+    if (!p) {
+      p = (async () => {
+        const scan = await learning.scanImage(id).catch(() => null);
+        if (!scan || this.images.has(id)) return;
+        const decoded = await this.decode(scan.jpeg);
+        const image: StoredImage = {
+          id,
+          rgb: new Uint8Array(decoded.data.buffer, decoded.data.byteOffset, decoded.data.length),
+          width: decoded.info.width,
+          height: decoded.info.height,
+          version: scan.version,
+          touched: Date.now(),
+          factorsToken: '',
+        };
+        image.factorsToken = encryptJwt({ img: id, ...randomQuadratic(), iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 86400 });
+        this.images.set(id, image);
+        this.startBackground(image, false);
+        this.evict();
+        console.log(`[images] scan ${id} relu depuis cleservia.`);
+      })()
+        .catch((e: Error) => console.warn(`[images] scan ${id} non relu : ${e.message}`))
+        .finally(() => this.restoring.delete(id));
+      this.restoring.set(id, p);
+    }
+    return p;
+  }
+
   get(id: string): StoredImage {
     const image = this.images.get(id);
-    if (!image) throw new NotFoundException('Photo inconnue ou expirée : rouvrez-la.');
+    if (!image) throw new NotFoundException('Scan introuvable dans la base : rouvrez la photo.');
     image.touched = Date.now();
     return image;
   }
@@ -360,6 +407,7 @@ export class ImageStoreService {
     const res = alignKey(image.rgb, image.width, image.height, frame, image.alpha);
     Object.assign(image, { rgb: res.rgb, width: res.width, height: res.height, alpha: res.alpha, version: image.version + 1 });
     image.gray = image.stats = image.seg = image.palette = undefined;
+    void this.persistScan(image);
     return { image: this.info(image), angleDeg: res.angleDeg };
   }
 
@@ -387,6 +435,7 @@ export class ImageStoreService {
       version: image.version + 1,
     });
     image.gray = image.stats = image.seg = image.palette = undefined;
+    void this.persistScan(image);
     return this.info(image);
   }
 
@@ -409,6 +458,7 @@ export class ImageStoreService {
     const alpha = image.alpha ? rotateMask(image.alpha, w, h, clockwise) : undefined;
     Object.assign(image, { rgb: out, width: h, height: w, version: image.version + 1, alpha });
     image.gray = image.stats = image.seg = image.palette = undefined;
+    void this.persistScan(image);
     return this.info(image);
   }
 
