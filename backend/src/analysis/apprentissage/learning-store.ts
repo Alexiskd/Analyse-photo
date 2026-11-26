@@ -1,22 +1,17 @@
 /**
- * Base d'apprentissage « cleservia » : poids du perceptron d'ombre, poids du perceptron « clé taillée / ébauche » et,
- * pour chaque photo envoyée, ses paramètres (taille, caractéristiques de l'ombre, poids utilisés) et son rendu (bande
- * retirée, vignette du détourage, type de clé, nombre de creux, avis).
+ * Base « cleservia » : pour chaque photo envoyée, ses paramètres (taille, caractéristiques de l'ombre) et son rendu
+ * (bande retirée, vignette du détourage, type de clé, nombre de creux, avis), plus les réglages ajustés par les avis.
  *
  * Postgres Render si DATABASE_URL est défini (base « cleservia »), sinon un fichier JSON local
- * (CLESERVIA_FILE, défaut data/cleservia.json). Le modèle est chargé au démarrage et sauvegardé après chaque photo :
- * il s'améliore à chaque nouvelle image, même après un redéploiement.
+ * (CLESERVIA_FILE, défaut data/cleservia.json).
  */
 import { promises as fs } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { SHADOW_OPTIONS, SHADOW_PRIOR, ShadowOptions } from '../detourage/shadow-cut';
+import { SHADOW_OPTIONS, ShadowOptions } from '../detourage/shadow-cut';
 
 export type Verdict = 'ok' | 'ombre' | 'rogne';
 export type KeyKind = 'taillee' | 'ebauche';
 
-/** Caractéristiques « clé taillée / ébauche » (profil dense) et poids de départ du perceptron logistique. */
-export const KIND_FEATURES = ['biais', 'creux (÷ 10)', 'creux le plus profond / hauteur de lame', 'surface retirée (%)', 'écart-type des profondeurs / hauteur de lame'];
-export const KIND_PRIOR = [-3, 20, 6, 0.2, 2];
 /**
  * Seuil « clé taillée » : au moins 2 creux. Sur certaines ébauches le cran de butée (mal placé) ressort comme un creux :
  * 1 creux ou moins = ébauche.
@@ -25,7 +20,7 @@ export const MIN_CREUX_TAILLEE = 2;
 
 /** Réponses du questionnaire rempli par l'utilisateur après un scan. */
 export interface ScanForm {
-  /** Type réel de la clé (vérité terrain pour le perceptron « taille »). */
+  /** Type réel de la clé (enregistré avec le questionnaire). */
   cleTypeReel?: KeyKind | 'inconnu';
   /** Nombre réel de creux (règle la sensibilité de détection des creux). */
   creuxReel?: number | null;
@@ -236,13 +231,9 @@ export interface Placement {
   mesures?: Record<string, unknown> | null;
 }
 
-/** Pas d'apprentissage d'un avis utilisateur sur le biais (seuil de coupe). */
-const FEEDBACK_STEP = 0.15;
 const MAX_FILE_PHOTOS = 500;
 
 class LearningStore {
-  private model: Model = { weights: [...SHADOW_PRIOR], updates: 0 };
-  private kindModel: Model = { weights: [...KIND_PRIOR], updates: 0 };
   private reglages: Model = { weights: [...REGLAGES_PRIOR], updates: 0 };
   /** Mises à jour déjà écrites dans l'historique « ponderations », par modèle. */
   private logged: Record<string, number> = {};
@@ -250,12 +241,12 @@ class LearningStore {
   private placementsFile: Array<{ photoId: string; createdAt: string } & Placement> = [];
   private forms: Array<{ photoId: string; createdAt: string; reponses: ScanForm; effets: string[] }> = [];
   private pg: PgClient | null = null;
-  private file: { model: Model; kindModel?: Model; reglages?: Model; forms?: LearningStore['forms']; placements?: LearningStore['placementsFile']; photos: PhotoRecord[] } | null = null;
+  private file: { reglages?: Model; forms?: LearningStore['forms']; placements?: LearningStore['placementsFile']; photos: PhotoRecord[] } | null = null;
   private loading: Promise<void> | null = null;
   private saving = Promise.resolve();
   backend: 'postgres' | 'fichier' | 'mémoire' = 'mémoire';
 
-  /** Chargement unique (connexion, schéma, poids). Une base injoignable ne bloque jamais le détourage. */
+  /** Chargement unique (connexion, schéma, réglages). Une base injoignable ne bloque jamais le détourage. */
   load(): Promise<void> {
     this.loading ??= this.doLoad().catch((e: Error) => {
       console.warn(`[cleservia] base indisponible (${e.message}) : modèle en mémoire.`);
@@ -273,16 +264,10 @@ class LearningStore {
       const external = /\.render\.com/.test(url);
       this.pg = new Pool({ connectionString: url, max: 3, ssl: external ? { rejectUnauthorized: false } : undefined });
       await this.pg.query(SCHEMA);
-      const { rows } = await this.pg.query('SELECT weights, updates FROM shadow_model WHERE name = $1', ['ombre']);
-      if (rows[0]) this.model = sanitize({ weights: rows[0].weights as number[], updates: Number(rows[0].updates) });
-      const kind = await this.pg.query('SELECT weights, updates FROM shadow_model WHERE name = $1', ['taille']);
-      if (kind.rows[0]) this.kindModel = sanitize({ weights: kind.rows[0].weights as number[], updates: Number(kind.rows[0].updates) }, KIND_PRIOR);
       const reg = await this.pg.query('SELECT weights, updates FROM shadow_model WHERE name = $1', ['reglages']);
       if (reg.rows[0]) this.reglages = sanitizeReglages({ weights: reg.rows[0].weights as number[], updates: Number(reg.rows[0].updates) });
       this.backend = 'postgres';
-      // Réglages d'avant la v2 (une seule valeur) : recalibrage du modèle d'ombre sur les avis enregistrés.
       const stored = reg.rows[0] ? (reg.rows[0].weights as number[]) : null;
-      if (stored && stored.length < 3) await this.recalibrate();
       if (stored && !(Number(stored[3]) >= 3)) await this.recalibrateV3();
       if (stored && !(Number(stored[3]) >= 4)) await this.recalibrateV4();
       void this.prune();
@@ -290,17 +275,15 @@ class LearningStore {
       const path = filePath();
       try {
         this.file = JSON.parse(await fs.readFile(path, 'utf8'));
-        if (this.file?.model) this.model = sanitize(this.file.model);
-        if (this.file?.kindModel) this.kindModel = sanitize(this.file.kindModel, KIND_PRIOR);
         if (this.file?.reglages) this.reglages = sanitizeReglages(this.file.reglages);
         this.forms = this.file?.forms ?? [];
         this.placementsFile = this.file?.placements ?? [];
       } catch {
-        this.file = { model: this.model, photos: [] };
+        this.file = { photos: [] };
       }
       this.backend = 'fichier';
     }
-    console.log(`[cleservia] modèle d'ombre chargé (${this.backend}, ${this.model.updates} mises à jour).`);
+    console.log(`[cleservia] base chargée (${this.backend}).`);
   }
 
   /** Connexion Postgres de cleservia (après load()), null en mode fichier ou mémoire. */
@@ -308,16 +291,9 @@ class LearningStore {
     return this.pg;
   }
 
-  weights(): number[] {
-    return [...this.model.weights];
-  }
-
   info() {
     return {
       backend: this.backend,
-      updates: this.model.updates,
-      weights: this.weights(),
-      taille: { updates: this.kindModel.updates, weights: [...this.kindModel.weights] },
       reglages: { updates: this.reglages.updates, creuxSensibilite: this.creuxSensitivity(), ombre: this.shadowOptions(), buteeDecalage: this.buteeOffset() },
     };
   }
@@ -328,13 +304,10 @@ class LearningStore {
   }
 
   /**
-   * Avis sur l'ombre → modèle d'ombre ET seuils : « ombre restée » abaisse le seuil de coupe (biais + 0,15) et la
-   * couverture exigée (× 0,9) ; « clé rognée » relève le seuil (biais − 0,15), exige une bande plus régulière (× 0,9)
-   * et plus présente (× 1,1).
+   * Avis sur l'ombre → seuils : « ombre restée » abaisse la couverture exigée (× 0,9) ;
+   * « clé rognée » exige une bande plus présente (× 1,1) et plus régulière (× 0,9).
    */
   private applyShadowVerdict(v: 'ombre' | 'rogne') {
-    this.model.weights[0] = clamp(this.model.weights[0] + (v === 'ombre' ? FEEDBACK_STEP : -FEEDBACK_STEP));
-    this.model.updates++;
     const [sens, cov, spr] = this.reglages.weights;
     this.reglages.weights = v === 'ombre'
       ? [sens, Math.max(0.05, r3(cov * 0.9)), spr, this.reglages.weights[3], this.reglages.weights[4] ?? 0]
@@ -343,28 +316,9 @@ class LearningStore {
   }
 
   /**
-   * Recalibrage (v2) : le modèle d'ombre avait dérivé vers « ne jamais couper » (apprentissage sur les côtés sans
-   * consensus). Ses poids reviennent aux valeurs de départ, biais décalé par le bilan des avis enregistrés
-   * (+ 0,15 par « ombre restée », − 0,15 par « clé rognée ») ; seuils recalibrés (couverture 15 %, régularité 35 %).
-   * Tracé dans l'historique « ponderations » (source « recalibrage »).
-   */
-  private async recalibrate() {
-    let net = 0;
-    if (this.pg) {
-      const { rows } = await this.pg.query("SELECT feedback, count(*)::int AS n FROM photos WHERE feedback IN ('ombre', 'rogne') GROUP BY feedback");
-      for (const r of rows) net += (r.feedback === 'ombre' ? 1 : -1) * Number(r.n);
-    }
-    this.model = { weights: SHADOW_PRIOR.map((w, i) => (i === 0 ? clamp(w + net * FEEDBACK_STEP) : w)), updates: this.model.updates + 1 };
-    this.reglages = { weights: [this.reglages.weights[0], SHADOW_OPTIONS.minCoverage, SHADOW_OPTIONS.maxSpread, this.reglages.weights[3] ?? 0, this.reglages.weights[4] ?? 0], updates: this.reglages.updates + 1 };
-    if (this.pg) await this.saveModel('recalibrage', null);
-    console.log(`[cleservia] recalibrage v2 du modèle d'ombre (bilan des avis : ${net >= 0 ? '+' : ''}${net}).`);
-  }
-
-  /**
    * Recalibrage v3 sur TOUTE la table des questionnaires (scan_feedback) jointe aux photos :
    * - sensibilité des creux = exp(0,6 × moyenne de ln(détectés / réels)) sur tous les scans renseignés (justes compris) :
    *   les creux manqués de façon répétée (≈ 1 sur 2 sur les HEIC 2000 × 1500) baissent nettement le seuil ;
-   * - perceptron « taille » : 5 passes d'apprentissage supervisé (pas 0,1) sur les types réels déclarés ;
    * - seuils d'ombre gardés (15 % / 35 %) : ils donnent la bonne décision sur tous les avis enregistrés.
    * Tracé dans « ponderations » (source « recalibrage-v3 »).
    */
@@ -385,27 +339,6 @@ class LearningStore {
         sens = Math.max(0.5, Math.min(2, Math.exp((0.6 * logs.reduce((a, b) => a + b, 0)) / logs.length)));
         n = logs.length;
       }
-      // Perceptron « taille » : apprentissage supervisé sur les types réels (caractéristiques du rendu de la photo).
-      const samples = rows
-        .filter((r) => (r.cle_type_reel === 'taillee' || r.cle_type_reel === 'ebauche') && r.rendu)
-        .map((r) => {
-          const x = r.rendu as Record<string, unknown>;
-          const k: KindInput = {
-            creux: Number(r.creux ?? x.creux) || 0,
-            depthMax: Number(x.profondeurMax) || 0,
-            depthStd: 0,
-            nominal: Number(x.hauteurLame) || 0,
-            removedPercent: Number(x.surfaceRetireePct) || 0,
-          };
-          return { f: kindFeatures(k), y: r.cle_type_reel === 'taillee' ? 1 : 0 };
-        });
-      for (let epoch = 0; epoch < 5 && samples.length; epoch++) {
-        for (const { f, y } of samples) {
-          const p = 1 / (1 + Math.exp(-f.reduce((s, v, i) => s + v * this.kindModel.weights[i], 0)));
-          this.kindModel.weights = this.kindModel.weights.map((w, i) => clamp(w + 0.1 * (y - p) * f[i], 20));
-        }
-      }
-      if (samples.length) this.kindModel.updates++;
     }
     const [, cov, spr] = this.reglages.weights;
     this.reglages = { weights: [r3(sens), cov, spr, 3, this.reglages.weights[4] ?? 0], updates: this.reglages.updates + 1 };
@@ -440,24 +373,15 @@ class LearningStore {
   }
 
   /**
-   * Questionnaire d'un scan : enregistré dans la table scan_feedback, puis chaque réponse règle le modèle :
-   * - type réel → apprentissage SUPERVISÉ du perceptron « taille » (pas 0,3, plus fort que la règle des 2 creux) ;
+   * Questionnaire d'un scan : enregistré dans la table scan_feedback, puis chaque réponse règle les seuils :
    * - creux réels vs détectés → sensibilité de détection des creux (×1,06 si trop de creux, ×0,94 si pas assez) ;
-   * - ombre restée / clé rognée → seuil du perceptron d'ombre (comme l'avis du menu).
+   * - ombre restée / clé rognée → seuils du retrait d'ombre (comme l'avis du menu).
    * Les autres réponses (butée, pointe, repères, détourage, qualité, priorités, commentaire) sont gardées pour
    * l'analyse et les prochains réglages.
    */
-  async form(id: string, r: ScanForm, k?: KindInput) {
+  async form(id: string, r: ScanForm) {
     await this.load();
     const effets: string[] = [];
-    if ((r.cleTypeReel === 'taillee' || r.cleTypeReel === 'ebauche') && k) {
-      const f = kindFeatures(k);
-      const y = r.cleTypeReel === 'taillee' ? 1 : 0;
-      const p = 1 / (1 + Math.exp(-f.reduce((s, x, i) => s + x * this.kindModel.weights[i], 0)));
-      this.kindModel.weights = this.kindModel.weights.map((w, i) => clamp(w + 0.3 * (y - p) * f[i], 20));
-      this.kindModel.updates++;
-      effets.push(`perceptron « taille » corrigé vers « ${r.cleTypeReel === 'taillee' ? 'clé taillée' : 'ébauche'} » (prédiction ${Math.round(p * 100)} % taillée)`);
-    }
     const real = r.creuxReel, det = r.creuxDetectes;
     if (typeof real === 'number' && typeof det === 'number' && real >= 0 && det >= 0 && real !== det) {
       const before = this.creuxSensitivity();
@@ -503,38 +427,12 @@ class LearningStore {
   }
 
   /**
-   * Ébauches connues sans creux (catalogue importé) : chaque ébauche est un exemple « ébauche » à 0 creux pour le
-   * perceptron « taille » (pondération de cleservia). Une ligne par modèle dans ponderations (source donnée).
-   */
-  async learnBlanks(count: number, source: string) {
-    await this.load();
-    const f = kindFeatures({ creux: 0, depthMax: 0, depthStd: 0, nominal: 1, removedPercent: 0 });
-    for (let k = 0; k < count; k++) {
-      const p = 1 / (1 + Math.exp(-f.reduce((s, x, i) => s + x * this.kindModel.weights[i], 0)));
-      this.kindModel.weights = this.kindModel.weights.map((w, i) => clamp(w + 0.1 * (0 - p) * f[i], 20));
-      this.kindModel.updates++;
-    }
-    this.saving = this.saving.then(async () => {
-      if (this.pg) await this.saveModel(source);
-      else if (this.file) await this.saveFile();
-    }).catch((e: Error) => console.warn(`[cleservia] ébauches du catalogue non apprises : ${e.message}`));
-    await this.saving;
-    return { updates: this.kindModel.updates, weights: [...this.kindModel.weights] };
-  }
-
-  /**
-   * Clé taillée ou ébauche : la règle (au moins MIN_CREUX_TAILLEE = 2 creux détectés) donne le type et sert d'étiquette ; le perceptron
-   * logistique « taille » (nouveaux poids de cleservia) prédit le même type à partir du profil dense, puis apprend
-   * de l'écart (descente de gradient, pas 0,1). Type et nombre de creux sont enregistrés avec la photo.
+   * Clé taillée ou ébauche : la règle (au moins MIN_CREUX_TAILLEE = 2 creux détectés) donne le type.
+   * Type et nombre de creux sont enregistrés avec la photo.
    */
   async kind(id: string, k: KindInput, info: Record<string, unknown> = {}) {
     await this.load();
-    const f = kindFeatures(k);
     const kind: KeyKind = k.creux >= MIN_CREUX_TAILLEE ? 'taillee' : 'ebauche';
-    const p = 1 / (1 + Math.exp(-f.reduce((s, x, i) => s + x * this.kindModel.weights[i], 0)));
-    const y = kind === 'taillee' ? 1 : 0;
-    this.kindModel.weights = this.kindModel.weights.map((w, i) => clamp(w + 0.1 * (y - p) * f[i], 20));
-    this.kindModel.updates++;
     this.saving = this.saving.then(async () => {
       if (this.pg) {
         // Infos accompagnant la photo (nom, origine scan / import, cotes du profil…) fusionnées dans le rendu.
@@ -543,7 +441,7 @@ class LearningStore {
            ON CONFLICT (id) DO UPDATE SET cle_type = $2, creux = $3, rendu = COALESCE(photos.rendu, '{}'::jsonb) || $4::jsonb`,
           [id, kind, Math.round(k.creux), JSON.stringify({ ...info, cleType: kind, creux: Math.round(k.creux) })],
         );
-        await this.saveModel('taille', id);
+        await this.saveModel('kind', id);
       } else if (this.file) {
         const rec = this.file.photos.find((x) => x.id === id);
         if (rec) rec.rendu = { ...rec.rendu, ...info, cleType: kind, creux: Math.round(k.creux) };
@@ -551,17 +449,12 @@ class LearningStore {
       }
     }).catch((e: Error) => console.warn(`[cleservia] type de clé non enregistré : ${e.message}`));
     await this.saving;
-    // Confiance du modèle dans le type retenu par la règle (avant mise à jour).
-    return { kind, creux: Math.round(k.creux), confidence: Math.round((y ? p : 1 - p) * 100), updates: this.kindModel.updates };
+    return { kind, creux: Math.round(k.creux) };
   }
 
-  /** Photo traitée : enregistre paramètres + rendu et applique la mise à jour des poids proposée. */
-  async record(rec: PhotoRecord, delta: number[]) {
+  /** Photo traitée : enregistre paramètres + rendu. */
+  async record(rec: PhotoRecord) {
     await this.load();
-    if (delta.some((d) => d !== 0)) {
-      this.model.weights = this.model.weights.map((w, i) => clamp(w + (delta[i] ?? 0)));
-      this.model.updates++;
-    }
     await this.persist(rec);
   }
 
@@ -606,7 +499,7 @@ class LearningStore {
     return { ok: true };
   }
 
-  /** Historique des poids (table immuable « ponderations »), plus récents d'abord. */
+  /** Historique des réglages (table immuable « ponderations »), plus récents d'abord. */
   async history(limit = 50) {
     await this.load();
     const n = Math.max(1, Math.min(500, Math.round(limit) || 50));
@@ -658,11 +551,9 @@ class LearningStore {
     const pick = (model: string, i: number) =>
       series.rows.filter((r) => r.modele === model).map((r) => ({ t: r.created_at, v: Number((r.poids as number[])[i]), source: r.source }));
     out.series = {
-      biaisOmbre: pick('ombre', 0),
       sensibiliteCreux: pick('reglages', 0),
       couvertureOmbre: pick('reglages', 1),
       decalageButee: pick('reglages', 4),
-      biaisTaille: pick('taille', 0),
     };
     out.usage = await this.usage();
     return out;
@@ -809,7 +700,7 @@ class LearningStore {
              thumbnail = $6, image = COALESCE($7, photos.image)`,
           [rec.id, rec.width, rec.height, JSON.stringify(rec.params), JSON.stringify(rec.rendu), rec.thumbnail ?? null, rec.image ?? null],
         );
-        await this.saveModel('ombre', rec.id);
+        await this.saveModel('scan', rec.id);
       } else if (this.file) {
         const { image: _image, ...light } = rec; // la photo n'est gardée qu'en Postgres
         const prev = this.file.photos.find((p) => p.id === rec.id);
@@ -822,8 +713,8 @@ class LearningStore {
   }
 
   private async saveModel(source = 'scan', photoId: string | null = null) {
-    // Historique immuable : une ligne par modèle dont les poids ont changé depuis la dernière écriture.
-    for (const [name, m] of [['ombre', this.model], ['taille', this.kindModel], ['reglages', this.reglages]] as const) {
+    // Historique immuable : une ligne quand les réglages ont changé depuis la dernière écriture.
+    for (const [name, m] of [['reglages', this.reglages]] as const) {
       if ((this.logged[name] ?? -1) === m.updates) continue;
       await this.pg!.query('INSERT INTO ponderations (modele, poids, updates, source, photo_id) VALUES ($1, $2, $3, $4, $5)', [
         name,
@@ -836,16 +727,6 @@ class LearningStore {
     }
     if (++this.writes % 25 === 1) void this.prune();
     await this.pg!.query(
-      `INSERT INTO shadow_model (name, weights, updates, updated_at) VALUES ('ombre', $1, $2, now())
-       ON CONFLICT (name) DO UPDATE SET weights = $1, updates = $2, updated_at = now()`,
-      [JSON.stringify(this.model.weights), this.model.updates],
-    );
-    await this.pg!.query(
-      `INSERT INTO shadow_model (name, weights, updates, updated_at) VALUES ('taille', $1, $2, now())
-       ON CONFLICT (name) DO UPDATE SET weights = $1, updates = $2, updated_at = now()`,
-      [JSON.stringify(this.kindModel.weights), this.kindModel.updates],
-    );
-    await this.pg!.query(
       `INSERT INTO shadow_model (name, weights, updates, updated_at) VALUES ('reglages', $1, $2, now())
        ON CONFLICT (name) DO UPDATE SET weights = $1, updates = $2, updated_at = now()`,
       [JSON.stringify(this.reglages.weights), this.reglages.updates],
@@ -853,8 +734,6 @@ class LearningStore {
   }
 
   private async saveFile() {
-    this.file!.model = this.model;
-    this.file!.kindModel = this.kindModel;
     this.file!.reglages = this.reglages;
     this.file!.forms = this.forms;
     this.file!.placements = this.placementsFile;
@@ -864,11 +743,6 @@ class LearningStore {
   }
 }
 
-/** Caractéristiques du perceptron « taille » (voir KIND_FEATURES). */
-function kindFeatures(k: KindInput): number[] {
-  const h = k.nominal > 0 ? k.nominal : 1;
-  return [1, Math.min(10, Math.max(0, k.creux)) / 10, Math.min(1, Math.max(0, k.depthMax / h)), Math.min(100, Math.max(0, k.removedPercent)) / 100, Math.min(1, Math.max(0, k.depthStd / h))];
-}
 function sanitizeReglages(m: Model): Model {
   const w = Array.isArray(m.weights) ? m.weights.map(Number) : [];
   const at = (i: number, lo: number, hi: number) => (Number.isFinite(w[i]) ? Math.max(lo, Math.min(hi, w[i])) : REGLAGES_PRIOR[i]);
@@ -879,12 +753,6 @@ const r3 = (v: number) => Math.round(v * 1000) / 1000;
 const clampOffset = (v: number) => Math.max(-0.08, Math.min(0.08, r3(v)));
 
 const filePath = () => process.env.CLESERVIA_FILE || join(process.cwd(), 'data', 'cleservia.json');
-const clamp = (v: number, lim = 6) => Math.max(-lim, Math.min(lim, Number.isFinite(v) ? v : 0));
-function sanitize(m: Model, prior: number[] = SHADOW_PRIOR): Model {
-  const lim = prior === SHADOW_PRIOR ? 6 : 20;
-  const w = Array.isArray(m.weights) && m.weights.length === prior.length ? m.weights.map((v) => clamp(v, lim)) : [...prior];
-  return { weights: w, updates: Number.isFinite(m.updates) ? m.updates : 0 };
-}
 
-/** Base d'apprentissage partagée par tout le serveur. */
+/** Base « cleservia » partagée par tout le serveur. */
 export const learning = new LearningStore();

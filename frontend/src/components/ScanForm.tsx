@@ -89,8 +89,8 @@ function Q({ n, title, hint, children }: { n: number; title: string; hint?: stri
 
 /**
  * Questionnaire après chaque scan : ce que l'utilisateur observe et ce qu'il faut optimiser. Les réponses vont dans la
- * table scan_feedback de cleservia et règlent le modèle (type réel → perceptron « taille », creux réels → sensibilité
- * des creux, ombre → perceptron d'ombre).
+ * table scan_feedback de cleservia et règlent les seuils (creux réels → sensibilité
+ * des creux, ombre → seuils du retrait d'ombre).
  */
 const mmText = (v: number | null | undefined) => (v === null || v === undefined ? '' : String(v).replace('.', ','));
 const toNum = (v: string) => {

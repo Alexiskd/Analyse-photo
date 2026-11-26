@@ -67,6 +67,6 @@ test('ombre très régulière mais trouvée sur peu de colonnes : coupée (recal
 
 test('bande irrégulière (écart interquartile > 35 %) : pas de coupe', () => {
   const { gray, mask } = scene(false);
-  const r = cutShadow(mask, gray, undefined, { minCoverage: 0.15, maxSpread: 0.35 });
+  const r = cutShadow(mask, gray, { minCoverage: 0.15, maxSpread: 0.35 });
   for (const s of r.sides) if (s.spread > 0.35) assert.equal(s.cut, false);
 });

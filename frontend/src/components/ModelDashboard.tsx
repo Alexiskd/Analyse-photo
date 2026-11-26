@@ -49,8 +49,8 @@ function Curve({ title, data, color, fmt }: { title: string; data: Point[]; colo
 }
 
 /**
- * Tableau de bord de cleservia : précision mesurée par les questionnaires et évolution des réglages du modèle
- * (biais d'ombre, sensibilité des creux, couverture d'ombre, décalage de butée, biais taillée / ébauche), taille de la base.
+ * Tableau de bord de cleservia : précision mesurée par les questionnaires et évolution des réglages
+ * (sensibilité des creux, couverture d'ombre, décalage de butée), taille de la base.
  */
 export function ModelDashboard({ onClose }: { onClose: () => void }) {
   const theme = useTheme();
@@ -112,10 +112,8 @@ export function ModelDashboard({ onClose }: { onClose: () => void }) {
                 <h3 className="m-0 mb-2 text-sm font-semibold text-slate-700">Évolution des réglages (historique des pondérations)</h3>
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   <Curve title="Sensibilité des creux" data={series.sensibiliteCreux} color="#0ea5e9" fmt={(v) => v.toFixed(3)} />
-                  <Curve title="Seuil de coupe de l’ombre (biais)" data={series.biaisOmbre} color="#6366f1" fmt={(v) => v.toFixed(2)} />
                   <Curve title="Couverture minimale d’une ombre" data={series.couvertureOmbre} color="#14b8a6" fmt={(v) => `${Math.round(v * 100)} %`} />
                   <Curve title="Décalage du cran de butée" data={series.decalageButee} color="#f59e0b" fmt={(v) => `${(v * 100).toFixed(1)} %`} />
-                  <Curve title="Biais taillée / ébauche" data={series.biaisTaille} color="#10b981" fmt={(v) => v.toFixed(2)} />
                 </div>
               </section>
             )}

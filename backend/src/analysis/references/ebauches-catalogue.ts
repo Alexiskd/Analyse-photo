@@ -1,7 +1,7 @@
 /**
  * Catalogue d'ébauches de clés plates (PDF « Références d'ébauches — clés plates », 85 références, 26 nov. 2026).
- * Ce sont des ébauches : aucun creux. Importées une fois dans cleservia (references_cles, creux = 0) et apprises par
- * le perceptron « taille » comme exemples d'ébauche sans creux (voir reference-store.ts, seedCatalogue).
+ * Ce sont des ébauches : aucun creux. Importées une fois dans cleservia (references_cles, creux = 0 ;
+ * voir reference-store.ts, seedCatalogue).
  */
 export const CATALOGUE_SOURCE = 'catalogue-ebauches-2026-11-26';
 

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { RefInfo, RefSample, REF_PRIOR, criteriaDistances, learnWeights, rankReferences, readReference } from '../src/analysis/references/reference-model';
+import { RefInfo, RefSample, criteriaDistances, rankReferences, readReference } from '../src/analysis/references/reference-model';
 
 const fiche = (reference: string, creux: number, longueurMm: number, largeurMm: number): RefInfo => ({
   reference, libelle: reference, marque: null, longueurMm, largeurMm, creux, echantillons: 1,
@@ -26,9 +26,7 @@ test('reconnaissance : mêmes cotes, le nombre de creux départage', () => {
   const refs = [fiche('AB12', 5, 30, 6), fiche('AB13', 6, 30, 6)];
   const samples = [sample('AB12', 5, 0.2, 30, 6), sample('AB13', 6, 0.2, 30, 6)];
   const q = { signature: null, ratio: 0.2, profil: null, cleType: 'taillee' as const, longueurMm: 30.1, largeurMm: 6, creux: 6 };
-  const m = rankReferences(q, samples, refs, REF_PRIOR);
+  const m = rankReferences(q, samples, refs);
   assert.equal(m[0].reference, 'AB13');
   assert.ok(m[0].score > m[1].score);
-  // Clé enregistrée sous AB12 alors qu'AB13 sortait en tête : les poids bougent.
-  assert.ok(learnWeights(q, samples, 'AB12', REF_PRIOR));
 });

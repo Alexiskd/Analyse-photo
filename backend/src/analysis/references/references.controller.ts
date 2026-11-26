@@ -67,7 +67,8 @@ export class ReferencesController {
   /** Références connues (table references_cles). */
   @Get()
   async list() {
-    return { references: await references.list(), modele: (await references.load(), references.info()) };
+    await references.load();
+    return { references: await references.list() };
   }
 
   /** Lecture de référence : ?texte=… → référence connue la plus proche (confusions OCR tolérées). */

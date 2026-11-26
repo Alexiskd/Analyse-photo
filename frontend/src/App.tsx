@@ -50,7 +50,7 @@ import TuneIcon from '@mui/icons-material/Tune';
 import ComputerIcon from '@mui/icons-material/Computer';
 import HistoryIcon from '@mui/icons-material/History';
 import * as api from './lib/api';
-import { alignFrameToDisplay, alongY, teethAndFlatGuides, bottomOnXAxis, buteeHeightPx, buteeMarker, dist, extendAlongY, fitPlaced, markersFromGaps, originAt, placeOf, toHeadBottom, yDir } from './lib/geometry';
+import { alignFrameToDisplay, alongY, teethAndFlatGuides, bottomOnXAxis, buteeHeightPx, buteeMarker, dist, extendAlongY, fitPlaced, markersFromGaps, originAt, parallelToY, placeOf, toHeadBottom, yDir } from './lib/geometry';
 import { buildReport, buildSession, download, readSession, renderAnnotated } from './lib/files';
 import { shrinkPhoto } from './lib/photo';
 import { composeCutout } from './lib/cutout';
@@ -129,8 +129,6 @@ export default function App() {
   const [cutout, setCutout] = useState<ImageBitmap | null>(null);
   // Profil dense (repères du cran de butée à la pointe, creux et statistiques), recalculé avec les axes.
   const [dense, setDense] = useState<DenseProfile | null>(null);
-  /** Repères « dent la plus haute » / « côté plat » : incrémenté par le bouton pour recalculer le profil dense. */
-  const [guidesRedo, setGuidesRedo] = useState(0);
   const [showDense, setShowDense] = useState(true);
   // Repères des creux tracés automatiquement (un par creux du profil dense) ; ceux tracés à la main sont gardés.
   const [autoCreux, setAutoCreux] = useState(true);
@@ -217,7 +215,7 @@ export default function App() {
   }, [yKey]);
 
   // Profil dense : dès que les axes X,Y (cran de butée → pointe) existent ou changent, à l'échelle de l'image.
-  const denseKey = axes ? [axes.frame.origin[0], axes.frame.origin[1], axes.frame.u[0], axes.frame.u[1], axes.frame.xMax, axes.unit ?? 'mm', axes.mmPerPx, axes.mmPerPxY ?? '', String(guidesRedo)].join(',') : '';
+  const denseKey = axes ? [axes.frame.origin[0], axes.frame.origin[1], axes.frame.u[0], axes.frame.u[1], axes.frame.xMax, axes.unit ?? 'mm', axes.mmPerPx, axes.mmPerPxY ?? ''].map(String).join(',') : '';
   useEffect(() => {
     setDense(null);
     if (!image || !axes || !(axes.frame.xMax > 10)) return;
@@ -248,12 +246,8 @@ export default function App() {
     const next: Annotation[] =
       autoCreux && dense
         ? dense.creux.map((c) => {
-            const f = axes?.frame;
             const l = dense.lines.reduce((best, x) => (Math.abs(x.x - c.xBottomPx) < Math.abs(best.x - c.xBottomPx) ? x : best), dense.lines[0]);
-            // Placement affiné : le haut du repère reste exactement au fond du creux détecté ; la base
-            // est projetée dessous puis posée sur l'axe X (repère droit, parallèle à Y, d'un bord à l'autre).
-            const droit = alongY(c.bottom, l.base, yDir(f));
-            return (f ? bottomOnXAxis(droit, f) : droit) as Annotation;
+            return [l.base, c.bottom] as Annotation;
           })
         : [];
     autoTops.current = new Set(next.map((a) => key(a[1])));
@@ -266,7 +260,7 @@ export default function App() {
 
   // Repère « 0 · Butée » : sur l'origine de l'échelle (X = 0, cran de butée), de l'axe X au haut de la clé mesuré par le
   // profil dense au cran ; il est donc aligné avec l'axe Y de l'échelle et avec le premier repère du profil.
-  // Clé taillée ou ébauche (au moins 2 creux ?) : affichée sur la photo, enregistrée dans cleservia (perceptron « taille »).
+  // Clé taillée ou ébauche (au moins 2 creux ?) : affichée sur la photo, enregistrée dans cleservia.
   const [keyKind, setKeyKind] = useState<KeyKindInfo | null>(null);
   useEffect(() => {
     if (!image || !dense) return setKeyKind(null);
@@ -297,13 +291,13 @@ export default function App() {
           angleDeg: Math.round(((image.place?.angle ?? 0) * 180) / Math.PI),
         },
       })
-      .then((r) => !cancelled && setKeyKind({ ...local, confidence: r.confidence }))
+      .then((r) => !cancelled && setKeyKind(r))
       .catch(() => undefined);
     return () => {
       cancelled = true;
     };
   }, [dense]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Dépend seulement de « type connu » (pas de l'objet keyKind) : la mise à jour du pourcentage du modèle, qui arrive
+  // Dépend seulement de « type connu » (pas de l'objet keyKind) : la réponse du serveur, qui arrive
   // avant 1,5 s, n'annule plus la minuterie. La photo n'est marquée « questionnée » qu'à l'ouverture du pop-up.
   const kindReady = !!keyKind;
   useEffect(() => {
@@ -757,14 +751,14 @@ export default function App() {
     });
 
   /** Reconnaissance de l'ébauche par la base locale (signatures apprises), sans API. */
-  // Avis sur le retrait de l'ombre : enregistré dans cleservia, il corrige le perceptron d'ombre pour les photos suivantes.
+  // Avis sur le retrait de l'ombre : enregistré dans cleservia, il ajuste les seuils pour les photos suivantes.
   const sendShadowFeedback = (verdict: 'ok' | 'ombre' | 'rogne') =>
     image &&
     withBusy(async () => {
       try {
         const r = await api.shadowFeedback(image, verdict);
         const what = verdict === 'ok' ? 'confirmée' : verdict === 'ombre' ? 'ombre restée : la coupe sera plus franche' : 'clé rognée : la coupe sera plus prudente';
-        setInfo(`Avis enregistré (${what}) — modèle d’ombre : ${r.updates} mises à jour, base ${r.backend}.`);
+        setInfo(`Avis enregistré (${what}) — réglages : ${r.reglages.updates} mises à jour, base ${r.backend}.`);
       } catch (e) {
         setInfo(`Avis non enregistré : ${errorText(e)}`);
       }
@@ -917,16 +911,8 @@ export default function App() {
       void withBusy(async () => {
         try {
           const snapped = await api.snapMarker(image.id, pt);
-          // Le HAUT du repère (fond du creux) est posé exactement à l’endroit du clic : seul le pied du
-          // segment accroché au contour est conservé comme direction, projeté sous le clic. Le repère reste
-          // parallèle à l’axe Y, base posée sur l’axe X (bas de la tête, pas sur l’ombre).
-          const n = yDir(axes?.frame);
-          const lower =
-            n[0] * (snapped.segment[0][0] - snapped.segment[1][0]) + n[1] * (snapped.segment[0][1] - snapped.segment[1][1]) >= 0
-              ? snapped.segment[1]
-              : snapped.segment[0];
-          const droit = alongY(pt, lower, n);
-          const segment = axes ? bottomOnXAxis(droit, axes.frame) : droit;
+          // Repère toujours parallèle à l'axe Y, bas posé sur l'axe X (bas de la tête, pas sur l'ombre).
+          const segment = axes ? bottomOnXAxis(snapped.segment, axes.frame) : parallelToY(snapped.segment, yDir(undefined));
           // Mise à jour fonctionnelle : plusieurs clics rapides ne s'écrasent pas.
           setAnnotations((prev) => {
             setInfo(`Repère n°${prev.length + 1} accroché au contour (${dist(segment[0], segment[1]).toFixed(1)} px). Cliquez sur une autre entaille, ou Échap pour terminer.`);
@@ -1117,23 +1103,6 @@ export default function App() {
   };
 
   /**
-   * Replacer les repères « dent la plus haute » et « côté plat » : axe X recollé au bas de la clé (tangente au
-   * contour), puis profil dense recalculé, ce qui repositionne les deux repères et les creux.
-   */
-  const replaceToothFlat = async () => {
-    if (!image || !axes) return setInfo('Ouvrez une clé et posez les axes X,Y avant de replacer les repères.');
-    setMode('pan');
-    try {
-      const frame = await glueToKey(image, axes.frame);
-      setAxes({ ...axes, frame });
-      setInfo('Repères « dent la plus haute » et « côté plat » replacés : axe X recollé au bas de la clé, profil dense recalculé.');
-    } catch (e) {
-      setInfo('Repères : recalcul sans recollage de l\u2019axe X (' + errorText(e) + ').');
-    }
-    setGuidesRedo((n) => n + 1);
-  };
-
-  /**
    * Cran de butée et pointe placés automatiquement (moteur key-ends) : axes X,Y à l'échelle de l'image (px),
    * axe Y sur le cran de butée trouvé, axe X sur le bas de la tête. Aucune dimension n'est demandée.
    */
@@ -1312,7 +1281,6 @@ export default function App() {
     { label: 'Ouvrir une photo', short: 'Ouvrir', icon: <AddPhotoAlternateIcon />, onClick: openPhotos, primary: true, always: true },
     { label: 'Tracer repère', short: 'Repère', icon: <LinearScaleIcon />, onClick: startAnnotation, primary: true },
     { label: 'X,Y : cran de butée → pointe', short: 'X,Y', icon: <AddIcon />, onClick: startScale },
-    { label: 'Replacer dent la plus haute et côté plat', short: 'Replacer', icon: <TuneIcon />, onClick: () => void replaceToothFlat() },
     { label: 'Effacer repères', short: 'Effacer', icon: <DeleteSweepIcon />, onClick: clearAnnotations },
     { label: 'Enregistrer image', short: 'Image', icon: <SaveIcon />, onClick: saveAnnotated },
     { label: 'Analyser', short: 'Analyser', icon: <AnalyticsIcon />, onClick: analyze },
@@ -1374,7 +1342,6 @@ export default function App() {
         { label: 'Supprimer repère(s) sélectionné(s)', icon: <DeleteIcon />, onClick: deleteSelected },
         { label: 'Axes X,Y : cran de butée → pointe (mm)', icon: <AddIcon />, onClick: startScale },
         { label: 'Déplacer l’origine des axes', icon: <OpenWithIcon />, onClick: moveAxesOrigin },
-        { label: 'Replacer dent la plus haute et côté plat', icon: <TuneIcon />, onClick: () => void replaceToothFlat() },
       ],
     },
   ];
