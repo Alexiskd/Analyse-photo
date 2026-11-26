@@ -72,6 +72,8 @@ export interface PhotoRecord {
   params: Record<string, unknown>;
   rendu: Record<string, unknown>;
   thumbnail?: string;
+  /** Photo du scan réduite (JPEG), en Postgres seulement. */
+  image?: Buffer;
   feedback?: Verdict;
 }
 
@@ -149,6 +151,10 @@ CREATE TABLE IF NOT EXISTS placements (
   reperes integer
 );
 CREATE INDEX IF NOT EXISTS placements_photo ON placements (photo_id);
+-- Chaque scan est gardé : photo réduite (JPEG ≤ 1200 px) et mesures complètes de chaque placement (profil, creux en px
+-- et en mm, échelles, référence).
+ALTER TABLE photos ADD COLUMN IF NOT EXISTS image bytea;
+ALTER TABLE placements ADD COLUMN IF NOT EXISTS mesures jsonb;
 CREATE INDEX IF NOT EXISTS photos_created ON photos (created_at);
 CREATE INDEX IF NOT EXISTS scan_feedback_created ON scan_feedback (created_at);
 CREATE INDEX IF NOT EXISTS placements_created ON placements (created_at);
@@ -205,6 +211,8 @@ export interface Placement {
   cotePlatPx?: number | null;
   creux?: Array<{ x: number; profondeur: number }>;
   reperes?: number | null;
+  /** Mesures du scan : unité, échelles, référence, statistiques et creux (px et mm). */
+  mesures?: Record<string, unknown> | null;
 }
 
 /** Pas d'apprentissage d'un avis utilisateur sur le biais (seuil de coupe). */
@@ -561,9 +569,9 @@ class LearningStore {
       if (this.pg) {
         const j = (v: unknown) => (v === undefined || v === null ? null : JSON.stringify(v));
         await this.pg.query(
-          `INSERT INTO placements (photo_id, butee, pointe, origine, axe_u, axe_n, longueur_px, angle_deg, miroir, hauteur_dents_px, cote_plat_px, creux, reperes)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
-          [id, j(p.butee), j(p.pointe), j(p.origine), j(p.u), j(p.n), p.longueurPx ?? null, p.angleDeg ?? null, !!p.miroir, p.hauteurDentsPx ?? null, p.cotePlatPx ?? null, j(p.creux ?? []), p.reperes ?? null],
+          `INSERT INTO placements (photo_id, butee, pointe, origine, axe_u, axe_n, longueur_px, angle_deg, miroir, hauteur_dents_px, cote_plat_px, creux, reperes, mesures)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+          [id, j(p.butee), j(p.pointe), j(p.origine), j(p.u), j(p.n), p.longueurPx ?? null, p.angleDeg ?? null, !!p.miroir, p.hauteurDentsPx ?? null, p.cotePlatPx ?? null, j(p.creux ?? []), p.reperes ?? null, j(p.mesures)],
         );
         if (++this.writes % 25 === 1) void this.prune();
       } else if (this.file) {
@@ -675,6 +683,14 @@ class LearningStore {
   }
 
   /** Journal des derniers scans (plus récents d'abord), avec vignette, paramètres, rendu, type de clé et avis. */
+  /** Photo réduite d'un scan (JPEG), null si absente ou hors Postgres. */
+  async photoImage(id: string): Promise<Buffer | null> {
+    await this.load();
+    if (!this.pg) return null;
+    const { rows } = await this.pg.query('SELECT image FROM photos WHERE id = $1', [id]);
+    return (rows[0]?.image as Buffer) ?? null;
+  }
+
   async recent(limit = 20): Promise<PhotoRecord[]> {
     await this.load();
     const n = Math.max(1, Math.min(100, Math.round(limit) || 20));
@@ -701,12 +717,18 @@ class LearningStore {
     this.saving = this.saving.then(async () => {
       if (this.pg) {
         await this.pg.query(
-          'INSERT INTO photos (id, width, height, params, rendu, thumbnail) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (id) DO UPDATE SET params = $4, rendu = $5, thumbnail = $6',
-          [rec.id, rec.width, rec.height, JSON.stringify(rec.params), JSON.stringify(rec.rendu), rec.thumbnail ?? null],
+          // Rendu fusionné (le type de clé et le nombre de creux peuvent arriver avant la fin du détourage) ; photo gardée.
+          `INSERT INTO photos (id, width, height, params, rendu, thumbnail, image) VALUES ($1, $2, $3, $4, $5, $6, $7)
+           ON CONFLICT (id) DO UPDATE SET width = $2, height = $3, params = $4, rendu = COALESCE(photos.rendu, '{}'::jsonb) || $5::jsonb,
+             thumbnail = $6, image = COALESCE($7, photos.image)`,
+          [rec.id, rec.width, rec.height, JSON.stringify(rec.params), JSON.stringify(rec.rendu), rec.thumbnail ?? null, rec.image ?? null],
         );
         await this.saveModel('ombre', rec.id);
       } else if (this.file) {
-        this.file.photos = [...this.file.photos.filter((p) => p.id !== rec.id), rec].slice(-MAX_FILE_PHOTOS);
+        const { image: _image, ...light } = rec; // la photo n'est gardée qu'en Postgres
+        const prev = this.file.photos.find((p) => p.id === rec.id);
+        const merged = { ...light, rendu: { ...(prev?.rendu ?? {}), ...light.rendu } };
+        this.file.photos = [...this.file.photos.filter((p) => p.id !== rec.id), merged].slice(-MAX_FILE_PHOTOS);
         await this.saveFile();
       }
     }).catch((e: Error) => console.warn(`[cleservia] photo non enregistrée : ${e.message}`));

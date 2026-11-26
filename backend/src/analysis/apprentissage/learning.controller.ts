@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Header, NotFoundException, Param, ParseUUIDPipe, Post, Query, StreamableFile } from '@nestjs/common';
 import { learning, Placement, ScanForm, Verdict } from './learning-store';
 
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
@@ -13,6 +13,29 @@ function cleanInfo(info: unknown): Record<string, unknown> {
     else if ((typeof v === 'number' && Number.isFinite(v)) || typeof v === 'boolean') out[k] = v;
   }
   return out;
+}
+
+/**
+ * Mesures d'un placement (unité, échelles, référence, statistiques, creux) : objet JSON de 64 Ko au plus, sans
+ * fonction ni prototype ; nombres arrondis au millième.
+ */
+function cleanMesures(v: unknown): Record<string, unknown> | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const round = (x: unknown, depth: number): unknown => {
+    if (depth > 4) return null;
+    if (typeof x === 'number') return Number.isFinite(x) ? Math.round(x * 1000) / 1000 : null;
+    if (typeof x === 'string') return x.slice(0, 120);
+    if (typeof x === 'boolean' || x === null) return x;
+    if (Array.isArray(x)) return x.slice(0, 60).map((y) => round(y, depth + 1));
+    if (typeof x === 'object') {
+      const o: Record<string, unknown> = {};
+      for (const [k, y] of Object.entries(x as Record<string, unknown>).slice(0, 40)) if (/^[\w]{1,40}$/.test(k)) o[k] = round(y, depth + 1);
+      return o;
+    }
+    return null;
+  };
+  const out = round(v, 0) as Record<string, unknown>;
+  return JSON.stringify(out).length <= 65536 ? out : null;
 }
 
 /** Base d'apprentissage cleservia : état du perceptron d'ombre et avis de l'utilisateur sur le détourage. */
@@ -60,8 +83,19 @@ export class LearningController {
       butee: pt(b?.butee), pointe: pt(b?.pointe), origine: pt(b?.origine), u: pt(b?.u), n: pt(b?.n),
       longueurPx: n(b?.longueurPx), angleDeg: n(b?.angleDeg), miroir: b?.miroir === true,
       hauteurDentsPx: n(b?.hauteurDentsPx), cotePlatPx: n(b?.cotePlatPx), creux, reperes: n(b?.reperes),
+      mesures: cleanMesures(b?.mesures),
     };
     return learning.placement(imageId, p);
+  }
+
+  /** Photo réduite d'un scan enregistré (JPEG). */
+  @Get('photos/:imageId/image')
+  @Header('Content-Type', 'image/jpeg')
+  @Header('Cache-Control', 'private, max-age=86400')
+  async photoImage(@Param('imageId', ParseUUIDPipe) imageId: string) {
+    const img = await learning.photoImage(imageId);
+    if (!img) throw new NotFoundException('Photo non enregistrée.');
+    return new StreamableFile(img);
   }
 
   /** Journal des derniers scans enregistrés dans cleservia (?limit=20, max 100). */
