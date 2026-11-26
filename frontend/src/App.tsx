@@ -349,19 +349,23 @@ export default function App() {
     return true;
   };
   /**
-   * Profondeur de chaque repère en mm : du haut de la dent la plus haute (repère vert) au bas du repère, le long de Y.
-   * null sans échelle en mm.
+   * Profondeur de chaque repère de creux en mm : hauteur du côté plat de la clé jusqu'au point le plus bas du creux
+   * (le long de Y), et non plus depuis la dent la plus haute. Conversion px → mm enregistrée selon l'échelle
+   * donnée par l'utilisateur, résultat arrondi au dixième de mm. null sans échelle en mm.
    */
   const markerDepths = useMemo(() => {
     if (!axes || axes.unit === 'px' || !dense?.lines.length) return null;
-    const g = teethAndFlatGuides(axes.frame, dense.lines, null)[0];
-    if (!g) return null;
+    const gp = teethAndFlatGuides(axes.frame, dense.lines, null)[1];
+    if (!gp) return null;
     const n = yDir(axes.frame);
-    const topPx = Math.abs((g.seg[0][0] - axes.frame.origin[0]) * n[0] + (g.seg[0][1] - axes.frame.origin[1]) * n[1]);
-    const topMm = topPx * (axes.mmPerPxY ?? axes.mmPerPx);
+    // Côté plat de la clé (repère vert « Côté plat ») : hauteur Y du plat, point de départ de la profondeur.
+    const flatPx = Math.abs((gp.seg[0][0] - axes.frame.origin[0]) * n[0] + (gp.seg[0][1] - axes.frame.origin[1]) * n[1]);
+    // Conversion enregistrée entre px (échelle image) et mm, selon l'échelle donnée par l'utilisateur (Y = hauteur).
+    const mmPerPxY = axes.mmPerPxY ?? axes.mmPerPx;
+    const flatMm = flatPx * mmPerPxY;
     return annotations.map((a) => {
       const h = depthMm(a, axes);
-      return h === null ? null : Math.round(Math.max(0, topMm - h) * 1000) / 1000;
+      return h === null ? null : Math.round(Math.max(0, h - flatMm) * 10) / 10;
     });
   }, [axes, dense, annotations]);
   const markerDepthsRef = useRef<Array<number | null> | null>(null);
