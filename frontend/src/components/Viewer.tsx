@@ -30,6 +30,8 @@ interface Props {
   bitting?: Bitting | null;
   /** Profil dense : repères du cran de butée à la pointe (toute la surface de la lame) et creux trouvés. */
   dense?: DenseProfile | null;
+  /** Profondeur de chaque repère en mm (du haut de la dent la plus haute au bas du repère), même indice qu'annotations. */
+  depths?: Array<number | null> | null;
   /** Repères à angle droit de la butée : dent la plus haute (côté dents) et dos de la lame (côté plat). */
   guides?: Guide[] | null;
   /** Affichage resserré (smartphone). */
@@ -229,7 +231,7 @@ const DENSE_COLOR = 'rgba(255, 213, 0, 0.35)';
 const CREUX_COLOR = '#ff4081';
 
 /** Profil dense : un trait par repère (axe X → contour), fonds de creux numérotés avec leur profondeur. */
-function drawDense(ctx: CanvasRenderingContext2D, view: View, d: DenseProfile) {
+function drawDense(ctx: CanvasRenderingContext2D, view: View, d: DenseProfile, labels = true) {
   ctx.save();
   ctx.strokeStyle = DENSE_COLOR;
   ctx.lineWidth = 1;
@@ -249,6 +251,8 @@ function drawDense(ctx: CanvasRenderingContext2D, view: View, d: DenseProfile) {
     ctx.beginPath();
     ctx.arc(x, y, 3.5, 0, Math.PI * 2);
     ctx.fill();
+    // Profondeur affichée par le repère du creux (un seul libellé) quand les profondeurs des repères sont connues.
+    if (!labels) continue;
     const depth = c.depthMm !== null ? `${c.depthMm.toFixed(2)} mm` : `${c.depthPx.toFixed(1)} px`;
     ctx.fillStyle = 'rgba(15,18,22,0.85)';
     const label = `${c.index} · ${depth}`;
@@ -324,7 +328,7 @@ export function Viewer(p: Props) {
     ctx.clearRect(0, 0, w, h);
     if (!source) return;
     if (axes) drawAxes(ctx, view, axes, latest.current.factorX ?? 1);
-    if (latest.current.dense?.lines.length) drawDense(ctx, view, latest.current.dense);
+    if (latest.current.dense?.lines.length) drawDense(ctx, view, latest.current.dense, !latest.current.depths?.some((v) => v !== null));
     const { bitting } = latest.current;
     if (bitting && (bitting.profile?.length || bitting.cuts.length)) {
       // Clé affichée dents au nord : numéros posés au-dessus des entailles.
@@ -390,7 +394,7 @@ export function Viewer(p: Props) {
       ctx.lineTo(x2, y2);
       ctx.stroke();
       // Numéro du repère et, si l'échelle est connue, sa profondeur en mm (distance au bas de la clé).
-      const d = depthMm([a, b], axes);
+      const d = latest.current.depths ? (latest.current.depths[i] ?? null) : depthMm([a, b], axes);
       ctx.fillText(d === null ? String(i + 1) : `${i + 1} · ${mm3(d)} mm`, x2 + 7, y2 - 2);
     });
     // Nuage de points IA : point + repère horizontal (parallèle à l'axe X du cadre de l'échelle).

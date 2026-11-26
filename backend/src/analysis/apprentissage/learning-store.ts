@@ -711,7 +711,11 @@ class LearningStore {
     const n = Math.max(1, Math.min(2000, Math.round(limit) || 500));
     const out = (id: string, createdAt: string, rendu: Record<string, unknown>, cleType: unknown, m: Record<string, unknown> | null): ScanDepths => {
       const creux = Array.isArray(m?.creux) ? (m!.creux as Array<Record<string, unknown>>) : [];
-      const mm = creux.map((c) => (typeof c.profondeurMm === 'number' && Number.isFinite(c.profondeurMm) ? Math.round(c.profondeurMm * 100) / 100 : null));
+      const fin = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v * 100) / 100 : null);
+      // Profondeurs des repères (celles affichées sur la photo) si enregistrées, sinon celles des creux du profil.
+      const mm = Array.isArray(m?.profondeursReperesMm) && (m!.profondeursReperesMm as unknown[]).some((v) => fin(v) !== null)
+        ? (m!.profondeursReperesMm as unknown[]).map(fin)
+        : creux.map((c) => fin(c.profondeurMm));
       return {
         id,
         createdAt,
