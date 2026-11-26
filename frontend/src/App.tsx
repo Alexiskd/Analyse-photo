@@ -841,7 +841,11 @@ export default function App() {
     setMode('annotate');
     setAnnotationStart(null);
     setInfo(
-      snapToEdge
+      mobile
+        ? snapToEdge
+          ? 'Repère accroché au contour : appuyez sur la lame à l’endroit voulu — la loupe grossit sous votre doigt, glissez pour viser la croix puis relâchez pour poser le repère (pincez pour zoomer avant de viser).'
+          : 'Repère visuel : appuyez sur le premier point, puis sur le second (la loupe grossit sous votre doigt ; glissez pour viser).'
+        : snapToEdge
         ? 'Repère accroché au contour : cliquez sur la lame à l’endroit voulu ; le repère se place droit, d’un bord à l’autre. Échap pour terminer.'
         : 'Repère visuel : cliquez sur le premier point puis sur le second. Deux clics, sans glisser.',
     );
