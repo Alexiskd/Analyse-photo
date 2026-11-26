@@ -127,8 +127,6 @@ export default function App() {
   const [bladeLengthMm, setBladeLengthMm] = useState<number | null>(null);
   // Échelle posée par l'utilisateur (cran de butée → pointe), en attente de la longueur de lame saisie.
   const [scaleFrame, setScaleFrame] = useState<KeyFrame | null>(null);
-  // Pas de profondeur du fabricant (catalogue ou saisi).
-  const [depthStep, setDepthStep] = useState<{ mm: number | null; fromCatalog: boolean }>({ mm: null, fromCatalog: false });
   const [identifyOpen, setIdentifyOpen] = useState(false);
   // Catalogues d'ébauches (extension navigateur) : référence / marque lues à l'identification.
   const [catalogOpen, setCatalogOpen] = useState(false);
@@ -433,8 +431,6 @@ export default function App() {
       setFaces(both);
       setFace('recto');
       await loadFace(both.recto);
-      const step = res.catalog?.dimensions.depthStepMm ?? null;
-      setDepthStep({ mm: step, fromCatalog: !!step });
       setBladeLengthMm(res.catalog?.dimensions.bladeLengthMm ?? null);
       const id = res.identification;
       setLastRef({ reference: res.catalog?.reference ?? id.references[0], brand: id.brand ?? id.fabricants[0] });
@@ -519,7 +515,8 @@ export default function App() {
       const v = placed(viewStore.get(), placeOf(image));
       const up = (n: Point) => toScreen(v, [head[0] + n[0] * 50, head[1] + n[1] * 50])[1];
       const c1: Point = [-u[1], u[0]];
-      const n = up(c1) <= up([u[1], -u[0]]) ? c1 : [u[1], -u[0]];
+      const c2: Point = [u[1], -u[0]];
+      const n: Point = up(c1) <= up(c2) ? c1 : c2;
       const frame: KeyFrame = { origin: head, u, n, xMin: 0, xMax: len, yMin: 0, yMax: Math.max(len * 0.3, 40), lengthPx: len, headBottom: null };
       setAnnotationStart(null);
       setMode('pan');
@@ -1273,7 +1270,6 @@ export default function App() {
           onApply={(r) => {
             setCatalogOpen(false);
             if (r.dimensions.bladeLengthMm) setBladeLengthMm(r.dimensions.bladeLengthMm);
-            if (r.dimensions.depthStepMm) setDepthStep({ mm: r.dimensions.depthStepMm, fromCatalog: true });
             setLastRef((p) => ({ ...p, reference: r.reference }));
             setInfo(`Cotes catalogue ${r.reference} appliquées — « X,Y » pour poser l’échelle avec la longueur de lame.`);
           }}
