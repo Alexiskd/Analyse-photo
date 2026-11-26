@@ -120,9 +120,10 @@ export function renderAnnotated(
     ctx.lineTo(p2[0], p2[1]);
     ctx.stroke();
     // Conversion px → mm selon l'échelle donnée par l'utilisateur, enregistrée une fois pour tous les repères.
-    // Profondeur connue (repères posés + dent la plus haute) ; sinon longueur exacte du repère : px × mm/px (en clair, jamais chiffrée).
-    const d = depths ? (depths[i] ?? null) : mmPerPxY !== null ? Math.round(Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) * mmPerPxY * 1000) / 1000 : null;
-    const label = d === null ? String(i + 1) : `${i + 1} · ${d.toLocaleString('fr-FR', { minimumFractionDigits: 3, maximumFractionDigits: 3 })} mm`;
+    // Profondeur du repère de creux (hauteur du plat jusqu'au plus bas du creux) ; sinon longueur du repère : px × mm/px
+    // (en clair, jamais chiffrée). Nombre arrondi au dixième de mm.
+    const d = depths ? (depths[i] ?? null) : mmPerPxY !== null ? Math.round(Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) * mmPerPxY * 10) / 10 : null;
+    const label = d === null ? String(i + 1) : `${i + 1} · ${d.toLocaleString('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} mm`;
     ctx.fillText(label, p2[0] + 7, p2[1] - 7);
   });
   return new Promise((resolve, reject) =>
