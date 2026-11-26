@@ -10,6 +10,7 @@ import { promises as fs } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { learning, PgClient } from './learning-store';
 import { BlankSignature } from './blank-signature';
+import { CATALOGUE_EBAUCHES, CATALOGUE_SOURCE } from './ebauches-catalogue';
 import { KeyKind, REF_FEATURES, REF_PRIOR, RefInfo, RefMatch, RefQuery, RefSample, learnWeights, rankReferences, readReference, refKey } from './reference-model';
 
 export interface NewReference {
@@ -36,6 +37,8 @@ export interface NewReference {
 interface FileDb {
   model: { weights: number[]; updates: number };
   references: Record<string, RefInfo>;
+  /** Catalogues d'ébauches déjà importés. */
+  catalogues?: string[];
   samples: Array<RefSample & { photoId: string; createdAt: string; longueurPx: number | null; largeurPx: number | null; creuxDetectes?: number | null }>;
 }
 
@@ -70,12 +73,48 @@ class ReferenceStore {
           this.file = { model: this.model, references: {}, samples: [] };
         }
       }
+      await this.seedCatalogue();
     })().catch((e: Error) => {
       console.warn(`[références] base indisponible (${e.message}) : références en mémoire.`);
       this.pg = null;
       this.file = { model: this.model, references: {}, samples: [] };
     });
     return this.loading;
+  }
+
+  /**
+   * Import unique du catalogue d'ébauches (ebauches-catalogue.ts) : chaque référence entre dans references_cles avec
+   * 0 creux (une ébauche n'a pas de creux ; une fiche existante garde son nombre de creux s'il est déjà connu), puis le
+   * perceptron « taille » apprend autant d'exemples « ébauche sans creux » (pondération de cleservia). Marqueur :
+   * ligne de ponderations avec la source du catalogue (Postgres) ou champ catalogues (fichier).
+   */
+  private async seedCatalogue() {
+    const refs = CATALOGUE_EBAUCHES.map((l) => ({ key: refKey(l), libelle: l }));
+    if (this.pg) {
+      const done = await this.pg.query('SELECT 1 FROM ponderations WHERE source = $1 LIMIT 1', [CATALOGUE_SOURCE]);
+      if (done.rows.length) return;
+      await this.pg.query(
+        `INSERT INTO references_cles (reference, libelle, creux, echantillons)
+         SELECT r, l, 0, 0 FROM unnest($1::text[], $2::text[]) AS t(r, l)
+         ON CONFLICT (reference) DO UPDATE SET creux = COALESCE(references_cles.creux, 0), updated_at = now()`,
+        [refs.map((x) => x.key), refs.map((x) => x.libelle)],
+      );
+    } else {
+      const f = this.file!;
+      if (f.catalogues?.includes(CATALOGUE_SOURCE)) return;
+      for (const { key, libelle } of refs) {
+        const cur = f.references[key];
+        f.references[key] = cur
+          ? { ...cur, creux: cur.creux ?? 0 }
+          : { reference: key, libelle, marque: null, longueurMm: null, largeurMm: null, creux: 0, echantillons: 0 };
+      }
+      f.catalogues = [...(f.catalogues ?? []), CATALOGUE_SOURCE];
+      await fs.mkdir(dirname(filePath()), { recursive: true });
+      await fs.writeFile(filePath(), JSON.stringify(f));
+    }
+    const k = await learning.learnBlanks(refs.length, CATALOGUE_SOURCE);
+    this.cache = null;
+    console.log(`[références] catalogue importé : ${refs.length} ébauches sans creux (perceptron « taille » : ${k.updates} mises à jour).`);
   }
 
   info() {

@@ -474,6 +474,26 @@ class LearningStore {
   }
 
   /**
+   * Ébauches connues sans creux (catalogue importé) : chaque ébauche est un exemple « ébauche » à 0 creux pour le
+   * perceptron « taille » (pondération de cleservia). Une ligne par modèle dans ponderations (source donnée).
+   */
+  async learnBlanks(count: number, source: string) {
+    await this.load();
+    const f = kindFeatures({ creux: 0, depthMax: 0, depthStd: 0, nominal: 1, removedPercent: 0 });
+    for (let k = 0; k < count; k++) {
+      const p = 1 / (1 + Math.exp(-f.reduce((s, x, i) => s + x * this.kindModel.weights[i], 0)));
+      this.kindModel.weights = this.kindModel.weights.map((w, i) => clamp(w + 0.1 * (0 - p) * f[i], 20));
+      this.kindModel.updates++;
+    }
+    this.saving = this.saving.then(async () => {
+      if (this.pg) await this.saveModel(source);
+      else if (this.file) await this.saveFile();
+    }).catch((e: Error) => console.warn(`[cleservia] ébauches du catalogue non apprises : ${e.message}`));
+    await this.saving;
+    return { updates: this.kindModel.updates, weights: [...this.kindModel.weights] };
+  }
+
+  /**
    * Clé taillée ou ébauche : la règle (au moins MIN_CREUX_TAILLEE = 2 creux détectés) donne le type et sert d'étiquette ; le perceptron
    * logistique « taille » (nouveaux poids de cleservia) prédit le même type à partir du profil dense, puis apprend
    * de l'écart (descente de gradient, pas 0,1). Type et nombre de creux sont enregistrés avec la photo.
