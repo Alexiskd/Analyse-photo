@@ -483,6 +483,9 @@ export function refineEdgeBehind(gray: Gray, p: Point, nx: number, ny: number, o
     peaks.push(i);
   }
   const strongest = gs.indexOf(gMax);
+  // Gris du fond, juste derrière le bord du découpage (côté extérieur).
+  const outside = vs.filter((_, j) => ts[j] > 1.5);
+  const bgV = outside.length ? [...outside].sort((a, b) => a - b)[outside.length >> 1] : null;
   const smoothFrom = (i: number) => {
     // Bande entre le pic (exclu, ±1,5 px de transition) et le bord du découpage (t = 0) : écart-type des gris.
     const band: number[] = [];
@@ -490,14 +493,22 @@ export function refineEdgeBehind(gray: Gray, p: Point, nx: number, ny: number, o
     if (band.length < 3) return true; // pic au bord du découpage : rien derrière
     const m = band.reduce((a, b) => a + b, 0) / band.length;
     const sd = Math.sqrt(band.reduce((a, b) => a + (b - m) ** 2, 0) / band.length);
+    // Une ombre est plus sombre que le fond : un flanc de métal clair (aussi clair que le fond blanc) n'est pas une
+    // ombre à traverser — le bord reste au découpage.
+    if (bgV !== null && m > bgV - Math.max(6, 0.1 * gMax)) return false;
     return sd <= Math.max(4, 0.12 * gMax);
   };
   // Du plus intérieur au plus extérieur : premier pic dont la bande vers le bord est lisse.
-  let best = strongest;
+  // Par défaut : le pic le plus fort, sauf s'il est loin dans le métal alors qu'un pic est au bord du découpage
+  // (flanc clair sur fond clair : le bord vrai est au découpage, pas sur la rainure plus contrastée).
+  const atEdge = peaks.filter((i) => Math.abs(ts[i]) <= 2).sort((a, b) => gs[b] - gs[a])[0];
   for (const i of [...peaks].sort((a, b) => ts[a] - ts[b])) {
-    if (smoothFrom(i)) { best = i; break; }
+    if (smoothFrom(i)) return [p[0] + ts[i] * nx, p[1] + ts[i] * ny];
   }
-  return [p[0] + ts[best] * nx, p[1] + ts[best] * ny];
+  // Aucun pic derrière une vraie ombre : un pic fort loin dans le métal (rainure) n'est pas le bord — on garde le pic
+  // au bord du découpage, sinon le bord du découpage lui-même.
+  const best = ts[strongest] < -3 ? (atEdge ?? -1) : strongest;
+  return best < 0 ? p : [p[0] + ts[best] * nx, p[1] + ts[best] * ny];
 }
 
 export interface SnapResult {
