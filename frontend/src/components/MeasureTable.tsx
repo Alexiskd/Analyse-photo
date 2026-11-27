@@ -25,6 +25,8 @@ interface Props {
   onRealDim?: (axis: 'x' | 'y', mm: number) => void;
   /** Partie affichée : « echelle » (distances réelles X / Y) ou « reperes » (profondeurs) ; les deux par défaut. */
   part?: 'echelle' | 'reperes';
+  /** Noms des deux bords parallèles (« Côté dent » / « Côté plat », ou « Bord à dent 1 » / « Bord à dent 2 »). */
+  bords?: [string, string];
 }
 
 const fr = (v: number) => v.toLocaleString('fr-FR', { maximumFractionDigits: 3 });
@@ -33,7 +35,8 @@ const fr = (v: number) => v.toLocaleString('fr-FR', { maximumFractionDigits: 3 }
  * Résultat des repères : échelles X / Y saisies en mm (distances réelles butée → pointe et plat → dent la plus haute),
  * puis la profondeur de chaque repère en mm. Un appui sur une ligne la sélectionne / désélectionne.
  */
-export function MeasureTable({ annotations, onButeeAdjust, selected, onSelect, scaleSource, axes, depths, measured, onRealDim, part }: Props) {
+export function MeasureTable({ annotations, onButeeAdjust, selected, onSelect, scaleSource, axes, depths, measured, onRealDim, part, bords }: Props) {
+  const double = bords?.[1] === 'Bord à dent 2';
   const showScale = part !== 'reperes';
   const showDepths = part !== 'echelle';
   const hasScale = !!axes && axes.unit !== 'px';
@@ -65,10 +68,10 @@ export function MeasureTable({ annotations, onButeeAdjust, selected, onSelect, s
               onCommit={(v) => onRealDim('x', v)}
             />
             <DimInput
-              label="Y : côté plat → dent la plus haute"
+              label={double ? 'Y : bord à dent 2 → bord à dent 1' : 'Y : côté plat → dent la plus haute'}
               value={curY}
               disabled={!ly}
-              helper={ly ? `${fr(ly)} px sur la photo${hasScale ? ` · ${fr((axes!.mmPerPxY ?? axes!.mmPerPx) * 1000)} µm/px` : ''}` : 'Plat / dents non détectés'}
+              helper={ly ? `${fr(ly)} px sur la photo${hasScale ? ` · ${fr((axes!.mmPerPxY ?? axes!.mmPerPx) * 1000)} µm/px` : ''}` : double ? 'Bords à dent non détectés' : 'Plat / dents non détectés'}
               onCommit={(v) => onRealDim('y', v)}
             />
           </Box>

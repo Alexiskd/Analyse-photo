@@ -45,6 +45,11 @@ export interface DenseLine {
 
 export interface Creux {
   index: number;
+  /**
+   * Bord où se trouve le creux : « haut » (bord à dent du côté des entailles, le seul d'une clé simple) ou « bas »
+   * (second bord à dent d'une clé à double profil, à la place du côté plat).
+   */
+  profil?: 'haut' | 'bas';
   /** Début, fond et fin du creux le long de X (px depuis le cran). */
   xStartPx: number;
   xBottomPx: number;
@@ -100,6 +105,14 @@ export interface DenseProfile {
   ecartes?: Creux[];
   /** Lot 12 : hauteur de lame (px) utilisée pour les seuils (signature du type de clé). */
   bladeHPx?: number;
+  /**
+   * Clé à double profil : les deux bords parallèles sont taillés (au moins 2 creux validés sur chacun). Les bords sont
+   * alors nommés « bord à dent 1 » (haut) et « bord à dent 2 » (bas) au lieu de « côté dent » / « côté plat », et la
+   * profondeur de chaque creux se mesure de son point le plus profond à la dent la plus haute du bord opposé.
+   */
+  doubleProfil?: boolean;
+  /** Noms des deux bords parallèles : [bord des entailles, bord opposé]. */
+  bords?: [string, string];
   stats: DenseStats;
   message: string;
 }
@@ -132,6 +145,8 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
   const reach = Math.max(20, (kf.yMax - kf.yMin) * 1.5);
   const dt = Math.max(0.5, 0.5 / scale);
   const lines: DenseLine[] = [];
+  // Bas de chaque repère AVANT le rappel sur la droite du dos : sert à reconnaître un second bord à dent.
+  const rawLow: number[] = [];
   for (let x = 0; x <= L + 1e-6; x += step) {
     const base: Point = [req.origin[0] + x * u[0], req.origin[1] + x * u[1]];
     // En montant depuis l'axe X : premier point de métal (bas du découpage) et dernier (contour des entailles).
@@ -156,10 +171,12 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
     // (découpage / gradient / mi-niveau) : le repère s'arrête exactement à la limite de la clé.
     const t0 = tOf(low) >= 0 && tOf(low) < height ? tOf(low) : Math.max(0, first);
     let tb = Math.min(height, Math.max(0, fuseEdge(gray, base, n, t0, scale, -1)));
+    const tbRaw = tb;
     // Lot 9 : sur la lame, le pied ne descend pas sous la droite du dos (ombre gardée) ; une encoche AU-DESSUS reste.
     if (req.dosT !== null && req.dosT !== undefined && x > 0.05 * L && tb < req.dosT - 1.5 / scale) tb = Math.max(0, Math.min(height, req.dosT));
     const bottom: Point = [base[0] + tb * n[0], base[1] + tb * n[1]];
     lines.push({ x: r2(x), base: [r2(bottom[0]), r2(bottom[1])], top: [r2(top[0]), r2(top[1])], heightPx: r2(Math.max(0, height)) });
+    rawLow.push(tbRaw);
   }
   if (lines.length < 10) return null;
 
@@ -169,8 +186,11 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
   const hs = lines.map((l) => l.heightPx);
   // Fenêtres en pixels de la photo (médiane ± 2 px, moyenne ± 1 px), quel que soit le pas entre repères.
   const mr = Math.round(2 / step);
-  const med = mr ? hs.map((_, i) => percentile(hs.slice(Math.max(0, i - mr), i + mr + 1), 0.5)) : hs.slice();
-  const sm = step <= 1.5 ? med.map((v, i) => (med[Math.max(0, i - 1)] + 2 * v + med[Math.min(med.length - 1, i + 1)]) / 4) : med;
+  const smooth = (v: number[]) => {
+    const med = mr ? v.map((_, i) => percentile(v.slice(Math.max(0, i - mr), i + mr + 1), 0.5)) : v.slice();
+    return step <= 1.5 ? med.map((x, i) => (med[Math.max(0, i - 1)] + 2 * x + med[Math.min(med.length - 1, i + 1)]) / 4) : med;
+  };
+  const sm = smooth(hs);
   lines.forEach((l, i) => {
     const axis: Point = [req.origin[0] + l.x * u[0], req.origin[1] + l.x * u[1]];
     l.top = [r2(axis[0] + sm[i] * n[0]), r2(axis[1] + sm[i] * n[1])];
@@ -186,22 +206,31 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
   const bladeH = nominal - percentile(baseT, 0.5) > 5 ? nominal - percentile(baseT, 0.5) : nominal;
   const thr = Math.max(2, bladeH * 0.04);
   // Hauteur du profil lissé à une position X quelconque (interpolée entre deux repères).
-  const heightAt = (x: number) => {
+  const heightAt = (x: number, prof: number[] = sm) => {
     let j = 0;
     while (j < lines.length - 2 && lines[j + 1].x < x) j++;
     const a = lines[j], b = lines[Math.min(lines.length - 1, j + 1)];
     const t = b.x !== a.x ? Math.max(0, Math.min(1, (x - a.x) / (b.x - a.x))) : 0;
-    return sm[j] + (sm[Math.min(sm.length - 1, j + 1)] - sm[j]) * t;
+    return prof[j] + (prof[Math.min(prof.length - 1, j + 1)] - prof[j]) * t;
   };
   const mmX = req.mmPerPx && req.mmPerPx > 0 ? req.mmPerPx : null;
   const mmY = req.mmPerPxY && req.mmPerPxY > 0 ? req.mmPerPxY : mmX;
 
-  const candidates: Creux[] = findCreux(sm, useTo, nominal, thr, step, bladeH, req.creuxSensitivity ?? 1).map((c, k) => {
+  // Second bord : profil du bas vu « de l'autre côté » (valeur = −t) ; un creux du bas y est un minimum, comme en haut.
+  const lowSm = smooth(rawLow.map((t) => -t));
+  /**
+   * Creux d'un bord. prof : profil lissé du bord (valeur croissante vers l'extérieur du bord) ; sign : +1 pour le bord
+   * des entailles (t = valeur), −1 pour le bord opposé (t = −valeur). oppT : position le long de Y de la dent la plus
+   * haute du bord opposé (double profil) — la profondeur est alors mesurée du fond du creux jusqu'à elle.
+   */
+  const build = (prof: number[], sign: 1 | -1, profil: 'haut' | 'bas', oppT: number | null): Creux[] => {
+    const nom = percentile(prof.slice(0, useTo), 0.9);
+    return findCreux(prof, useTo, nom, thr, step, bladeH, req.creuxSensitivity ?? 1).map((c, k) => {
     const line = lines[c.bottom];
     // Lot 10 : bornes au sous-pixel (passage du profil au niveau des trois quarts de la proéminence, interpolé).
-    const level = sm[c.bottom] + 0.75 * c.prom;
+    const level = prof[c.bottom] + 0.75 * c.prom;
     const cross = (a: number, b: number) => {
-      const va = sm[a], vb = sm[b];
+      const va = prof[a], vb = prof[b];
       return vb !== va ? Math.max(0, Math.min(1, (level - va) / (vb - va))) : 0.5;
     };
     const xs = c.start > 0 ? lines[c.start].x - cross(c.start, c.start - 1) * step : lines[c.start].x;
@@ -209,16 +238,16 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
     const width = Math.max(step, xe - xs);
     // Lot 9 : fond du creux au sous-pixel (sommet de la parabole par les trois hauteurs autour du minimum).
     const i = c.bottom;
-    let xb = line.x, hb = sm[i];
+    let xb = line.x, hb = prof[i];
     if (i > 0 && i < sm.length - 1) {
-      const a = sm[i - 1], b = sm[i], d = sm[i + 1], den = a - 2 * b + d;
+      const a = prof[i - 1], b = prof[i], d = prof[i + 1], den = a - 2 * b + d;
       if (den > 1e-9) {
         const off = Math.max(-0.5, Math.min(0.5, (0.5 * (a - d)) / den));
         xb = line.x + off * step;
         hb = Math.min(b, b - 0.25 * (a - d) * off);
       }
     }
-    const depth = Math.max(c.depth, nominal - hb);
+    const depth = Math.max(c.depth, nom - hb);
     const half = (a: number, b: number) => Math.max(1e-6, Math.abs(b - a));
     const features = creuxFeatures(
       { depth, width, prom: c.prom, leftSlope: (level - hb) / half(xs, xb), rightSlope: (level - hb) / half(xb, xe), x: xb },
@@ -232,17 +261,20 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
     const shift = req.positionShift?.(features) ?? null;
     if (shift) {
       xb = Math.max(xs, Math.min(xe, xb + shift * width));
-      hb = heightAt(xb);
+      hb = heightAt(xb, prof);
     }
     // Pied sur la droite du dos (outil 6) à l'aplomb du fond, sinon pied du repère dense le plus proche.
     const near = lines.reduce((best, l) => (Math.abs(l.x - xb) < Math.abs(best.x - xb) ? l : best), lines[0]);
     const nearT = (near.base[0] - req.origin[0]) * n[0] + (near.base[1] - req.origin[1]) * n[1];
-    const footT = req.dosT !== null && req.dosT !== undefined ? req.dosT : nearT;
+    // Double profil : pied sur la dent la plus haute du bord opposé ; sinon droite du dos (outil 6) ou repère le plus proche.
+    const footT = oppT !== null ? oppT : req.dosT !== null && req.dosT !== undefined ? req.dosT : nearT;
+    const tb = sign * hb;
     const pied: Point = [r2(req.origin[0] + xb * u[0] + footT * n[0]), r2(req.origin[1] + xb * u[1] + footT * n[1])];
-    const hauteurDos = Math.max(0, hb - footT);
-    const bottomPt: Point = [r2(req.origin[0] + xb * u[0] + hb * n[0]), r2(req.origin[1] + xb * u[1] + hb * n[1])];
+    const hauteurDos = Math.max(0, Math.abs(tb - footT));
+    const bottomPt: Point = [r2(req.origin[0] + xb * u[0] + tb * n[0]), r2(req.origin[1] + xb * u[1] + tb * n[1])];
     return {
       index: k + 1,
+      profil,
       xStartPx: r2(xs),
       xBottomPx: r2(xb),
       xEndPx: r2(xe),
@@ -261,6 +293,14 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
       widthMm: mmX ? r3(width * mmX) : null,
     };
   });
+  };
+  // Bord des entailles toujours ; second bord à dent reconnu si au moins 2 creux validés y apparaissent.
+  const lowCands = build(lowSm, -1, 'bas', null).filter((c) => (c.score ?? 1) >= 0.25);
+  const doubleProfil = lowCands.length >= 2;
+  // Dent la plus haute de chaque bord (le plus à l'extérieur) : référence de profondeur du bord opposé.
+  const topMaxT = Math.max(...sm.slice(0, useTo));
+  const lowMinT = -Math.max(...lowSm.slice(0, useTo));
+  const candidates: Creux[] = doubleProfil ? [...build(sm, 1, 'haut', lowMinT), ...build(lowSm, -1, 'bas', topMaxT)] : build(sm, 1, 'haut', null);
   // Lot 10 : contrôle « creux ou pas » ; les candidats écartés sont rendus à part et renumérotés.
   // Seuil 0,25 (rapport des scans : 24 questionnaires sur 41 avec des creux manqués, 2 seulement avec un creux en trop).
   const creux = candidates.filter((c) => (c.score ?? 1) >= 0.25).map((c, k) => ({ ...c, index: k + 1 }));
@@ -268,7 +308,8 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
 
   const unit: 'mm' | 'px' = mmX ? 'mm' : 'px';
   const kx = mmX ?? 1, ky = mmY ?? 1;
-  const depths = creux.map((c) => c.depthPx * ky);
+  // Double profil : profondeur = fond du creux → dent la plus haute du bord opposé ; sinon profondeur de coupe.
+  const depths = creux.map((c) => (doubleProfil ? (c.hauteurDosPx ?? c.depthPx) : c.depthPx) * ky);
   const mean = (v: number[]) => (v.length ? v.reduce((s, x) => s + x, 0) / v.length : 0);
   const dMean = mean(depths);
   const std = depths.length ? Math.sqrt(mean(depths.map((d) => (d - dMean) ** 2))) : 0;
@@ -292,11 +333,16 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
     removedPercent: bladeArea > 0 ? Math.round((removed / bladeArea) * 1000) / 10 : 0,
   };
   const u1 = unit === 'mm' ? ' mm' : ' px';
-  const message = creux.length
+  const bords: [string, string] = doubleProfil ? ['Bord à dent 1', 'Bord à dent 2'] : ['Côté dent', 'Côté plat'];
+  const nHaut = creux.filter((c) => c.profil !== 'bas').length;
+  const message = doubleProfil
+    ? `Clé à double profil : ${nHaut} creux sur le bord à dent 1, ${creux.length - nHaut} sur le bord à dent 2 ; profondeur de chaque creux ` +
+      `mesurée jusqu'à la dent la plus haute du bord opposé, moyenne ${stats.depthMean}${unit === 'mm' ? ' mm' : ' px'}.`
+    : creux.length
     ? `${lines.length} repères du cran de butée à la pointe ; ${creux.length} creux, profondeur moyenne ${stats.depthMean}${u1} ` +
       `(min ${stats.depthMin}, max ${stats.depthMax}, écart-type ${stats.depthStd}), espacement moyen ${stats.spacingMean}${u1}.`
     : `${lines.length} repères du cran de butée à la pointe ; aucun creux détecté (lame non taillée, ou contour des entailles non visible).`;
-  return { stepPx: step, lines, creux, ecartes, bladeHPx: r2(bladeH), stats, message };
+  return { stepPx: step, lines, creux, ecartes, bladeHPx: r2(bladeH), doubleProfil, bords, stats, message };
 }
 
 /**

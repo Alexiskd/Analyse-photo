@@ -15,8 +15,8 @@ export const MIN_CREUX_TAILLEE = 2;
 export const keyKindOf = (dense: DenseProfile): KeyKindInfo => ({ kind: dense.creux.length >= MIN_CREUX_TAILLEE ? 'taillee' : 'ebauche', creux: dense.creux.length });
 
 /** Pastille affichée sur la photo : « Clé taillée · n creux » (vert, n ≥ 2) ou « Ébauche » (ambre, 0 ou 1 creux). */
-export function KeyKindBadge({ info }: { info: KeyKindInfo }) {
-  const cut = info.kind === 'taillee';
+export function KeyKindBadge({ info, double = null }: { info: KeyKindInfo; /** Clé à double profil : nombre de creux des deux bords. */ double?: number | null }) {
+  const cut = info.kind === 'taillee' || double !== null;
   return (
     <div
       className={`pointer-events-none absolute left-1/2 top-2 z-[4] flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full px-3.5 py-1.5 text-xs font-semibold shadow-lg ring-1 backdrop-blur ${
@@ -24,7 +24,7 @@ export function KeyKindBadge({ info }: { info: KeyKindInfo }) {
       }`}
     >
       <span className={`h-2 w-2 rounded-full ${cut ? 'bg-white' : 'bg-amber-900'}`} />
-      {cut ? `Clé taillée · ${info.creux} creux` : info.creux ? `Ébauche · ${info.creux} creux (butée)` : 'Ébauche · aucun creux'}
+      {double !== null ? `Double profil · ${double} creux` : cut ? `Clé taillée · ${info.creux} creux` : info.creux ? `Ébauche · ${info.creux} creux (butée)` : 'Ébauche · aucun creux'}
     </div>
   );
 }

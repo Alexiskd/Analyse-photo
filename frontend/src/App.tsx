@@ -426,7 +426,7 @@ export default function App() {
   // Lot 11 : objets passés à la visionneuse mémorisés : un rendu sans changement ne redessine rien.
   const viewButee = useMemo(() => (axes ? buteeMarker(axes.frame, axes.mmPerPx, axes.buteeHeightPx ?? buteeFromDense) : null), [axes, buteeFromDense]);
   const viewGuides = useMemo(
-    () => (axes && dense && !showOriginal ? teethAndFlatGuides(axes.frame, dense.lines, axes.unit === 'px' ? null : axes.mmPerPxY ?? axes.mmPerPx) : null),
+    () => (axes && dense && !showOriginal ? teethAndFlatGuides(axes.frame, dense.lines, axes.unit === 'px' ? null : axes.mmPerPxY ?? axes.mmPerPx, !!dense.doubleProfil) : null),
     [axes, dense, showOriginal],
   );
   const viewPlace = useMemo(() => (image ? placeOf(image) : null), [image]);
@@ -906,6 +906,8 @@ export default function App() {
 
   // Interface épurée : import, questionnaire, repères de profondeur, échelle de la clé, rapport des scans en base.
   const kindCut = keyKind?.kind === 'taillee';
+  // Clé à double profil : deux bords à dent (au lieu de côté dent / côté plat).
+  const double = !!dense?.doubleProfil;
   const tools: Array<{ id: string; label: string; icon: ReactNode; onClick: () => void; active?: boolean; needsImage?: boolean }> = [
     { id: 'upload', label: 'Importer', icon: <AddPhotoAlternateIcon fontSize="small" />, onClick: openPhotos },
     { id: 'form', label: 'Formulaire', icon: <QuizIcon fontSize="small" />, onClick: () => setFormOpen(true), active: formOpen, needsImage: true },
@@ -927,6 +929,7 @@ export default function App() {
       depths={markerDepths}
       measured={refMesures()}
       onRealDim={setRealDim}
+      bords={dense?.bords}
     />
   );
   const panelBody =
@@ -953,7 +956,7 @@ export default function App() {
           <span
             className={`shrink-0 rounded-full px-3 py-1 text-xs font-bold shadow ring-1 ${kindCut ? 'bg-emerald-500 text-white ring-emerald-300/60' : 'bg-amber-400 text-amber-950 ring-amber-200/70'}`}
           >
-            {kindCut ? `Clé taillée · ${keyKind.creux} creux` : 'Ébauche'}
+            {double ? `Double profil · ${dense?.creux.length ?? keyKind.creux} creux` : kindCut ? `Clé taillée · ${keyKind.creux} creux` : 'Ébauche'}
           </span>
         )}
         {busy && <LinearProgress color="secondary" sx={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 3 }} />}
@@ -1001,7 +1004,7 @@ export default function App() {
             onImageClick={onImageClick}
             compact={mobile}
           />
-          {keyKind && <KeyKindBadge info={keyKind} />}
+          {keyKind && <KeyKindBadge info={keyKind} double={double ? (dense?.creux.length ?? 0) : null} />}
           {busy && (
             // Chargement : voile léger et anneau animé au-dessus de la photo (la photo reste visible).
             <div className="pointer-events-none absolute inset-0 z-[5] grid place-items-center bg-slate-900/25 backdrop-blur-[1px]">
