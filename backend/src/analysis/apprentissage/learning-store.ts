@@ -577,6 +577,8 @@ class LearningStore {
       t('butee', 'fiabilite', cle, r.butee === 'ok' ? 1 : 0);
       // Outil « à cran » : la marche retenue était-elle bien le cran de butée (et pas une dent) ?
       t('cran', 'est-cran', d.marche, r.butee === 'ok' ? 1 : 0);
+      // Dix sous-outils du cran : la marche retenue, vue par ses dix notes, était-elle le bon cran ?
+      t('cran', 'sous-outils', d.cran10, r.butee === 'ok' ? 1 : 0);
       if (cle && r.butee !== 'ok') t('butee', 'decalage', cle, perceptrons.predict('butee', 'decalage', cle) + (r.butee === 'trop-tete' ? 1 : -1) * BUTEE_STEP * m(r.buteeEcart));
     }
     if (r.pointe) {

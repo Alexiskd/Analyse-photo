@@ -16,6 +16,7 @@ import { ScaleEnds, scaleFromEnds } from './scale-ends';
 import { KeyFrame, Segmentation, keyFrame } from './segmentation';
 import { Marche, MarcheKind, bestCran, marches } from './cran';
 import { tipShape } from './pointe';
+import { ProfilCran, affinerCran, cranSousOutils, scoreSousOutils } from './cran-sous-outils';
 
 export interface KeyEnds {
   /** Axes X,Y du cran de butée à la pointe (comme après deux appuis manuels). */
@@ -27,8 +28,11 @@ export interface KeyEnds {
   shoulderFound: boolean;
   /** Confiance 0 → 1 (netteté de l'épaulement). */
   confidence: number;
-  /** Outil « à cran » : caractéristiques et score de la marche retenue comme cran de butée (null : estimation). */
-  cran?: { features: number[]; score: number } | null;
+  /**
+   * Outil « à cran » : caractéristiques et score de la marche retenue comme cran de butée (null : estimation), avec les
+   * notes de ses dix sous-outils (cran-sous-outils.ts) et le déplacement du positionnement fin (colonnes de travail).
+   */
+  cran?: { features: number[]; score: number; sousOutils?: number[]; affinage?: number } | null;
   /** Marches du profil du haut classées (cran / dent / creux), position en fraction de la longueur. */
   marches?: Array<{ pos: number; kind: MarcheKind; score: number }>;
   /** Outil 5 : forme du bout (effilement, largeur du bout, symétrie, longueur effilée), voir pointe.ts. */
@@ -40,6 +44,8 @@ export interface KeyEndsOptions {
   frame?: KeyFrame;
   /** Perceptron « cran/est-cran » : probabilité qu'une marche soit le cran de butée (null s'il n'a rien appris). */
   scorer?: (features: number[]) => number | null;
+  /** Perceptron « cran/sous-outils » : probabilité de cran d'après les dix sous-outils (null s'il n'a rien appris). */
+  scorerSousOutils?: (notes: number[]) => number | null;
 }
 
 const percentile = (v: number[], p: number) => {
@@ -149,6 +155,19 @@ export function autoKeyEnds(seg: Segmentation, opts: KeyEndsOptions = {}): KeyEn
   // Outil « à cran » : chaque marche du profil du haut est classée cran / dent / creux. La marche « cran » au meilleur
   // score remplace l'épaulement de la règle quand elle est nettement meilleure (ou quand la règle n'a rien trouvé).
   const list: Marche[] = Number.isFinite(top) ? marches(hi, lo, nb, top, H, opts.scorer) : [];
+  // Dix sous-outils du cran : chaque marche reçoit leurs notes ; leur note d'ensemble (règle fixe, mêlée pour moitié au
+  // perceptron « cran/sous-outils » dès qu'il a appris) compte pour 35 % de son score de cran.
+  const profil: ProfilCran = { hi, lo, nb, top, H, regle: shoulder };
+  const notes = new Map<Marche, number[]>();
+  for (const m of list) {
+    const v = cranSousOutils(profil, m.k);
+    notes.set(m, v);
+    const regle = scoreSousOutils(v);
+    const p = opts.scorerSousOutils?.(v) ?? null;
+    m.score = Math.round((0.65 * m.score + 0.35 * (p === null ? regle : 0.5 * regle + 0.5 * p)) * 1000) / 1000;
+    if (m.score >= 0.5) m.kind = 'cran';
+    else if (m.kind === 'cran') m.kind = m.features[2] < -0.25 ? 'creux' : 'dent';
+  }
   const best = bestCran(list);
   const win = Math.max(3, Math.round(0.05 * nb));
   const atRule = shoulder > 0 ? list.find((m) => Math.abs(m.k - shoulder) <= win) ?? null : null;
@@ -163,7 +182,9 @@ export function autoKeyEnds(seg: Segmentation, opts: KeyEndsOptions = {}): KeyEn
     rise = Number.isFinite(headTop) ? (headTop - top) / H : rise;
   }
   const shoulderFound = shoulder > 0.05 * nb && shoulder < 0.7 * nb;
-  const sButee = shoulderFound ? sMin + shoulder : sMin + L / 3;
+  // Positionnement fin : pied de la face du cran, interpolé entre deux colonnes (sous-outil de positionnement).
+  const fine = shoulderFound ? affinerCran(profil, shoulder) : shoulder;
+  const sButee = shoulderFound ? sMin + fine : sMin + L / 3;
   const butee = toImg(sButee, Number.isFinite(top) ? top : 0);
 
   const ends = scaleFromEnds(seg, butee, tip, null, 'butee');
@@ -177,7 +198,7 @@ export function autoKeyEnds(seg: Segmentation, opts: KeyEndsOptions = {}): KeyEn
     tip,
     shoulderFound,
     confidence,
-    cran: chosen && shoulderFound ? { features: chosen.features, score: chosen.score } : null,
+    cran: chosen && shoulderFound ? { features: chosen.features, score: chosen.score, sousOutils: notes.get(chosen) ?? cranSousOutils(profil, shoulder), affinage: Math.round((fine - shoulder) * 10) / 10 } : null,
     marches: list.map((m) => ({ pos: Math.round((m.k / nb) * 1000) / 1000, kind: m.kind, score: m.score })),
     bout: tipShape(hi, lo, nb),
   };

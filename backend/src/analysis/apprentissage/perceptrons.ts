@@ -19,6 +19,7 @@ import { MARCHE_FEATURES } from '../mesure/cran';
 import { BOUT_FEATURES } from '../mesure/pointe';
 import { DOS_FEATURES } from '../mesure/axe-x';
 import { ZOOM_FEATURES } from '../mesure/echelle-estimee';
+import { CRAN_SOUS_OUTILS } from '../mesure/cran-sous-outils';
 import { REF_FEATURES } from '../references/reference-model';
 import { CREUX_FEATURES, LAME_FEATURES } from '../mesure/creux-check';
 import { TYPE_SIG_FEATURES } from '../mesure/type-cle';
@@ -26,7 +27,7 @@ import { DOUBLE_FEATURES } from '../mesure/double-profil';
 import { OutilProfondeur, PROFONDEUR_OUTILS, SOUS_OUTILS } from '../mesure/sous-outils';
 
 export type Role = 'classe' | 'regression';
-export type Entree = 'photo' | 'cle' | 'type' | 'marche' | 'bout' | 'dos' | 'ref' | 'creux' | 'lame' | 'double' | 'zoom' | `po-${OutilProfondeur}`;
+export type Entree = 'photo' | 'cle' | 'type' | 'marche' | 'bout' | 'dos' | 'ref' | 'creux' | 'lame' | 'double' | 'zoom' | 'cran10' | `po-${OutilProfondeur}`;
 
 export interface PerceptronDef {
   outil: string;
@@ -51,8 +52,8 @@ export const TYPE_FEATURES = TYPE_SIG_FEATURES;
 
 const PO_N = Object.fromEntries(PROFONDEUR_OUTILS.map((o) => [`po-${o}`, 10])) as Record<`po-${OutilProfondeur}`, number>;
 const PO_LABELS = Object.fromEntries(PROFONDEUR_OUTILS.map((o) => [`po-${o}`, SOUS_OUTILS[o]])) as Record<`po-${OutilProfondeur}`, string[]>;
-const N: Record<Entree, number> = { ...PO_N, photo: PHOTO_FEATURES.length, cle: CLE_FEATURES.length, type: TYPE_FEATURES.length, marche: MARCHE_FEATURES.length, bout: BOUT_FEATURES.length, dos: DOS_FEATURES.length, ref: REF_FEATURES.length, creux: CREUX_FEATURES.length, lame: LAME_FEATURES.length, double: DOUBLE_FEATURES.length, zoom: ZOOM_FEATURES.length };
-const LABELS: Record<Entree, string[]> = { ...PO_LABELS, photo: PHOTO_FEATURES, cle: CLE_FEATURES, type: TYPE_FEATURES, marche: MARCHE_FEATURES, bout: BOUT_FEATURES, dos: DOS_FEATURES, ref: [...REF_FEATURES], creux: CREUX_FEATURES, lame: LAME_FEATURES, double: DOUBLE_FEATURES, zoom: ZOOM_FEATURES };
+const N: Record<Entree, number> = { ...PO_N, photo: PHOTO_FEATURES.length, cle: CLE_FEATURES.length, type: TYPE_FEATURES.length, marche: MARCHE_FEATURES.length, bout: BOUT_FEATURES.length, dos: DOS_FEATURES.length, ref: REF_FEATURES.length, creux: CREUX_FEATURES.length, lame: LAME_FEATURES.length, double: DOUBLE_FEATURES.length, zoom: ZOOM_FEATURES.length, cran10: CRAN_SOUS_OUTILS.length };
+const LABELS: Record<Entree, string[]> = { ...PO_LABELS, photo: PHOTO_FEATURES, cle: CLE_FEATURES, type: TYPE_FEATURES, marche: MARCHE_FEATURES, bout: BOUT_FEATURES, dos: DOS_FEATURES, ref: [...REF_FEATURES], creux: CREUX_FEATURES, lame: LAME_FEATURES, double: DOUBLE_FEATURES, zoom: ZOOM_FEATURES, cran10: CRAN_SOUS_OUTILS };
 
 /** Un ou deux perceptrons par outil. */
 export const OUTILS: PerceptronDef[] = [
@@ -61,6 +62,7 @@ export const OUTILS: PerceptronDef[] = [
   { outil: 'butee', nom: 'decalage', role: 'regression', entree: 'cle', min: -0.15, max: 0.15, lr: 0.5, description: 'Décalage du cran de butée le long de la clé (fraction butée → pointe, + vers la pointe).' },
   { outil: 'butee', nom: 'fiabilite', role: 'classe', entree: 'cle', lr: 0.3, description: 'Probabilité que le cran de butée automatique soit juste (pondère la confiance).' },
   { outil: 'cran', nom: 'est-cran', role: 'classe', entree: 'marche', lr: 0.4, description: 'Outil « à cran » : probabilité qu’une marche du profil soit le cran de butée (et pas une dent).' },
+  { outil: 'cran', nom: 'sous-outils', role: 'classe', entree: 'cran10', lr: 0.4, description: 'Probabilité qu’une marche soit le cran de butée d’après ses dix sous-outils (épaulement du bas, plateau de tête, fin de tête par la largeur, angle de la face, pied plat, rien de plus haut ensuite, dos droit, stabilité, accord avec la règle, netteté).' },
   { outil: 'reference', nom: 'correspondance', role: 'classe', entree: 'ref', lr: 0.4, description: 'Probabilité qu’une référence soit la bonne, d’après ses distances par critère (poids appris à chaque référence confirmée).' },
   { outil: 'reperes', nom: 'position', role: 'regression', entree: 'creux', min: -0.3, max: 0.3, lr: 0.4, description: 'Lot 11 : décalage du fond du repère le long de la clé (fraction de la largeur du creux, + vers la pointe).' },
   { outil: 'pointe', nom: 'fiabilite', role: 'classe', entree: 'bout', lr: 0.3, description: 'Probabilité que la pointe automatique soit juste.' },
@@ -123,6 +125,8 @@ export interface Descripteurs {
   double?: number[];
   /** Échelle estimée : type de clé et zoom (taille de la clé dans la photo). */
   zoom?: number[];
+  /** Notes des dix sous-outils du cran de butée pour la marche retenue. */
+  cran10?: number[];
   /** Calibrage de la profondeur : mesures des 11 outils « photo » et, par creux, outils 10 / 11 + profondeur mesurée. */
   po?: { photo: Record<string, number[]>; creux: Array<{ creux: number[]; reperes: number[]; mesureMm: number | null }> };
 }

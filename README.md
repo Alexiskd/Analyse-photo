@@ -850,3 +850,27 @@ calculée par `apprentissage/correction.ts`.
   (500 au plus par démarrage).
 - **Affichage** : le rapport des scans et l'export CSV utilisent les valeurs corrigées, avec l'étiquette « Corrigé par
   le formulaire » (ou « Confirmé ») et le détail des corrections ; « Tout afficher » montre la colonne complète.
+
+### Dix sous-outils du cran de butée (reconnaissance et positionnement)
+
+`mesure/cran-sous-outils.ts` note chaque marche candidate de 0 (pas un cran) à 1 (cran) sous dix angles que l'outil
+« à cran » ne regardait pas :
+
+1. épaulement du bas aligné (le bas de la clé fait aussi une marche au même endroit) ;
+2. plateau de tête (le haut reste au-dessus de la lame côté tête ; une dent retombe tout de suite) ;
+3. fin de tête par la largeur (la marche tombe là où la largeur redevient celle de la lame) ;
+4. angle de la face (verticale pour un cran, en pente pour un flanc de dent) ;
+5. pied de face plat ;
+6. rien de plus haut ensuite (sinon c'est la jonction tête / col, trop vers la tête) ;
+7. dos droit ensuite ;
+8. stabilité multi-échelle (la marche ne bouge pas quand le profil est lissé) ;
+9. accord avec la règle (les deux passes de l'outil butée) ;
+10. netteté du bord (la montée se fait en une ou deux colonnes).
+
+- **Reconnaissance** : leur note d'ensemble compte pour 35 % du score de cran de chaque marche (règle fixe, mêlée pour
+  moitié au nouveau perceptron `cran/sous-outils`, 10 entrées, entraîné par la réponse « butée » du formulaire).
+- **Positionnement** : `affinerCran()` pose la butée au pied de la face (là où le haut rejoint la lame, à 10 % de la
+  montée), interpolé entre deux colonnes, dans une fenêtre de ± 1,2 % de la longueur.
+- Sur les photos de contrôle (JPM, CES, City, Héraclès, petites et agrandies), le cran retenu est le même qu'avant ; la
+  butée glisse de 0 à 1,2 % de la lame vers la pointe, et la jonction tête / col (faux candidat) passe de 0,78–0,81 à
+  0,62–0,63 quand le vrai cran reste à 0,87.
