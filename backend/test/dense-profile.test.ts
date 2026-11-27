@@ -151,3 +151,44 @@ test('lot 11 : pied du repère sur le dos, hauteur depuis le côté plat, décal
   const moved = denseProfile(seg, gray, { origin: [620, 480], u: [1, 0], n: [0, -1], lengthPx: 800, dosT: 0, positionShift: () => 0.2 });
   assert.ok(moved!.creux[0].xBottomPx + 620 > centers[0], 'fond glissé vers la pointe');
 });
+
+/** Clé à double profil : lame y ∈ [380, 480), creux en V sur le haut ET sur le bas. Axe X sous la lame (y = 500). */
+function doublePhoto(top: number[], low: number[]) {
+  const [w, h] = [1600, 900];
+  const cTop = top.map((_, i) => 760 + i * 120), cLow = low.map((_, i) => 820 + i * 120);
+  const cut = (x: number, cs: number[], ds: number[]) => Math.max(0, ...cs.map((c, i) => ds[i] - Math.abs(x - c) * 0.9));
+  const inKey = (x: number, y: number) =>
+    (x >= 300 && x < 620 && y >= 300 && y < 560) || (x >= 620 && x < 1420 && y >= 380 + cut(x, cTop, top) && y < 480 - cut(x, cLow, low));
+  const rgb = new Uint8Array(w * h * 3);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const v = inKey(x, y) ? 90 + 25 * Math.sin(x / 11) : 205;
+    rgb.fill(Math.round(v), (y * w + x) * 3, (y * w + x) * 3 + 3);
+  }
+  return { rgb, w, h };
+}
+
+test('profil dense : clé à double profil → deux bords à dent, profondeur jusqu’à la dent la plus haute du bord opposé', () => {
+  const top = [10, 20, 15, 25, 12], low = [14, 22, 18, 9];
+  const { rgb, w, h } = doublePhoto(top, low);
+  const seg = segment(maskOf(rgb, w, h), w, h);
+  const res = denseProfile(seg, rgbToGray(rgb, w, h), { origin: [620, 500], u: [1, 0], n: [0, -1], lengthPx: 800 });
+  assert.ok(res);
+  assert.equal(res.doubleProfil, true, res.message);
+  assert.deepEqual(res.bords, ['Bord à dent 1', 'Bord à dent 2']);
+  const haut = res.creux.filter((c) => c.profil === 'haut'), bas = res.creux.filter((c) => c.profil === 'bas');
+  assert.equal(haut.length, 5, res.message);
+  assert.equal(bas.length, 4, res.message);
+  // Lame de 100 px : creux du haut de profondeur d → 100 − d jusqu'à la dent la plus haute du bas (y = 480), et inversement.
+  haut.forEach((c, k) => assert.ok(Math.abs(c.hauteurDosPx! - (100 - top[k])) < 3, `haut ${k + 1} : ${c.hauteurDosPx} (${100 - top[k]})`));
+  bas.forEach((c, k) => assert.ok(Math.abs(c.hauteurDosPx! - (100 - low[k])) < 3, `bas ${k + 1} : ${c.hauteurDosPx} (${100 - low[k]})`));
+});
+
+test('profil dense : clé simple → côté dent / côté plat', () => {
+  const { rgb, w, h } = keyPhoto([10, 20, 15, 25, 12]);
+  const seg = segment(maskOf(rgb, w, h), w, h);
+  const res = denseProfile(seg, rgbToGray(rgb, w, h), { origin: [620, 480], u: [1, 0], n: [0, -1], lengthPx: 800, stepPx: 2 });
+  assert.ok(res);
+  assert.equal(res.doubleProfil, false);
+  assert.deepEqual(res.bords, ['Côté dent', 'Côté plat']);
+  assert.ok(res.creux.every((c) => c.profil === 'haut'));
+});

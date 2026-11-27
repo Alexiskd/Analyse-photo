@@ -288,6 +288,8 @@ export interface DenseLine {
 }
 export interface Creux {
   index: number;
+  /** Bord du creux : « haut » (bord à dent / côté dent) ou « bas » (second bord à dent d'une clé à double profil). */
+  profil?: 'haut' | 'bas';
   xStartPx: number;
   xBottomPx: number;
   xEndPx: number;
@@ -329,6 +331,10 @@ export interface DenseProfile {
   creux: Creux[];
   stats: DenseStats;
   message: string;
+  /** Clé à double profil : les deux bords parallèles sont des bords à dent (profondeur → dent la plus haute du bord opposé). */
+  doubleProfil?: boolean;
+  /** Noms des deux bords parallèles : « Côté dent » / « Côté plat », ou « Bord à dent 1 » / « Bord à dent 2 ». */
+  bords?: [string, string];
   /** Lot 12 : type de clé rendu avec le profil (signature des creux validés et des marches, perceptron « type »). */
   type?: { kind: 'taillee' | 'ebauche'; creux: number; proba: number; source: 'regle' | 'perceptron' };
 }

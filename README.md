@@ -690,3 +690,11 @@ des scans** (tous les scans en base : nombre de clés taillées / ébauches, pro
 (pastille « Clé taillée · n creux » ou « Ébauche » dans l'en-tête et sur la photo). Menu latéral, barre d'outils, scanner
 caméra, sessions, exports, palette, vue 3D, réglages et ajustements manuels sont retirés de l'interface. Chargement :
 voile et anneau animé au-dessus de la photo.
+
+### Clé à double profil
+
+Le profil dense cherche aussi les creux sur le bord opposé aux entailles. S'il y en a au moins deux validés, la clé
+est reconnue **à double profil** : les deux bords parallèles sont renommés **Bord à dent 1** / **Bord à dent 2** (au
+lieu de « Côté dent » / « Côté plat »), et la profondeur de chaque creux des deux profils se mesure **du point le plus
+profond du creux jusqu'à la dent la plus haute du bord opposé**. L'en-tête et la photo affichent « Double profil · n
+creux » ; le tableau des creux indique le bord de chacun.

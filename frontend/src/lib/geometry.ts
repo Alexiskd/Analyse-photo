@@ -260,7 +260,7 @@ export interface Guide {
  * Les hauteurs sont lues sur le profil dense de la photo (lissé par médiane glissante pour écarter un pixel isolé),
  * elles s'adaptent donc à n'importe quelle image. `mmPerPxY` donne les hauteurs en mm ; sinon elles restent en px.
  */
-export function teethAndFlatGuides(f: KeyFrame, lines: { x: number; base: Point; heightPx: number }[], mmPerPxY?: number | null): Guide[] {
+export function teethAndFlatGuides(f: KeyFrame, lines: { x: number; base: Point; heightPx: number }[], mmPerPxY?: number | null, double = false): Guide[] {
   if (lines.length < 3) return [];
   const lu = Math.hypot(f.u[0], f.u[1]) || 1;
   const u: Point = [f.u[0] / lu, f.u[1] / lu];
@@ -279,7 +279,8 @@ export function teethAndFlatGuides(f: KeyFrame, lines: { x: number; base: Point;
   const at = (x: number, y: number): Point => [f.origin[0] + x * u[0] + y * n[0], f.origin[1] + x * u[1] + y * n[1]];
   const fmt = (y: number) => (mmPerPxY && mmPerPxY > 0 ? `${(Math.round(y * mmPerPxY * 100) / 100).toFixed(2)} mm` : `${Math.round(y)} px`);
   return [
-    { seg: [at(x0, top), at(x1, top)], label: `Dent la plus haute · ${fmt(top - flat)}` },
-    { seg: [at(x0, flat), at(x1, flat)], label: 'Côté plat · 0' },
+    // Double profil : deux bords à dent ; chaque ligne passe par la dent la plus haute de son bord.
+    { seg: [at(x0, top), at(x1, top)], label: double ? `Bord à dent 1 · ${fmt(top - flat)}` : `Dent la plus haute · ${fmt(top - flat)}` },
+    { seg: [at(x0, flat), at(x1, flat)], label: double ? 'Bord à dent 2 · 0' : 'Côté plat · 0' },
   ];
 }

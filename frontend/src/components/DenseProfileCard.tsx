@@ -32,6 +32,7 @@ export function DenseProfileCard({ dense }: { dense: DenseProfile }) {
           <TableHead>
             <TableRow>
               <TableCell>Creux</TableCell>
+              {dense.doubleProfil && <TableCell>Bord</TableCell>}
               <TableCell align="right">Position X</TableCell>
               <TableCell align="right">Profondeur</TableCell>
               <TableCell align="right">Largeur</TableCell>
@@ -41,8 +42,14 @@ export function DenseProfileCard({ dense }: { dense: DenseProfile }) {
             {creux.map((c) => (
               <TableRow key={c.index}>
                 <TableCell>{c.index}</TableCell>
+                {dense.doubleProfil && <TableCell>{c.profil === 'bas' ? 'Dent 2' : 'Dent 1'}</TableCell>}
                 <TableCell align="right">{mm && c.xMm !== null ? `${fr(c.xMm, 2)} mm` : `${fr(c.xBottomPx, 0)} px`}</TableCell>
-                <TableCell align="right">{mm && c.depthMm !== null ? `${fr(c.depthMm, 3)} mm` : `${fr(c.depthPx, 1)} px`}</TableCell>
+                <TableCell align="right">
+                  {dense.doubleProfil
+                    ? // Double profil : du fond du creux à la dent la plus haute du bord opposé.
+                      mm && c.hauteurDosMm != null ? `${fr(c.hauteurDosMm, 3)} mm` : `${fr(c.hauteurDosPx ?? c.depthPx, 1)} px`
+                    : mm && c.depthMm !== null ? `${fr(c.depthMm, 3)} mm` : `${fr(c.depthPx, 1)} px`}
+                </TableCell>
                 <TableCell align="right">{mm && c.widthMm !== null ? `${fr(c.widthMm, 2)} mm` : `${fr(c.widthPx, 0)} px`}</TableCell>
               </TableRow>
             ))}
