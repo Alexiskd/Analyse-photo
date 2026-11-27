@@ -1,5 +1,6 @@
 import { BadRequestException, Body, Controller, Get, Header, NotFoundException, Param, ParseUUIDPipe, Post, Query, StreamableFile } from '@nestjs/common';
 import { learning, Placement, ScanForm, Verdict } from './learning-store';
+import { perceptrons } from './perceptrons';
 
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 
@@ -41,6 +42,13 @@ function cleanMesures(v: unknown): Record<string, unknown> | null {
 /** Base cleservia : réglages ajustés par les avis et questionnaires de l'utilisateur sur le détourage. */
 @Controller('api/learning')
 export class LearningController {
+  /** Banque de perceptrons des outils : poids, biais, nombre d'apprentissages et description de chaque neurone. */
+  @Get('perceptrons')
+  async perceptronBank() {
+    await learning.load();
+    return perceptrons.list();
+  }
+
   @Get()
   async info() {
     await learning.load();

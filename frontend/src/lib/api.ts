@@ -171,6 +171,19 @@ export interface ModelStats {
   };
   series?: { sensibiliteCreux: SeriesPoint[]; couvertureOmbre: SeriesPoint[]; decalageButee: SeriesPoint[] };
   usage?: { tailleMo?: number; maxMo?: number; lignes?: Record<string, number> };
+  /** Banque de perceptrons des outils (un ou deux neurones par outil). */
+  perceptrons?: PerceptronInfo[];
+}
+export interface PerceptronInfo {
+  outil: string;
+  nom: string;
+  role: 'classe' | 'regression';
+  description: string;
+  entrees: string[];
+  poids: number[];
+  biais: number;
+  updates: number;
+  sortie: number | null;
 }
 export const modelStats = () => request<ModelStats>('/api/learning/stats');
 

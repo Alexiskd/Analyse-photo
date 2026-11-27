@@ -515,3 +515,22 @@ Origine recentrer · Ctrl+O ouvrir une photo · Ctrl+S sauver la session.
 
 Les fichiers `.mbsession` (ZIP `photo.png` + `session.json`) utilisent les mêmes clés que la v2.5 :
 les sessions créées avec l'application Python s'ouvrent dans la version web, et inversement.
+
+### cleservia : perceptrons des outils
+
+Chaque outil automatique est piloté par un ou deux perceptrons (table `perceptrons`, historique dans `ponderations`
+sous `perceptron:outil/nom`), appris en ligne à chaque questionnaire et avis, à partir des descripteurs de la photo
+(netteté, reflets, zones sombres, format) et de la clé (longueur, largeur, surface, ombre, confiance de l'épaulement),
+enregistrés dans `photos.descripteurs`. Un perceptron jamais entraîné est neutre (comportement inchangé).
+
+| Outil | Perceptrons | Effet |
+|---|---|---|
+| détourage | `ombre-restee`, `cle-rognee` | seuils du retrait d'ombre ajustés photo par photo |
+| butée | `decalage`, `fiabilite` | cran de butée glissé le long de la clé, confiance pondérée |
+| pointe | `fiabilite`, `decalage` | pointe glissée le long de la clé, fiabilité rendue |
+| creux | `sensibilite`, `fiabilite` | facteur de sensibilité des creux, fiabilité des repères |
+| type | `taillee` | taillée / ébauche (décide dès 5 questionnaires) |
+| repères | `accroche` | fiabilité de l'accrochage au contour |
+| photo | `nettete`, `eclairage` | qualité de la photo |
+
+API : `GET /api/learning/perceptrons` (banque), `GET /api/images/:id/perceptrons` (sorties pour une photo).

@@ -12,6 +12,7 @@ import { DenseProfile, DenseRequest, denseProfile } from './mesure/dense-profile
 import { Palette, colorPalette } from './mesure/palette';
 import { removeBackgroundDetailed, rotateMask } from './detourage/background-removal';
 import { learning } from './apprentissage/learning-store';
+import { Descripteurs, cleDescriptor, perceptrons, photoDescriptor } from './apprentissage/perceptrons';
 import { GlobalStats } from './analysis.logic';
 import { ImageInfo, Point } from './analysis.types';
 
@@ -53,6 +54,8 @@ interface StoredImage {
   factorsToken: string;
   /** Encodages déjà faits pour la version courante (affichage JPEG, détourage PNG) : renvoyés sans réencoder. */
   encoded?: { version: number; jpeg?: Buffer; cutout?: Buffer; mask?: Buffer };
+  /** Descripteurs des perceptrons (photo, clé) de la version courante. */
+  descr?: { version: number; d: Descripteurs; withKey: boolean };
 }
 
 /** Stockage en mémoire des photos décodées (RGB brut), limité aux plus récentes. */
@@ -132,7 +135,8 @@ export class ImageStoreService {
     image.bgError = undefined;
     image.pending = learning
       .load()
-      .then(() => removeBackgroundDetailed(rgb, width, height, learning.shadowOptions()))
+      // Seuils d'ombre ajustés par les perceptrons du détourage (descripteur de la photo).
+      .then(() => removeBackgroundDetailed(rgb, width, height, learning.shadowOptions(this.photoDescr(image))))
       .then(async ({ alpha, shadow, thumbnail }) => {
         if (image.rgb === rgb) image.alpha = alpha;
         // Scan rechargé depuis cleservia : déjà enregistré et appris, on ne refait que le détourage.
@@ -149,7 +153,7 @@ export class ImageStoreService {
           createdAt: new Date().toISOString(),
           width,
           height,
-          params: { version: image.version, options: learning.shadowOptions(), features: shadow.features, columns: shadow.columns },
+          params: { version: image.version, options: learning.shadowOptions(this.photoDescr(image)), features: shadow.features, columns: shadow.columns },
           rendu: { sides: shadow.sides, removedPx: shadow.removedPx },
           thumbnail,
           image: photo,
@@ -331,25 +335,83 @@ export class ImageStoreService {
     return image.palette;
   }
 
-  /** Profil dense : un repère par pas du cran de butée à la pointe, creux et statistiques. */
-  dense(id: string, req: DenseRequest): DenseProfile {
-    // Sensibilité des creux réglée par les questionnaires des scans (cleservia).
-    const res = denseProfile(this.segmentation(id), this.gray(id), { ...req, creuxSensitivity: learning.creuxSensitivity() });
-    if (!res) throw new UnprocessableEntityException('Profil dense impossible : clé ou axes X,Y introuvables.');
-    return res;
+  /** Descripteur photo des perceptrons (netteté, reflets, zones sombres, format), sans le détourage. */
+  private photoDescr(image: StoredImage): number[] {
+    if (image.descr?.version === image.version) return image.descr.d.photo;
+    let photo: number[];
+    try {
+      photo = photoDescriptor(this.stats(image.id), image.width, image.height);
+    } catch {
+      photo = photoDescriptor({ sharp: 0, glare: 0, dark: 0 }, image.width, image.height);
+    }
+    image.descr = { version: image.version, d: { photo }, withKey: false };
+    perceptrons.remember(image.id, { photo });
+    return photo;
   }
 
-  /** Cran de butée et pointe placés automatiquement, puis axes X,Y (comme deux appuis manuels). */
-  autoEnds(id: string): KeyEnds {
+  /**
+   * Descripteurs des perceptrons : photo + clé (longueur, largeur, surface, ombre, confiance de l'épaulement),
+   * calculés une fois par version de la photo et enregistrés dans cleservia (apprentissage des questionnaires).
+   */
+  descriptors(id: string): Descripteurs {
+    const image = this.get(id);
+    const photo = this.photoDescr(image);
+    if (image.descr?.withKey) return image.descr.d;
+    let cle: number[] | undefined;
+    try {
+      const seg = this.segmentation(id);
+      const f = keyFrame(seg);
+      if (f) {
+        const comp = seg.components.find((c) => c.id === f.componentId);
+        const confidence = autoKeyEnds(seg)?.confidence ?? 0;
+        cle = cleDescriptor(photo, {
+          lengthPx: f.lengthPx,
+          widthPx: f.yMax - f.yMin,
+          areaPx: (comp?.area ?? 0) / (seg.scale * seg.scale || 1),
+          imgW: image.width,
+          imgH: image.height,
+          shadow: !!seg.shadow?.present,
+          confidence,
+        });
+      }
+    } catch {
+      return { photo };
+    }
+    const d: Descripteurs = { ...(image.descr?.d ?? { photo }), photo, ...(cle ? { cle } : {}) };
+    image.descr = { version: image.version, d, withKey: !!cle };
+    if (cle) perceptrons.remember(id, { photo, cle });
+    return d;
+  }
+
+  /** Profil dense : un repère par pas du cran de butée à la pointe, creux et statistiques. */
+  dense(id: string, req: DenseRequest): DenseProfile & { perceptrons?: { creuxFiabilite: number | null } } {
+    // Sensibilité des creux : questionnaires (cleservia) × perceptron « creux/sensibilite » de la photo.
+    const cle = this.descriptors(id).cle;
+    const res = denseProfile(this.segmentation(id), this.gray(id), { ...req, creuxSensitivity: learning.creuxSensitivity(cle) });
+    if (!res) throw new UnprocessableEntityException('Profil dense impossible : clé ou axes X,Y introuvables.');
+    const fiab = cle && perceptrons.updates('creux', 'fiabilite') ? Math.round(perceptrons.predict('creux', 'fiabilite', cle) * 1000) / 1000 : null;
+    return { ...res, perceptrons: { creuxFiabilite: fiab } };
+  }
+
+  /**
+   * Cran de butée et pointe placés automatiquement, puis axes X,Y (comme deux appuis manuels). Perceptrons : décalage
+   * de la butée (questionnaires + « butee/decalage »), décalage de la pointe (« pointe/decalage »), confiance pondérée
+   * par « butee/fiabilite », fiabilité de la pointe (« pointe/fiabilite »).
+   */
+  autoEnds(id: string): KeyEnds & { perceptrons?: { buteeFiabilite: number | null; pointeFiabilite: number | null } } {
     const res = autoKeyEnds(this.segmentation(id));
     if (!res) throw new UnprocessableEntityException('Cran de butée et pointe introuvables : aucune clé détectée sur la photo.');
+    const cle = this.descriptors(id).cle;
+    const dx = res.tip[0] - res.butee[0], dy = res.tip[1] - res.butee[1];
     // Décalage du cran de butée appris des questionnaires (« trop vers la tête / la pointe ») : glissé le long de la clé.
-    const off = learning.buteeOffset();
-    if (off) {
-      const dx = res.tip[0] - res.butee[0], dy = res.tip[1] - res.butee[1];
-      res.butee = [res.butee[0] + off * dx, res.butee[1] + off * dy];
-    }
-    return res;
+    const off = learning.buteeOffset(cle);
+    const tipOff = cle ? perceptrons.predict('pointe', 'decalage', cle) : 0;
+    if (off) res.butee = [res.butee[0] + off * dx, res.butee[1] + off * dy];
+    if (tipOff) res.tip = [res.tip[0] + tipOff * dx, res.tip[1] + tipOff * dy];
+    const p = (outil: string) => (cle && perceptrons.updates(outil, 'fiabilite') ? Math.round(perceptrons.predict(outil, 'fiabilite', cle) * 1000) / 1000 : null);
+    const bf = p('butee'), pf = p('pointe');
+    if (bf !== null) res.confidence = Math.round(((res.confidence + bf) / 2) * 1000) / 1000;
+    return { ...res, perceptrons: { buteeFiabilite: bf, pointeFiabilite: pf } };
   }
 
   /** Échelle cran de butée (ou tête) → pointe, accrochée au détourage. */
