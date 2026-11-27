@@ -212,7 +212,9 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
     l.heightPx = r2(sm[i]);
   });
   const useTo = Math.floor(lines.length * 0.92);
-  const nominal = percentile(sm.slice(0, useTo), 0.9);
+  // Hauteur nominale hors de la zone du cran (5 % après la butée : la retombée de l'épaulement est plus haute que la lame).
+  const useFrom = Math.min(useTo - 1, Math.floor(lines.length * 0.05));
+  const nominal = percentile(sm.slice(useFrom, useTo), 0.9);
   // Seuils rapportés à la hauteur réelle de la lame (du bas du découpage au haut), pas à la distance à l'axe X.
   const baseT = lines.slice(0, useTo).map((l) => {
     const axis: Point = [req.origin[0] + l.x * u[0], req.origin[1] + l.x * u[1]];
@@ -239,7 +241,7 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
    * haute du bord opposé (double profil) — la profondeur est alors mesurée du fond du creux jusqu'à elle.
    */
   const build = (prof: number[], sign: 1 | -1, profil: 'haut' | 'bas', oppT: number | null): Creux[] => {
-    const nom = percentile(prof.slice(0, useTo), 0.9);
+    const nom = percentile(prof.slice(useFrom, useTo), 0.9);
     return findCreux(prof, useTo, nom, thr, step, bladeH, req.creuxSensitivity ?? 1).map((c, k) => {
     const line = lines[c.bottom];
     // Lot 10 : bornes au sous-pixel (passage du profil au niveau des trois quarts de la proéminence, interpolé).
@@ -459,7 +461,8 @@ function midLevelCrossing(gray: Gray, axis: Point, n: Point, tEdge: number, scal
 export function findCreux(sm: number[], useTo: number, nominal: number, thr: number, step: number, bladeH = nominal, sensitivity = 1) {
   // Sensibilité apprise (questionnaire des scans) : > 1 = seuil plus haut (moins de faux creux), < 1 = plus de creux.
   // Borne basse 0,3 (rapport des scans : creux manqués bien plus souvent qu'en trop).
-  const minProm = Math.max(thr, 0.06 * bladeH) * Math.max(0.3, Math.min(2, sensitivity));
+  // 5 % de la hauteur de lame (6 % avant : de petites dents entre deux coupes peu profondes étaient fusionnées).
+  const minProm = Math.max(thr, 0.05 * bladeH) * Math.max(0.3, Math.min(2, sensitivity));
   const cands: Array<{ i: number; prom: number }> = [];
   for (let i = 1; i < useTo - 1; i++) {
     const v = sm[i];

@@ -273,7 +273,10 @@ export function teethAndFlatGuides(f: KeyFrame, lines: { x: number; base: Point;
   const smooth = (v: number[]) => v.map((_, i) => med(v.slice(Math.max(0, i - r), i + r + 1)));
   const heights = smooth(lines.map((l) => l.heightPx));
   const bases = smooth(lines.map((l) => (l.base[0] - f.origin[0]) * n[0] + (l.base[1] - f.origin[1]) * n[1]));
-  const top = Math.max(...heights);
+  // Dent la plus haute : cherchée hors de la zone du cran (6 % après la butée, où la retombée de l'épaulement est plus
+  // haute que les dents) et hors du biseau de la pointe (3 % avant la pointe).
+  const i0 = Math.min(heights.length - 1, Math.ceil(heights.length * 0.06)), i1 = Math.max(i0 + 1, Math.floor(heights.length * 0.97));
+  const top = Math.max(...heights.slice(i0, i1));
   const flat = Math.min(...bases);
   const x0 = lines[0].x, x1 = lines[lines.length - 1].x;
   const at = (x: number, y: number): Point => [f.origin[0] + x * u[0] + y * n[0], f.origin[1] + x * u[1] + y * n[1]];

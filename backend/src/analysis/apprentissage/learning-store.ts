@@ -80,7 +80,7 @@ export interface ScanForm {
 }
 
 /** Version du calibrage (stockée en [3] des réglages) : un calibrage plus récent est rejoué au démarrage. */
-export const CALIBRATION_VERSION = 5;
+export const CALIBRATION_VERSION = 6;
 /** Pas de correction de la butée par avis (fraction de la longueur butée → pointe). */
 const BUTEE_STEP = 0.015;
 /** Pas de correction de la pointe par avis (fraction de la longueur butée → pointe). */
@@ -330,6 +330,8 @@ class LearningStore {
   private placementsFile: Array<{ photoId: string; createdAt: string } & Placement> = [];
   private forms: Array<{ photoId: string; createdAt: string; reponses: ScanForm; effets: string[] }> = [];
   private pg: PgClient | null = null;
+  /** Recalibrage v6 : perceptrons du cran à remettre à zéro une fois la banque chargée. */
+  private resetCran = false;
   private file: { reglages?: Model; forms?: LearningStore['forms']; placements?: LearningStore['placementsFile']; photos: PhotoRecord[] } | null = null;
   private loading: Promise<void> | null = null;
   private saving = Promise.resolve();
@@ -345,6 +347,12 @@ class LearningStore {
       })
       // Banque de perceptrons des outils (même base) : chargée après le schéma de cleservia.
       .then(() => perceptrons.load(this.pg))
+      .then(() => {
+        if (!this.resetCran) return;
+        this.resetCran = false;
+        perceptrons.reset('butee', 'decalage');
+        perceptrons.reset('cran', 'est-cran');
+      })
       .then(() => this.restoreBackup())
       // Entretien du stockage après le chargement complet (schémas de cleservia et des perceptrons en place).
       .then(() => void this.prune());
@@ -372,6 +380,16 @@ class LearningStore {
       if (stored && !(Number(stored[3]) >= 5)) {
         await this.recalibrateV3();
         await this.recalibrateV4();
+      }
+      // v6 : le cran de butée est maintenant cherché en deux passes (col et crochet reconnus). Le décalage global
+      // (+ 12 % vers la pointe) et les perceptrons « butee/decalage » et « cran/est-cran » compensaient l'ancien
+      // placement trop vers la tête : remis à zéro, ils se réapprennent sur le nouveau placement.
+      if (stored && !(Number(stored[3]) >= 6)) {
+        const w = this.reglages.weights;
+        this.reglages = { weights: [w[0], w[1], w[2], CALIBRATION_VERSION, 0], updates: this.reglages.updates + 1 };
+        await this.saveModel('recalibrage-v6', null);
+        this.resetCran = true;
+        console.log('[cleservia] recalibrage v6 : décalage de la butée remis à 0 (nouveau placement du cran).');
       }
     } else {
       const path = filePath();

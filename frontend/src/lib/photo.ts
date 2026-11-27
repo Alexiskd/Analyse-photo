@@ -9,7 +9,9 @@
  *   et à l'orientation du serveur, qui la décode donc sans la recadrer ni la retourner.
  * - Vitesse : l'aperçu (ImageBitmap) est rendu tout de suite et réutilisé pour l'affichage : la photo n'est plus
  *   retéléchargée depuis le serveur après l'envoi.
- * Les pixels ne sont pas retouchés (ni contraste, ni netteté) : les mesures restent celles de la photo.
+ * - Petites photos (moins de 1 000 px de côté) : agrandies 2,5 × (1 600 px au plus) pour que les creux de la lame
+ *   fassent plusieurs pixels ; les mesures en px sont alors celles de la photo agrandie.
+ * Les pixels ne sont pas retouchés (ni contraste, ni netteté).
  */
 
 /** Côté le plus long conservé : le même que le serveur (MAX_IMAGE_EDGE). */
@@ -47,9 +49,19 @@ function decodeWithImg(file: Blob): Promise<HTMLImageElement> {
   });
 }
 
-/** Dimensions d'arrivée : côté le plus long ≤ MAX_EDGE (arrondi comme le serveur). */
-const target = (sw: number, sh: number) => {
-  const k = Math.min(1, MAX_EDGE / Math.max(sw, sh));
+/** En dessous de ce côté, la photo est agrandie (interpolation haute qualité) avant l'envoi. */
+const SMALL_EDGE = 1000;
+/** Côté visé pour une petite photo : 2,5 × son côté, entre SMALL_EDGE et 1 600 px. */
+export const enlargedEdge = (m: number) => Math.min(1600, Math.max(SMALL_EDGE, Math.round(2.5 * m)));
+
+/**
+ * Dimensions d'arrivée : côté le plus long ≤ MAX_EDGE (arrondi comme le serveur). Une petite photo (photo de catalogue
+ * de 400 à 800 px) est agrandie : sur une lame de 30 px de haut, les creux ne font que 1 à 3 px et passaient sous les
+ * seuils du profil ; agrandie, le contour est suivi au sous-pixel et les creux ressortent.
+ */
+export const target = (sw: number, sh: number) => {
+  const m = Math.max(sw, sh);
+  const k = m < SMALL_EDGE && m > 0 ? enlargedEdge(m) / m : Math.min(1, MAX_EDGE / m);
   return { k, w: Math.max(1, Math.round(sw * k)), h: Math.max(1, Math.round(sh * k)) };
 };
 
