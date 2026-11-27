@@ -1,0 +1,287 @@
+/**
+ * Banque de perceptrons des outils (base « cleservia ») : CHAQUE outil automatique de l'app est piloté par un ou deux
+ * perceptrons (un neurone : poids + biais), appris en ligne à chaque questionnaire et à chaque avis.
+ *
+ * - « classe » : sortie sigmoïde (probabilité 0 → 1), apprentissage par entropie croisée (règle delta) ;
+ * - « regression » : sortie linéaire bornée, apprentissage par moindres carrés (règle delta).
+ *
+ * Entrées : descripteur de la photo (netteté, reflets, zones sombres, format) et, après le détourage, descripteur de la
+ * clé (longueur, largeur, surface, ombre, confiance de l'épaulement). Tant qu'un perceptron n'a pas été entraîné, il
+ * rend sa valeur neutre (poids nuls) : l'outil garde son comportement actuel.
+ *
+ * Stockage : table « perceptrons » (poids courants, une ligne par perceptron) et historique immuable dans
+ * « ponderations » (modele = « perceptron:outil/nom »). Sans Postgres : fichier JSON (PERCEPTRONS_FILE).
+ */
+import { promises as fs } from 'node:fs';
+import { dirname, join } from 'node:path';
+import type { PgClient } from './learning-store';
+
+export type Role = 'classe' | 'regression';
+export type Entree = 'photo' | 'cle' | 'type';
+
+export interface PerceptronDef {
+  outil: string;
+  nom: string;
+  role: Role;
+  entree: Entree;
+  description: string;
+  /** Bornes de la sortie (régression). */
+  min?: number;
+  max?: number;
+  /** Taux d'apprentissage. */
+  lr: number;
+}
+
+/** Descripteur de la photo (disponible dès l'envoi, avant le détourage). */
+export const PHOTO_FEATURES = ['netteté (log)', 'reflets %', 'zones sombres %', 'format l/h'];
+/** Descripteur de la clé (après le détourage) : descripteur photo + mesures de la clé. */
+export const CLE_FEATURES = [...PHOTO_FEATURES, 'longueur / diagonale', 'largeur / longueur', 'surface clé %', 'ombre présente', 'confiance épaulement'];
+/** Entrées du type de clé : descripteur clé + profil des creux. */
+export const TYPE_FEATURES = [...CLE_FEATURES, 'creux / 10', 'profondeur max / nominale', 'écart-type profondeur / nominale', 'surface retirée %'];
+
+const N: Record<Entree, number> = { photo: PHOTO_FEATURES.length, cle: CLE_FEATURES.length, type: TYPE_FEATURES.length };
+
+/** Un ou deux perceptrons par outil. */
+export const OUTILS: PerceptronDef[] = [
+  { outil: 'detourage', nom: 'ombre-restee', role: 'classe', entree: 'photo', lr: 0.3, description: 'Probabilité qu’une ombre reste après la gomme : abaisse la couverture exigée de la bande d’ombre.' },
+  { outil: 'detourage', nom: 'cle-rognee', role: 'classe', entree: 'photo', lr: 0.3, description: 'Probabilité que la gomme rogne la clé : exige une bande d’ombre plus régulière.' },
+  { outil: 'butee', nom: 'decalage', role: 'regression', entree: 'cle', min: -0.08, max: 0.08, lr: 0.5, description: 'Décalage du cran de butée le long de la clé (fraction butée → pointe, + vers la pointe).' },
+  { outil: 'butee', nom: 'fiabilite', role: 'classe', entree: 'cle', lr: 0.3, description: 'Probabilité que le cran de butée automatique soit juste (pondère la confiance).' },
+  { outil: 'pointe', nom: 'fiabilite', role: 'classe', entree: 'cle', lr: 0.3, description: 'Probabilité que la pointe automatique soit juste.' },
+  { outil: 'pointe', nom: 'decalage', role: 'regression', entree: 'cle', min: -0.05, max: 0.05, lr: 0.3, description: 'Décalage de la pointe le long de la clé (fraction de la longueur, + au-delà de la pointe).' },
+  { outil: 'creux', nom: 'sensibilite', role: 'regression', entree: 'cle', min: -0.7, max: 0.7, lr: 0.4, description: 'Log du facteur de sensibilité des creux (> 0 : moins de creux, < 0 : plus de creux).' },
+  { outil: 'creux', nom: 'fiabilite', role: 'classe', entree: 'cle', lr: 0.3, description: 'Probabilité que les repères de creux automatiques soient justes.' },
+  { outil: 'type', nom: 'taillee', role: 'classe', entree: 'type', lr: 0.3, description: 'Probabilité que la clé soit taillée (sinon ébauche), après 5 questionnaires.' },
+  { outil: 'reperes', nom: 'accroche', role: 'classe', entree: 'cle', lr: 0.3, description: 'Probabilité que l’accrochage des repères au contour soit juste.' },
+  { outil: 'photo', nom: 'nettete', role: 'classe', entree: 'photo', lr: 0.3, description: 'Probabilité que la photo soit nette (questionnaire « qualité »).' },
+  { outil: 'photo', nom: 'eclairage', role: 'classe', entree: 'photo', lr: 0.3, description: 'Probabilité d’un éclairage correct (ni sombre, ni reflets).' },
+];
+
+export interface PerceptronState {
+  poids: number[];
+  biais: number;
+  updates: number;
+}
+
+export interface Descripteurs {
+  photo: number[];
+  cle?: number[];
+  type?: number[];
+}
+
+const sigmoid = (z: number) => 1 / (1 + Math.exp(-z));
+const r4 = (v: number) => Math.round(v * 10000) / 10000;
+const key = (d: Pick<PerceptronDef, 'outil' | 'nom'>) => `${d.outil}/${d.nom}`;
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS perceptrons (
+  outil text NOT NULL,
+  nom text NOT NULL,
+  role text NOT NULL,
+  entrees jsonb NOT NULL,
+  poids jsonb NOT NULL,
+  biais real NOT NULL DEFAULT 0,
+  updates integer NOT NULL DEFAULT 0,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (outil, nom)
+);
+ALTER TABLE photos ADD COLUMN IF NOT EXISTS descripteurs jsonb;`;
+
+export class PerceptronBank {
+  private state = new Map<string, PerceptronState>();
+  private descr = new Map<string, Descripteurs>();
+  private pg: PgClient | null = null;
+  private loaded = false;
+  private saving = Promise.resolve();
+
+  constructor() {
+    for (const d of OUTILS) this.state.set(key(d), { poids: new Array(N[d.entree]).fill(0), biais: 0, updates: 0 });
+  }
+
+  /** Chargement des poids (Postgres de cleservia, sinon fichier). Une base absente ne bloque jamais les outils. */
+  async load(pg: PgClient | null) {
+    if (this.loaded) return;
+    this.loaded = true;
+    this.pg = pg;
+    try {
+      if (pg) {
+        await pg.query(SCHEMA);
+        const { rows } = await pg.query('SELECT outil, nom, poids, biais, updates FROM perceptrons');
+        for (const r of rows) this.restore(`${r.outil}/${r.nom}`, { poids: r.poids as number[], biais: Number(r.biais), updates: Number(r.updates) });
+      } else {
+        const saved = JSON.parse(await fs.readFile(filePath(), 'utf8')) as Record<string, PerceptronState>;
+        for (const [k, s] of Object.entries(saved)) this.restore(k, s);
+      }
+    } catch (e) {
+      if (pg) console.warn(`[perceptrons] chargement impossible : ${(e as Error).message}`);
+    }
+  }
+
+  private restore(k: string, s: PerceptronState) {
+    const cur = this.state.get(k);
+    if (!cur || !Array.isArray(s.poids)) return;
+    const poids = cur.poids.map((_, i) => (Number.isFinite(Number(s.poids[i])) ? Number(s.poids[i]) : 0));
+    this.state.set(k, { poids, biais: Number.isFinite(s.biais) ? s.biais : 0, updates: Number.isFinite(s.updates) ? s.updates : 0 });
+  }
+
+  def(outil: string, nom: string): PerceptronDef {
+    const d = OUTILS.find((x) => x.outil === outil && x.nom === nom);
+    if (!d) throw new Error(`perceptron inconnu : ${outil}/${nom}`);
+    return d;
+  }
+
+  /** Activation brute (w·x + b) ; entrée de la mauvaise taille → complétée de zéros. */
+  private z(d: PerceptronDef, x: number[]) {
+    const s = this.state.get(key(d))!;
+    return s.poids.reduce((acc, w, i) => acc + w * (Number.isFinite(x[i]) ? x[i] : 0), s.biais);
+  }
+
+  /** Sortie du perceptron : probabilité (classe) ou valeur bornée (régression). */
+  predict(outil: string, nom: string, x: number[]): number {
+    const d = this.def(outil, nom);
+    const z = this.z(d, x);
+    return d.role === 'classe' ? sigmoid(z) : Math.max(d.min ?? -Infinity, Math.min(d.max ?? Infinity, z));
+  }
+
+  /** Nombre d'apprentissages d'un perceptron (0 = jamais entraîné, sortie neutre). */
+  updates(outil: string, nom: string): number {
+    return this.state.get(`${outil}/${nom}`)?.updates ?? 0;
+  }
+
+  /** Un pas de la règle delta vers la cible (0/1 pour une classe, valeur pour une régression). */
+  train(outil: string, nom: string, x: number[], target: number, source = 'questionnaire', photoId: string | null = null): string {
+    const d = this.def(outil, nom);
+    const s = this.state.get(key(d))!;
+    const before = this.predict(outil, nom, x);
+    const t = d.role === 'regression' ? Math.max(d.min ?? -Infinity, Math.min(d.max ?? Infinity, target)) : target ? 1 : 0;
+    const err = t - before;
+    const xs = s.poids.map((_, i) => (Number.isFinite(x[i]) ? x[i] : 0));
+    const norm = 1 + xs.reduce((a, v) => a + v * v, 0);
+    // Pas normalisé (NLMS) : stable quelle que soit l'échelle des entrées.
+    const step = (d.lr * err) / norm;
+    s.poids = s.poids.map((w, i) => r4(w + step * xs[i]));
+    s.biais = r4(s.biais + step);
+    s.updates++;
+    this.persist(d, s, source, photoId);
+    const after = this.predict(outil, nom, x);
+    return `perceptron ${key(d)} : ${before.toFixed(3)} → ${after.toFixed(3)} (cible ${t.toFixed(3)})`;
+  }
+
+  /** Descripteurs d'une photo (mémoire, puis cleservia). */
+  async descripteurs(id: string): Promise<Descripteurs | null> {
+    const m = this.descr.get(id);
+    if (m) return m;
+    if (!this.pg) return null;
+    try {
+      const { rows } = await this.pg.query('SELECT descripteurs FROM photos WHERE id = $1', [id]);
+      const d = rows[0]?.descripteurs as Descripteurs | undefined;
+      if (d?.photo) this.descr.set(id, d);
+      return d ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Mémorise (et enregistre dans cleservia) une partie des descripteurs d'une photo. */
+  remember(id: string, part: Partial<Descripteurs>) {
+    const prev = this.descr.get(id) ?? { photo: new Array(N.photo).fill(0) };
+    const next = { ...prev, ...part };
+    this.descr.set(id, next);
+    if (this.descr.size > 500) this.descr.delete(this.descr.keys().next().value as string);
+    const pg = this.pg;
+    if (pg)
+      this.saving = this.saving
+        .then(() => pg.query('UPDATE photos SET descripteurs = $2::jsonb WHERE id = $1', [id, JSON.stringify(next)]))
+        .then(() => undefined)
+        .catch(() => undefined);
+  }
+
+  /** Tableau de la banque : chaque outil, ses perceptrons, leurs poids et (si une photo est donnée) leur sortie. */
+  list(d?: Descripteurs | null) {
+    return OUTILS.map((p) => {
+      const s = this.state.get(key(p))!;
+      const x = p.entree === 'photo' ? d?.photo : p.entree === 'cle' ? d?.cle : d?.type;
+      return {
+        outil: p.outil,
+        nom: p.nom,
+        role: p.role,
+        description: p.description,
+        entrees: p.entree === 'photo' ? PHOTO_FEATURES : p.entree === 'cle' ? CLE_FEATURES : TYPE_FEATURES,
+        poids: s.poids,
+        biais: s.biais,
+        updates: s.updates,
+        sortie: x ? r4(this.predict(p.outil, p.nom, x)) : null,
+      };
+    });
+  }
+
+  private persist(d: PerceptronDef, s: PerceptronState, source: string, photoId: string | null) {
+    const pg = this.pg;
+    const snap = { poids: [...s.poids], biais: s.biais, updates: s.updates };
+    this.saving = this.saving
+      .then(async () => {
+        if (pg) {
+          await pg.query(
+            `INSERT INTO perceptrons (outil, nom, role, entrees, poids, biais, updates, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, now())
+             ON CONFLICT (outil, nom) DO UPDATE SET poids = $5, biais = $6, updates = $7, updated_at = now()`,
+            [d.outil, d.nom, d.role, JSON.stringify(d.entree), JSON.stringify(snap.poids), snap.biais, snap.updates],
+          );
+          await pg.query('INSERT INTO ponderations (modele, poids, updates, source, photo_id) VALUES ($1, $2, $3, $4, $5)', [
+            `perceptron:${key(d)}`,
+            JSON.stringify([...snap.poids, snap.biais]),
+            snap.updates,
+            source,
+            photoId,
+          ]);
+        } else {
+          const all: Record<string, PerceptronState> = {};
+          for (const [k, v] of this.state) all[k] = v;
+          await fs.mkdir(dirname(filePath()), { recursive: true });
+          await fs.writeFile(filePath(), JSON.stringify(all));
+        }
+      })
+      .catch((e: Error) => console.warn(`[perceptrons] poids non enregistrés : ${e.message}`));
+  }
+
+  /** Attend la fin des écritures (tests). */
+  flush() {
+    return this.saving;
+  }
+}
+
+/** Descripteur photo : netteté (variance du laplacien, log), reflets et zones sombres (%), format. */
+export function photoDescriptor(stats: { sharp: number; glare: number; dark: number }, width: number, height: number): number[] {
+  return [
+    r4(Math.log10(1 + Math.max(0, stats.sharp)) / 4),
+    r4(Math.max(0, stats.glare) / 100),
+    r4(Math.max(0, stats.dark) / 100),
+    r4(height > 0 ? Math.min(4, width / height) / 4 : 0),
+  ];
+}
+
+/** Descripteur clé : descripteur photo + longueur, largeur, surface de la clé, ombre et confiance de l'épaulement. */
+export function cleDescriptor(
+  photo: number[],
+  k: { lengthPx: number; widthPx: number; areaPx: number; imgW: number; imgH: number; shadow: boolean; confidence: number },
+): number[] {
+  const diag = Math.hypot(k.imgW, k.imgH) || 1;
+  return [
+    ...photo,
+    r4(k.lengthPx / diag),
+    r4(k.lengthPx > 0 ? Math.min(1, k.widthPx / k.lengthPx) : 0),
+    r4(k.imgW * k.imgH > 0 ? Math.min(1, k.areaPx / (k.imgW * k.imgH)) : 0),
+    k.shadow ? 1 : 0,
+    r4(Math.max(0, Math.min(1, k.confidence))),
+  ];
+}
+
+/** Entrées du type de clé : descripteur clé + profil des creux (nombre, profondeurs relatives, surface retirée). */
+export function typeDescriptor(cle: number[], k: { creux: number; depthMax: number; depthStd: number; nominal: number; removedPercent: number }): number[] {
+  const nom = k.nominal > 0 ? k.nominal : 1;
+  return [...cle, r4(k.creux / 10), r4(k.depthMax / nom), r4(k.depthStd / nom), r4(k.removedPercent / 100)];
+}
+
+const filePath = () => process.env.PERCEPTRONS_FILE || join(process.cwd(), 'data', 'perceptrons.json');
+
+/** Banque partagée par tout le serveur. */
+export const perceptrons = new PerceptronBank();

@@ -117,6 +117,36 @@ export function ModelDashboard({ onClose }: { onClose: () => void }) {
                 </div>
               </section>
             )}
+            {!!s.perceptrons?.length && (
+              <section>
+                <h3 className="m-0 mb-2 text-sm font-semibold text-slate-700">
+                  Perceptrons des outils ({s.perceptrons.length} neurones · {s.perceptrons.reduce((a, p) => a + p.updates, 0)} apprentissages)
+                </h3>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  {s.perceptrons.map((p) => (
+                    <div key={`${p.outil}/${p.nom}`} className="rounded-2xl bg-white p-3 ring-1 ring-slate-200">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="text-sm font-semibold text-slate-900">
+                          {p.outil} · {p.nom}
+                        </span>
+                        <span className={`rounded-full px-2 py-0.5 text-[11px] ${p.updates ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-500'}`}>
+                          {p.updates ? `${p.updates} appris` : 'neutre'}
+                        </span>
+                      </div>
+                      <div className="mt-1 text-[11px] text-slate-500">{p.description}</div>
+                      <div className="mt-1.5 flex flex-wrap gap-1">
+                        {p.poids.map((w, i) => (
+                          <span key={i} title={p.entrees[i]} className={`rounded px-1 font-mono text-[10px] ${w > 0 ? 'bg-sky-50 text-sky-800' : w < 0 ? 'bg-rose-50 text-rose-800' : 'bg-slate-50 text-slate-400'}`}>
+                            {w.toFixed(2)}
+                          </span>
+                        ))}
+                        <span title="biais" className="rounded bg-amber-50 px-1 font-mono text-[10px] text-amber-800">b {p.biais.toFixed(2)}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
             {s.usage?.tailleMo !== undefined && (
               <p className="m-0 text-xs text-slate-500">
                 Base : {s.usage.tailleMo} Mo / {s.usage.maxMo} Mo · {Object.entries(s.usage.lignes ?? {}).map(([k, v]) => `${k} ${v}`).join(' · ')}

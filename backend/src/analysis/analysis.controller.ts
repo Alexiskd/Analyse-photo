@@ -29,6 +29,8 @@ import { Pose, estimatePose } from './mesure/pose';
 import { KeyFrame, keyFrame, snapMarker } from './mesure/segmentation';
 import { ScaleEnds } from './mesure/scale-ends';
 import { KeyEnds, bottomTangent, headBottomOffset } from './mesure/key-ends';
+import { perceptrons } from './apprentissage/perceptrons';
+import { learning } from './apprentissage/learning-store';
 import { DenseProfile } from './mesure/dense-profile';
 import { Palette } from './mesure/palette';
 import { AnalyzeRequest, AnalyzeResult, DetectCoinResult, ImageInfo, Point } from './analysis.types';
@@ -131,6 +133,14 @@ export class AnalysisController {
   @Get(':id/palette')
   palette(@Param('id', ParseUUIDPipe) id: string): Palette {
     return this.store.palette(id);
+  }
+
+  /** Sorties de tous les perceptrons des outils pour cette photo (descripteurs photo, clé et type). */
+  @Get(':id/perceptrons')
+  async perceptronsOf(@Param('id', ParseUUIDPipe) id: string) {
+    await learning.load();
+    const d = { ...((await perceptrons.descripteurs(id)) ?? {}), ...this.store.descriptors(id) };
+    return perceptrons.list(d);
   }
 
   /** Cran de butée et pointe placés automatiquement, avec les axes X,Y correspondants. */
@@ -296,11 +306,14 @@ export class AnalysisController {
   }
 
   @Post(':id/snap')
-  snap(@Param('id', ParseUUIDPipe) id: string, @Body() body: { point?: unknown }): { segment: [Point, Point] } {
+  snap(@Param('id', ParseUUIDPipe) id: string, @Body() body: { point?: unknown }): { segment: [Point, Point]; fiabilite: number | null } {
     if (!isPoint(body?.point)) throw new BadRequestException('point invalide');
     const res = snapMarker(this.store.segmentation(id), this.store.gray(id), body.point);
     if (!res) throw new UnprocessableEntityException('Aucun contour de clé sous ce point : cliquez sur la lame.');
-    return { segment: res.segment };
+    // Perceptron « reperes/accroche » : fiabilité de l'accrochage pour cette photo (null tant qu'il n'a rien appris).
+    const cle = this.store.descriptors(id).cle;
+    const fiabilite = cle && perceptrons.updates('reperes', 'accroche') ? Math.round(perceptrons.predict('reperes', 'accroche', cle) * 1000) / 1000 : null;
+    return { segment: res.segment, fiabilite };
   }
 
   /** Mise à l'échelle { factor } (recto et verso à la même échelle à l'écran). */

@@ -8,6 +8,7 @@
 import { promises as fs } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { SHADOW_OPTIONS, ShadowOptions } from '../detourage/shadow-cut';
+import { Descripteurs, perceptrons, typeDescriptor } from './perceptrons';
 
 export type Verdict = 'ok' | 'ombre' | 'rogne';
 export type KeyKind = 'taillee' | 'ebauche';
@@ -248,11 +249,14 @@ class LearningStore {
 
   /** Chargement unique (connexion, schéma, réglages). Une base injoignable ne bloque jamais le détourage. */
   load(): Promise<void> {
-    this.loading ??= this.doLoad().catch((e: Error) => {
-      console.warn(`[cleservia] base indisponible (${e.message}) : modèle en mémoire.`);
-      this.pg = null;
-      this.backend = 'mémoire';
-    });
+    this.loading ??= this.doLoad()
+      .catch((e: Error) => {
+        console.warn(`[cleservia] base indisponible (${e.message}) : modèle en mémoire.`);
+        this.pg = null;
+        this.backend = 'mémoire';
+      })
+      // Banque de perceptrons des outils (même base) : chargée après le schéma de cleservia.
+      .then(() => perceptrons.load(this.pg));
     return this.loading;
   }
 
@@ -295,12 +299,22 @@ class LearningStore {
     return {
       backend: this.backend,
       reglages: { updates: this.reglages.updates, creuxSensibilite: this.creuxSensitivity(), ombre: this.shadowOptions(), buteeDecalage: this.buteeOffset() },
+      perceptrons: perceptrons.list().map((p) => ({ outil: p.outil, nom: p.nom, role: p.role, updates: p.updates })),
     };
   }
 
-  /** Seuils de décision du retrait d'ombre (réglés par les avis). */
-  shadowOptions(): ShadowOptions {
-    return { minCoverage: this.reglages.weights[1], maxSpread: this.reglages.weights[2] };
+  /**
+   * Seuils de décision du retrait d'ombre (réglés par les avis), puis ajustés photo par photo par les deux perceptrons
+   * du détourage : « ombre restée » (p → 1 : couverture exigée × 0,75) et « clé rognée » (p → 1 : bande × 0,75 plus régulière).
+   */
+  shadowOptions(photo?: number[]): ShadowOptions {
+    const base = { minCoverage: this.reglages.weights[1], maxSpread: this.reglages.weights[2] };
+    if (!photo) return base;
+    const k = (nom: string) => (perceptrons.updates('detourage', nom) ? 1 - 0.5 * (perceptrons.predict('detourage', nom, photo) - 0.5) : 1);
+    return {
+      minCoverage: Math.max(0.05, Math.min(0.8, r3(base.minCoverage * k('ombre-restee')))),
+      maxSpread: Math.max(0.15, Math.min(0.6, r3(base.maxSpread * k('cle-rognee')))),
+    };
   }
 
   /**
@@ -362,14 +376,53 @@ class LearningStore {
     console.log(`[cleservia] recalibrage v4 : décalage de la butée ${this.buteeOffset()} (bilan ${net}).`);
   }
 
-  /** Décalage appris du cran de butée (fraction de la longueur butée → pointe ; + = vers la pointe). */
-  buteeOffset(): number {
-    return this.reglages.weights[4] ?? 0;
+  /** Décalage appris du cran de butée (fraction de la longueur butée → pointe ; + = vers la pointe), + perceptron « butee/decalage ». */
+  buteeOffset(cle?: number[]): number {
+    const g = this.reglages.weights[4] ?? 0;
+    return cle ? clampOffset(g + perceptrons.predict('butee', 'decalage', cle)) : g;
   }
 
-  /** Facteur appliqué au seuil de proéminence des creux (> 1 : moins de creux détectés ; < 1 : plus). */
-  creuxSensitivity(): number {
-    return this.reglages.weights[0];
+  /** Facteur appliqué au seuil de proéminence des creux (> 1 : moins de creux) × exp(perceptron « creux/sensibilite »). */
+  creuxSensitivity(cle?: number[]): number {
+    const g = this.reglages.weights[0];
+    return cle ? Math.max(0.3, Math.min(3, r3(g * Math.exp(perceptrons.predict('creux', 'sensibilite', cle))))) : g;
+  }
+
+  /**
+   * Apprentissage des perceptrons des outils à partir d'un questionnaire (chaque réponse entraîne un ou deux neurones
+   * avec les descripteurs de la photo enregistrés dans cleservia).
+   */
+  private trainPerceptrons(id: string, d: Descripteurs | null, r: ScanForm): string[] {
+    if (!d) return [];
+    const out: string[] = [];
+    const t = (outil: string, nom: string, x: number[] | undefined, y: number) => x && out.push(perceptrons.train(outil, nom, x, y, 'questionnaire', id));
+    const { photo, cle } = d;
+    if (r.ombre === 'ombre') t('detourage', 'ombre-restee', photo, 1);
+    if (r.ombre === 'rogne') t('detourage', 'cle-rognee', photo, 1);
+    if (r.ombre === 'ok' || r.ombre === 'sans' || r.detourage === 'ok') {
+      t('detourage', 'ombre-restee', photo, 0);
+      t('detourage', 'cle-rognee', photo, 0);
+    }
+    if (r.butee) {
+      t('butee', 'fiabilite', cle, r.butee === 'ok' ? 1 : 0);
+      if (cle && r.butee !== 'ok') t('butee', 'decalage', cle, perceptrons.predict('butee', 'decalage', cle) + (r.butee === 'trop-tete' ? BUTEE_STEP : -BUTEE_STEP));
+    }
+    if (r.pointe) t('pointe', 'fiabilite', cle, r.pointe === 'ok' ? 1 : 0);
+    const real = r.creuxReel, det = r.creuxDetectes;
+    if (cle && typeof real === 'number' && typeof det === 'number' && real >= 0 && det >= 0) {
+      const ratio = real > 0 && det > 0 ? det / real : det > real ? 1.5 : real > det ? 0.5 : 1;
+      t('creux', 'sensibilite', cle, perceptrons.predict('creux', 'sensibilite', cle) + CREUX_EXPONENT * Math.log(ratio));
+    }
+    if (r.reperes) {
+      t('creux', 'fiabilite', cle, r.reperes === 'ok' ? 1 : 0);
+      t('reperes', 'accroche', cle, r.reperes === 'faux' ? 0 : 1);
+    }
+    if ((r.cleTypeReel === 'taillee' || r.cleTypeReel === 'ebauche') && d.type) t('type', 'taillee', d.type, r.cleTypeReel === 'taillee' ? 1 : 0);
+    if (r.qualite) {
+      t('photo', 'nettete', photo, r.qualite === 'floue' ? 0 : 1);
+      t('photo', 'eclairage', photo, r.qualite === 'sombre' || r.qualite === 'reflets' ? 0 : 1);
+    }
+    return out;
   }
 
   /**
@@ -404,6 +457,7 @@ class LearningStore {
       this.applyShadowVerdict(r.ombre);
       effets.push(r.ombre === 'ombre' ? 'retrait d’ombre plus franc' : 'retrait d’ombre plus prudent');
     }
+    effets.push(...this.trainPerceptrons(id, await perceptrons.descripteurs(id), r));
     if (!effets.length) effets.push('réponses enregistrées (aucun réglage à corriger)');
     const createdAt = new Date().toISOString();
     this.saving = this.saving.then(async () => {
@@ -432,7 +486,12 @@ class LearningStore {
    */
   async kind(id: string, k: KindInput, info: Record<string, unknown> = {}) {
     await this.load();
-    const kind: KeyKind = k.creux >= MIN_CREUX_TAILLEE ? 'taillee' : 'ebauche';
+    // Perceptron « type/taillee » : décide dès 5 questionnaires appris ; avant, la règle des 2 creux.
+    const d = await perceptrons.descripteurs(id);
+    const tx = d?.cle ? typeDescriptor(d.cle, k) : null;
+    if (tx) perceptrons.remember(id, { type: tx });
+    const p = tx && perceptrons.updates('type', 'taillee') >= 5 ? perceptrons.predict('type', 'taillee', tx) : null;
+    const kind: KeyKind = p !== null ? (p >= 0.5 ? 'taillee' : 'ebauche') : k.creux >= MIN_CREUX_TAILLEE ? 'taillee' : 'ebauche';
     this.saving = this.saving.then(async () => {
       if (this.pg) {
         // Infos accompagnant la photo (nom, origine scan / import, cotes du profil…) fusionnées dans le rendu.
@@ -449,7 +508,7 @@ class LearningStore {
       }
     }).catch((e: Error) => console.warn(`[cleservia] type de clé non enregistré : ${e.message}`));
     await this.saving;
-    return { kind, creux: Math.round(k.creux) };
+    return { kind, creux: Math.round(k.creux), probaTaillee: p === null ? null : Math.round(p * 1000) / 1000 };
   }
 
   /** Photo traitée : enregistre paramètres + rendu. */
@@ -462,6 +521,12 @@ class LearningStore {
   async feedback(id: string, verdict: Verdict) {
     await this.load();
     if (verdict !== 'ok') this.applyShadowVerdict(verdict);
+    // Perceptrons du détourage entraînés par l'avis (ombre restée / clé rognée / juste).
+    const d = await perceptrons.descripteurs(id);
+    if (d?.photo) {
+      perceptrons.train('detourage', 'ombre-restee', d.photo, verdict === 'ombre' ? 1 : 0, 'avis', id);
+      perceptrons.train('detourage', 'cle-rognee', d.photo, verdict === 'rogne' ? 1 : 0, 'avis', id);
+    }
     this.saving = this.saving.then(async () => {
       if (this.pg) {
         await this.pg.query('UPDATE photos SET feedback = $2 WHERE id = $1', [id, verdict]);
@@ -555,6 +620,7 @@ class LearningStore {
       couvertureOmbre: pick('reglages', 1),
       decalageButee: pick('reglages', 4),
     };
+    out.perceptrons = perceptrons.list();
     out.usage = await this.usage();
     return out;
   }
@@ -565,7 +631,7 @@ class LearningStore {
     if (!this.pg) return { backend: this.backend };
     const size = await this.pg.query('SELECT pg_database_size(current_database())::bigint AS b');
     const counts: Record<string, number> = {};
-    for (const t of [...LOG_TABLES, 'ponderations', 'references_cles', 'reference_profils']) {
+    for (const t of [...LOG_TABLES, 'ponderations', 'references_cles', 'reference_profils', 'perceptrons']) {
       const { rows } = await this.pg.query(`SELECT count(*)::int AS n FROM ${t}`);
       counts[t] = Number(rows[0].n);
     }
