@@ -15,6 +15,7 @@ import { learning } from './apprentissage/learning-store';
 import { Descripteurs, cleDescriptor, perceptrons, photoDescriptor } from './apprentissage/perceptrons';
 import { displayAlpha } from './detourage/display-mask';
 import { BottomAlign, bottomAlign, displayPlacement } from './mesure/bottom-align';
+import { refineTip } from './mesure/pointe';
 import { GlobalStats } from './analysis.logic';
 import { ImageInfo, Point } from './analysis.types';
 
@@ -530,12 +531,36 @@ export class ImageStoreService {
         }
       }
     }
+    // Outil 5 : bout de la clé affiné en pleine résolution le long de la lame (le détourage est à la taille de travail).
+    let raffinePx = 0, nettete = 0;
+    if (res) {
+      const dx = res.tip[0] - res.butee[0], dy = res.tip[1] - res.butee[1], L = Math.hypot(dx, dy);
+      if (L > 30) {
+        const u: Point = [dx / L, dy / L];
+        const px = 1 / seg.scale;
+        const r = refineTip(this.gray(image.id), res.tip, u, 3 * px, 4 * px);
+        nettete = r.gradient;
+        const moved = (r.point[0] - res.tip[0]) * u[0] + (r.point[1] - res.tip[1]) * u[1];
+        // Bord net seulement (≥ 12 niveaux de gris) : sinon l'extrémité du détourage est gardée.
+        if (r.gradient >= 12 && Math.abs(moved) > 0.05) {
+          const ends = scaleFromEnds(seg, res.butee, r.point, null, 'butee');
+          if (ends) {
+            res = { ...res, tip: r.point, ends };
+            raffinePx = moved;
+          }
+        }
+        const bout = [...(res.bout ?? [0, 0, 0, 0]), Math.round((nettete / 255) * 1000) / 1000, Math.round((raffinePx / L) * 10000) / 10000];
+        res = { ...res, bout };
+      }
+    }
     image.ends = { version: image.version, res };
     if (res?.cran) perceptrons.remember(image.id, { marche: res.cran.features });
+    if (res?.bout) perceptrons.remember(image.id, { bout: res.bout });
     if (res) {
       const count = (k: string) => (res!.marches ?? []).filter((m) => m.kind === k).length;
       void learning.annotate(image.id, {
         butee: { score: res.cran?.score ?? null, confiance: res.confidence, epaulement: res.shoulderFound, alignee: affine, crans: count('cran'), dents: count('dent'), creux: count('creux') },
+        pointe: { bout: res.bout ?? null, raffinePx: Math.round(raffinePx * 100) / 100, nettete: Math.round(nettete) },
       });
     }
     return res;
@@ -552,11 +577,14 @@ export class ImageStoreService {
     const dx = res.tip[0] - res.butee[0], dy = res.tip[1] - res.butee[1];
     // Décalage du cran de butée appris des questionnaires (« trop vers la tête / la pointe ») : glissé le long de la clé.
     const off = learning.buteeOffset(cle);
-    const tipOff = cle ? perceptrons.predict('pointe', 'decalage', cle) : 0;
+    // Outil 5 : perceptrons de la pointe nourris par la forme du bout.
+    const bout = res.bout;
+    const tipOff = bout && perceptrons.updates('pointe', 'decalage') ? perceptrons.predict('pointe', 'decalage', bout) : 0;
     if (off) res.butee = [res.butee[0] + off * dx, res.butee[1] + off * dy];
     if (tipOff) res.tip = [res.tip[0] + tipOff * dx, res.tip[1] + tipOff * dy];
     const p = (outil: string, nom = 'fiabilite') => (cle && perceptrons.updates(outil, nom) ? Math.round(perceptrons.predict(outil, nom, cle) * 1000) / 1000 : null);
-    const bf = p('butee'), pf = p('pointe');
+    const bf = p('butee');
+    const pf = bout && perceptrons.updates('pointe', 'fiabilite') ? Math.round(perceptrons.predict('pointe', 'fiabilite', bout) * 1000) / 1000 : null;
     if (bf !== null) res.confidence = Math.round(((res.confidence + bf) / 2) * 1000) / 1000;
     // Orientation (miroir, retournée) et facteur d'échelle (log) : appliqués par l'app à l'affichage et à l'échelle en mm.
     return {

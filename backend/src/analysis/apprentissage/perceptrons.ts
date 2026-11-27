@@ -16,9 +16,10 @@ import { promises as fs } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { PgClient } from './learning-store';
 import { MARCHE_FEATURES } from '../mesure/cran';
+import { BOUT_FEATURES } from '../mesure/pointe';
 
 export type Role = 'classe' | 'regression';
-export type Entree = 'photo' | 'cle' | 'type' | 'marche';
+export type Entree = 'photo' | 'cle' | 'type' | 'marche' | 'bout';
 
 export interface PerceptronDef {
   outil: string;
@@ -40,8 +41,8 @@ export const CLE_FEATURES = [...PHOTO_FEATURES, 'longueur / diagonale', 'largeur
 /** Entrées du type de clé : descripteur clé + profil des creux. */
 export const TYPE_FEATURES = [...CLE_FEATURES, 'creux / 10', 'profondeur max / nominale', 'écart-type profondeur / nominale', 'surface retirée %'];
 
-const N: Record<Entree, number> = { photo: PHOTO_FEATURES.length, cle: CLE_FEATURES.length, type: TYPE_FEATURES.length, marche: MARCHE_FEATURES.length };
-const LABELS: Record<Entree, string[]> = { photo: PHOTO_FEATURES, cle: CLE_FEATURES, type: TYPE_FEATURES, marche: MARCHE_FEATURES };
+const N: Record<Entree, number> = { photo: PHOTO_FEATURES.length, cle: CLE_FEATURES.length, type: TYPE_FEATURES.length, marche: MARCHE_FEATURES.length, bout: BOUT_FEATURES.length };
+const LABELS: Record<Entree, string[]> = { photo: PHOTO_FEATURES, cle: CLE_FEATURES, type: TYPE_FEATURES, marche: MARCHE_FEATURES, bout: BOUT_FEATURES };
 
 /** Un ou deux perceptrons par outil. */
 export const OUTILS: PerceptronDef[] = [
@@ -50,8 +51,8 @@ export const OUTILS: PerceptronDef[] = [
   { outil: 'butee', nom: 'decalage', role: 'regression', entree: 'cle', min: -0.08, max: 0.08, lr: 0.5, description: 'Décalage du cran de butée le long de la clé (fraction butée → pointe, + vers la pointe).' },
   { outil: 'butee', nom: 'fiabilite', role: 'classe', entree: 'cle', lr: 0.3, description: 'Probabilité que le cran de butée automatique soit juste (pondère la confiance).' },
   { outil: 'cran', nom: 'est-cran', role: 'classe', entree: 'marche', lr: 0.4, description: 'Outil « à cran » : probabilité qu’une marche du profil soit le cran de butée (et pas une dent).' },
-  { outil: 'pointe', nom: 'fiabilite', role: 'classe', entree: 'cle', lr: 0.3, description: 'Probabilité que la pointe automatique soit juste.' },
-  { outil: 'pointe', nom: 'decalage', role: 'regression', entree: 'cle', min: -0.05, max: 0.05, lr: 0.3, description: 'Décalage de la pointe le long de la clé (fraction de la longueur, + au-delà de la pointe).' },
+  { outil: 'pointe', nom: 'fiabilite', role: 'classe', entree: 'bout', lr: 0.3, description: 'Probabilité que la pointe automatique soit juste.' },
+  { outil: 'pointe', nom: 'decalage', role: 'regression', entree: 'bout', min: -0.05, max: 0.05, lr: 0.3, description: 'Décalage de la pointe le long de la clé (fraction de la longueur, + au-delà de la pointe).' },
   { outil: 'creux', nom: 'sensibilite', role: 'regression', entree: 'cle', min: -0.7, max: 0.7, lr: 0.4, description: 'Log du facteur de sensibilité des creux (> 0 : moins de creux, < 0 : plus de creux).' },
   { outil: 'creux', nom: 'fiabilite', role: 'classe', entree: 'cle', lr: 0.3, description: 'Probabilité que les repères de creux automatiques soient justes.' },
   { outil: 'type', nom: 'taillee', role: 'classe', entree: 'type', lr: 0.3, description: 'Probabilité que la clé soit taillée (sinon ébauche), après 5 questionnaires.' },
@@ -80,6 +81,8 @@ export interface Descripteurs {
   type?: number[];
   /** Caractéristiques de la marche retenue comme cran de butée (outil « à cran »). */
   marche?: number[];
+  /** Forme du bout de la clé (outil 5 : pointe). */
+  bout?: number[];
 }
 
 const sigmoid = (z: number) => 1 / (1 + Math.exp(-z));

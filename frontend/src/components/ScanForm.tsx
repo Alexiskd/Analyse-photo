@@ -26,6 +26,7 @@ export interface ScanAnswers {
   buteeEcart?: Ecart;
   pointe?: 'ok' | 'courte' | 'longue';
   pointeEcart?: Ecart;
+  pointeForme?: 'pointue' | 'arrondie' | 'coupee';
   axeEcart?: Ecart;
   axeIncline?: 'oui' | 'non';
   reperes?: 'ok' | 'faux' | 'manquants' | 'trop';
@@ -368,6 +369,9 @@ export function ScanForm({ detected, onSubmit, onClose, mobile, onLayout, refere
                   <Choices value={a.pointeEcart} options={ECARTS} onChange={set('pointeEcart')} />
                 </Detail>
               )}
+              <Detail label="Forme du bout de la clé">
+                <Choices value={a.pointeForme} options={[['pointue', 'Pointue'], ['arrondie', 'Arrondie'], ['coupee', 'Coupée droite']]} onChange={set('pointeForme')} />
+              </Detail>
             </Q>
             <Q n={10} title="Axe X (bas de la tête)">
               <Choices value={a.axe} options={[['ok', 'Bien collé'], ['trop-haut', 'Trop haut (dans la clé)'], ['trop-bas', 'Trop bas (sous la clé)']]} onChange={set('axe')} />

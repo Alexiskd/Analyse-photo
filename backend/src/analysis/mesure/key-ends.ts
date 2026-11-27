@@ -15,6 +15,7 @@ import { Point } from '../analysis.types';
 import { ScaleEnds, scaleFromEnds } from './scale-ends';
 import { KeyFrame, Segmentation, keyFrame } from './segmentation';
 import { Marche, MarcheKind, bestCran, marches } from './cran';
+import { tipShape } from './pointe';
 
 export interface KeyEnds {
   /** Axes X,Y du cran de butée à la pointe (comme après deux appuis manuels). */
@@ -30,6 +31,8 @@ export interface KeyEnds {
   cran?: { features: number[]; score: number } | null;
   /** Marches du profil du haut classées (cran / dent / creux), position en fraction de la longueur. */
   marches?: Array<{ pos: number; kind: MarcheKind; score: number }>;
+  /** Outil 5 : forme du bout (effilement, largeur du bout, symétrie, longueur effilée), voir pointe.ts. */
+  bout?: number[];
 }
 
 export interface KeyEndsOptions {
@@ -136,6 +139,7 @@ export function autoKeyEnds(seg: Segmentation, opts: KeyEndsOptions = {}): KeyEn
     confidence,
     cran: chosen && shoulderFound ? { features: chosen.features, score: chosen.score } : null,
     marches: list.map((m) => ({ pos: Math.round((m.k / nb) * 1000) / 1000, kind: m.kind, score: m.score })),
+    bout: tipShape(hi, lo, nb),
   };
 }
 
