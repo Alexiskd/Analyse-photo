@@ -20,6 +20,7 @@ import { BOUT_FEATURES } from '../mesure/pointe';
 import { DOS_FEATURES } from '../mesure/axe-x';
 import { ZOOM_FEATURES } from '../mesure/echelle-estimee';
 import { CRAN_SOUS_OUTILS } from '../mesure/cran-sous-outils';
+import { HORIZONTALE_SOUS_OUTILS } from '../mesure/horizontale';
 import { REF_FEATURES } from '../references/reference-model';
 import { CREUX_FEATURES, LAME_FEATURES } from '../mesure/creux-check';
 import { TYPE_SIG_FEATURES } from '../mesure/type-cle';
@@ -27,7 +28,7 @@ import { DOUBLE_FEATURES } from '../mesure/double-profil';
 import { OutilProfondeur, PROFONDEUR_OUTILS, SOUS_OUTILS } from '../mesure/sous-outils';
 
 export type Role = 'classe' | 'regression';
-export type Entree = 'photo' | 'cle' | 'type' | 'marche' | 'bout' | 'dos' | 'ref' | 'creux' | 'lame' | 'double' | 'zoom' | 'cran10' | `po-${OutilProfondeur}`;
+export type Entree = 'photo' | 'cle' | 'type' | 'marche' | 'bout' | 'dos' | 'ref' | 'creux' | 'lame' | 'double' | 'zoom' | 'cran10' | 'horiz10' | `po-${OutilProfondeur}`;
 
 export interface PerceptronDef {
   outil: string;
@@ -52,8 +53,8 @@ export const TYPE_FEATURES = TYPE_SIG_FEATURES;
 
 const PO_N = Object.fromEntries(PROFONDEUR_OUTILS.map((o) => [`po-${o}`, 10])) as Record<`po-${OutilProfondeur}`, number>;
 const PO_LABELS = Object.fromEntries(PROFONDEUR_OUTILS.map((o) => [`po-${o}`, SOUS_OUTILS[o]])) as Record<`po-${OutilProfondeur}`, string[]>;
-const N: Record<Entree, number> = { ...PO_N, photo: PHOTO_FEATURES.length, cle: CLE_FEATURES.length, type: TYPE_FEATURES.length, marche: MARCHE_FEATURES.length, bout: BOUT_FEATURES.length, dos: DOS_FEATURES.length, ref: REF_FEATURES.length, creux: CREUX_FEATURES.length, lame: LAME_FEATURES.length, double: DOUBLE_FEATURES.length, zoom: ZOOM_FEATURES.length, cran10: CRAN_SOUS_OUTILS.length };
-const LABELS: Record<Entree, string[]> = { ...PO_LABELS, photo: PHOTO_FEATURES, cle: CLE_FEATURES, type: TYPE_FEATURES, marche: MARCHE_FEATURES, bout: BOUT_FEATURES, dos: DOS_FEATURES, ref: [...REF_FEATURES], creux: CREUX_FEATURES, lame: LAME_FEATURES, double: DOUBLE_FEATURES, zoom: ZOOM_FEATURES, cran10: CRAN_SOUS_OUTILS };
+const N: Record<Entree, number> = { ...PO_N, photo: PHOTO_FEATURES.length, cle: CLE_FEATURES.length, type: TYPE_FEATURES.length, marche: MARCHE_FEATURES.length, bout: BOUT_FEATURES.length, dos: DOS_FEATURES.length, ref: REF_FEATURES.length, creux: CREUX_FEATURES.length, lame: LAME_FEATURES.length, double: DOUBLE_FEATURES.length, zoom: ZOOM_FEATURES.length, cran10: CRAN_SOUS_OUTILS.length, horiz10: HORIZONTALE_SOUS_OUTILS.length };
+const LABELS: Record<Entree, string[]> = { ...PO_LABELS, photo: PHOTO_FEATURES, cle: CLE_FEATURES, type: TYPE_FEATURES, marche: MARCHE_FEATURES, bout: BOUT_FEATURES, dos: DOS_FEATURES, ref: [...REF_FEATURES], creux: CREUX_FEATURES, lame: LAME_FEATURES, double: DOUBLE_FEATURES, zoom: ZOOM_FEATURES, cran10: CRAN_SOUS_OUTILS, horiz10: HORIZONTALE_SOUS_OUTILS };
 
 /** Un ou deux perceptrons par outil. */
 export const OUTILS: PerceptronDef[] = [
@@ -75,6 +76,7 @@ export const OUTILS: PerceptronDef[] = [
   { outil: 'orientation', nom: 'miroir', role: 'classe', entree: 'cle', lr: 0.3, description: 'Probabilité que la clé soit affichée en miroir (tête à droite) : l’affichage est inversé.' },
   { outil: 'orientation', nom: 'retournee', role: 'classe', entree: 'cle', lr: 0.3, description: 'Probabilité que la clé soit affichée retournée (dents en bas) : l’affichage est retourné.' },
   { outil: 'alignement', nom: 'correction', role: 'regression', entree: 'cle', min: -0.1, max: 0.1, lr: 0.4, description: 'Rotation ajoutée à l’alignement sur le dos de la lame (radians, + = sens horaire à l’écran).' },
+  { outil: 'horizontale', nom: 'dos-fiable', role: 'classe', entree: 'horiz10', lr: 0.3, description: 'Outil « horizontale » : probabilité que la droite du dos soit la bonne référence pour mettre la lame à l’horizontale (sinon, clé à double profil : droites symétriques), d’après ses dix sous-outils.' },
   { outil: 'alignement', nom: 'fiabilite', role: 'classe', entree: 'cle', lr: 0.3, description: 'Probabilité que la clé soit bien horizontale, pointe à droite.' },
   { outil: 'axe', nom: 'decalage', role: 'regression', entree: 'dos', min: -0.25, max: 0.25, lr: 0.4, description: 'Décalage de l’axe X le long de Y (fraction de la largeur de la clé, + vers les dents).' },
   { outil: 'axe', nom: 'fiabilite', role: 'classe', entree: 'dos', lr: 0.3, description: 'Probabilité que l’axe X soit bien collé au bas de la tête.' },
@@ -127,6 +129,9 @@ export interface Descripteurs {
   zoom?: number[];
   /** Notes des dix sous-outils du cran de butée pour la marche retenue. */
   cran10?: number[];
+  /** Dix sous-outils de l'horizontale (six directions, quatre notes des bords) et droite retenue. */
+  horiz10?: number[];
+  horizSource?: 'dos' | 'consensus';
   /** Calibrage de la profondeur : mesures des 11 outils « photo » et, par creux, outils 10 / 11 + profondeur mesurée. */
   po?: { photo: Record<string, number[]>; creux: Array<{ creux: number[]; reperes: number[]; mesureMm: number | null }> };
 }

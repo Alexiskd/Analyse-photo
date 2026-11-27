@@ -14,7 +14,8 @@ import { removeBackgroundDetailed, rotateMask } from './detourage/background-rem
 import { learning } from './apprentissage/learning-store';
 import { Descripteurs, cleDescriptor, perceptrons, photoDescriptor } from './apprentissage/perceptrons';
 import { displayAlpha } from './detourage/display-mask';
-import { BottomAlign, bottomAlign, displayPlacement } from './mesure/bottom-align';
+import { BottomAlign, displayPlacement } from './mesure/bottom-align';
+import { Horizontale, horizontale } from './mesure/horizontale';
 import { refineTip } from './mesure/pointe';
 import { AxeX, axeX } from './mesure/axe-x';
 import { Echelle, bladeWidthPx, echelle } from './mesure/echelle';
@@ -488,6 +489,9 @@ export class ImageStoreService {
     return d;
   }
 
+  /** Perceptron « horizontale/dos-fiable » : null tant qu'il n'a rien appris. */
+  private dosFiable = (x: number[]) => (perceptrons.updates('horizontale', 'dos-fiable') ? perceptrons.predict('horizontale', 'dos-fiable', x) : null);
+
   /**
    * Outil 3 — orientation d'affichage : dos de la lame (droite ajustée sur le bas de la clé, entre le cran de butée et
    * la pointe) horizontal, pointe à DROITE, dents en HAUT. Perceptrons appliqués : « orientation/miroir » (pointe du
@@ -513,7 +517,9 @@ export class ImageStoreService {
         to = hi - 0.06 * L;
       }
     }
-    const al: BottomAlign | null = bottomAlign(seg, f, from, to);
+    // Outil « horizontale » : droite du dos si le bas est un dos droit, sinon (double profil) droites symétriques.
+    const al: Horizontale | null = horizontale(seg, f, from, to, this.dosFiable);
+    if (al) perceptrons.remember(id, { horiz10: al.sousOutils, horizSource: al.source });
     let u: Point = al?.u ?? f.u, n: Point = al?.n ?? f.n;
     // La pointe (moteur key-ends) décide du sens de X.
     if (tipSign < 0) u = [-u[0], -u[1]];
@@ -530,7 +536,7 @@ export class ImageStoreService {
       miroir,
       retournee,
       correctionRad: pc ?? 0,
-      alignement: al ? { correctionDeg: al.correctionDeg, residuPx: al.residuPx, points: al.points } : null,
+      alignement: al ? { correctionDeg: al.correctionDeg, residuPx: al.residuPx, points: al.points, source: al.source, dosFiable: al.dosFiable, confiance: al.confiance, sousOutils: al.sousOutils } : null,
     };
     if (image0.ends) image0.ends.orient = { angle, miroir, retournee, correctionRad: res.correctionRad };
     void learning.annotate(id, {
@@ -646,7 +652,7 @@ export class ImageStoreService {
     if (res && f) {
       const xOf = (p: Point) => (p[0] - f.origin[0]) * f.u[0] + (p[1] - f.origin[1]) * f.u[1];
       const xb = xOf(res.butee), xt = xOf(res.tip), L = Math.abs(xt - xb);
-      const al = cache.al ?? (L > 30 ? bottomAlign(seg, f, Math.min(xb, xt) + 0.08 * L, Math.max(xb, xt) - 0.06 * L) : null);
+      const al = cache.al ?? (L > 30 ? horizontale(seg, f, Math.min(xb, xt) + 0.08 * L, Math.max(xb, xt) - 0.06 * L, this.dosFiable) : null);
       cache.al = al;
       if (al) {
         // Dos orienté vers la pointe trouvée.
@@ -715,6 +721,9 @@ export class ImageStoreService {
     if (image.denseCache.map.size > 8) image.denseCache.map.delete(image.denseCache.map.keys().next().value as string);
     const ms = Math.round(performance.now() - t0);
     void learning.annotate(id, {
+      // Dix sous-outils des deux bords et outil « dents » : lignes retenues et hauteur de chaque dent.
+      bords: res.niveaux ? { haut: res.niveaux.haut, bas: res.niveaux.bas, source: res.niveaux.source, confiance: res.niveaux.confiance, sousOutils: res.niveaux.sousOutils } : null,
+      dents: (res.dents ?? []).map((d) => ({ bord: d.bord, n: d.index, xPx: d.xPx, hauteurPx: d.hauteurPx })),
       profil: {
         ms, lignes: res.lines.length, creux: res.creux.length, ecartes: res.ecartes?.length ?? 0, dosUtilise: dosT !== null,
         // Nombre de profils et décision de l'outil « double profil » (rapport des scans).
@@ -852,7 +861,7 @@ export class ImageStoreService {
     if (f && res) {
       const xOf = (p: Point) => (p[0] - f.origin[0]) * f.u[0] + (p[1] - f.origin[1]) * f.u[1];
       const xb = xOf(res.butee), xt = xOf(res.tip), L = Math.abs(xt - xb);
-      const al = L > 30 ? bottomAlign(seg, f, Math.min(xb, xt) + 0.08 * L, Math.max(xb, xt) - 0.06 * L) : null;
+      const al = L > 30 ? horizontale(seg, f, Math.min(xb, xt) + 0.08 * L, Math.max(xb, xt) - 0.06 * L, this.dosFiable) : null;
       if (al) {
         const again = autoKeyEnds(seg, { frame: { ...f, u: al.u, n: al.n }, scorer, scorerSousOutils });
         if (again) {

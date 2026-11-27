@@ -237,6 +237,8 @@ function sourceReady(s: CanvasImageSource): boolean {
 
 const DENSE_COLOR = 'rgba(255, 213, 0, 0.35)';
 const CREUX_COLOR = '#ff4081';
+/** Sommet des dents (outil « dents »). */
+const DENT_COLOR = '#22d3ee';
 
 /**
  * Profil dense : un trait par repère (axe X → contour), fonds de creux numérotés avec leur profondeur.
@@ -296,6 +298,23 @@ function drawDense(
     ctx.fillRect(x - tw / 2, y - 22, tw, 14);
     ctx.fillStyle = CREUX_COLOR;
     ctx.fillText(label, x, y - 9);
+  }
+  // Outil « dents » : sommet de chaque dent des deux bords (losange) et son numéro, posé vers l'extérieur de la lame.
+  ctx.textBaseline = 'middle';
+  for (const t of d.dents ?? []) {
+    const [x, y] = toScreen(view, t.sommet);
+    ctx.fillStyle = DENT_COLOR;
+    ctx.beginPath();
+    ctx.moveTo(x, y - 4);
+    ctx.lineTo(x + 4, y);
+    ctx.lineTo(x, y + 4);
+    ctx.lineTo(x - 4, y);
+    ctx.closePath();
+    ctx.fill();
+    if (compact) continue;
+    const [px, py] = toScreen(view, t.pied);
+    const dl = Math.hypot(x - px, y - py) || 1;
+    ctx.fillText(`D${t.index}`, x + ((x - px) / dl) * 12, y + ((y - py) / dl) * 12);
   }
   ctx.restore();
 }

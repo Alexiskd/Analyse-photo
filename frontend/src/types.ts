@@ -343,4 +343,23 @@ export interface DenseProfile {
   doubleSource?: 'regle' | 'perceptron';
   /** Lot 12 : type de clé rendu avec le profil (signature des creux validés et des marches, perceptron « type »). */
   type?: { kind: 'taillee' | 'ebauche'; creux: number; proba: number; source: 'regle' | 'perceptron' };
+  /**
+   * Lignes des deux bords calculées par le serveur (px le long de Y depuis l'axe X) : « dent la plus haute » et « côté
+   * plat » (ou « bord à dent 2 »), protégées d'un point isolé (halo, reste d'ombre).
+   */
+  niveaux?: { haut: number; bas: number; source: { haut: 'maximum' | 'robuste'; bas: 'minimum' | 'robuste' }; confiance: number; sousOutils: number[] };
+  /** Outil « dents » : sommet et hauteur de chaque dent, bord du haut puis bord du bas (double profil). */
+  dents?: Dent[];
+}
+
+/** Une dent d'un bord de la lame : sommet, aplomb sur la ligne du bord opposé, hauteur entre les deux. */
+export interface Dent {
+  index: number;
+  bord: 'haut' | 'bas';
+  xPx: number;
+  sommet: Point;
+  pied: Point;
+  hauteurPx: number;
+  xMm: number | null;
+  hauteurMm: number | null;
 }

@@ -874,3 +874,38 @@ calculée par `apprentissage/correction.ts`.
 - Sur les photos de contrôle (JPM, CES, City, Héraclès, petites et agrandies), le cran retenu est le même qu'avant ; la
   butée glisse de 0 à 1,2 % de la lame vers la pointe, et la jonction tête / col (faux candidat) passe de 0,78–0,81 à
   0,62–0,63 quand le vrai cran reste à 0,87.
+
+### Outil « horizontale » : dix sous-outils pour aligner la lame (simple ou double profil)
+
+`mesure/horizontale.ts` remplace l'appel direct à la droite du dos dans l'orientation, l'axe X et la recherche du cran.
+Six sous-outils donnent chacun une direction de la lame, quatre notent le détourage des deux bords :
+
+1. droite du dos ; 2. sommets du bas ; 3. sommets du haut ; 4. bissectrice des sommets ; 5. ligne médiane ;
+6. axe principal ; 7. bord du bas net ; 8. bord du haut net ; 9. bas à dents ; 10. accord des droites.
+
+- **Clé à un profil** (le bas est un dos droit) : la droite du dos est gardée telle quelle — c'est la seule que les dents
+  ne faussent pas. Résultat identique à avant sur les 7 photos de contrôle.
+- **Clé à double profil** (au moins trois sommets francs en bas, bord du bas très irrégulier) : la médiane pondérée des
+  trois droites symétriques (bissectrice, ligne médiane, axe principal) remplace le dos, et la ligne du bas devient la
+  tangente aux dents les plus basses. Sur des clés de synthèse à double profil, l'écart à la vraie direction passe de
+  0,37° en moyenne (jusqu'à 0,53°) avec le dos seul à 0,16° (0,15° au plus quand les deux bords ont les mêmes dents).
+- Perceptron `horizontale/dos-fiable` (10 entrées), entraîné par la réponse « orientation » du formulaire.
+
+### Dix sous-outils des deux bords (dent la plus haute, côté plat)
+
+`mesure/bords-sous-outils.ts`, calculé avec le profil dense (`niveaux`) et utilisé par l'affichage :
+
+1. maximum du haut ; 2. centile 98 du haut ; 3. plateau du haut ; 4. sommet large le plus haut ; 5. pic isolé en haut ;
+6. minimum du bas ; 7. centile 2 du bas ; 8. droite du dos ; 9. pointe isolée en bas ; 10. parallélisme des deux bords.
+
+La ligne reste sur le maximum (ou le minimum), sauf si ce point est isolé (halo de quelques pixels au-dessus d'une
+dent, reste d'ombre sous la lame) : elle passe alors sur le sommet large, le plateau ou la droite du dos. Sur une clé à
+double profil, le bas est la dent la plus basse du second bord. Sans point isolé, les lignes sont exactement celles
+d'avant (vérifié sur les 7 photos de contrôle).
+
+### Outil « dents » : hauteur de chaque dent, bord du haut et bord du bas
+
+`mesure/dents.ts` : une dent par intervalle entre deux creux validés, plus une à chaque bout de la lame (partie non
+taillée) ; sommet au milieu du palier. Hauteur = du sommet à la ligne du bord opposé (côté plat pour le haut ; dent la
+plus haute du haut pour une dent du bas, clé à double profil). Rendu avec le profil dense (`dents`), affiché sur la
+photo (losanges D1, D2…) et dans le tableau « Hauteur des dents », enregistré avec le placement du scan.

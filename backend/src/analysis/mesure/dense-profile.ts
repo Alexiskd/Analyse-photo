@@ -4,6 +4,8 @@
  * des entailles (bords affinés sur le pixel derrière). Les hauteurs restent mesurées depuis l'axe X. Toute la surface de la lame est couverte ; les hauteurs mesurées donnent les creux et leurs
  * statistiques (nombre, profondeur moyenne / médiane / min / max / écart-type, largeur, espacement, surface retirée).
  */
+import { NiveauxBords, niveauxBords } from './bords-sous-outils';
+import { Dent, dentsDuBord, sommetsDents } from './dents';
 import { Point } from '../analysis.types';
 import { Segmentation, keyFrame, refineEdge, refineEdgeBehind } from './segmentation';
 import { Gray } from './vision';
@@ -124,6 +126,10 @@ export interface DenseProfile {
   nbProfils?: 1 | 2;
   /** Bords à dent retenus, dans l'ordre (haut, puis bas si double profil). */
   profils?: Array<'haut' | 'bas'>;
+  /** Lignes des deux bords (« dent la plus haute », « côté plat » ou « bord à dent 2 ») et leurs dix sous-outils. */
+  niveaux?: NiveauxBords;
+  /** Outil « dents » : sommet et hauteur de chaque dent, bord du haut puis bord du bas (double profil). */
+  dents?: Dent[];
   /** Outil « double profil » : caractéristiques du bas et probabilité d'un second bord à dent (0 → 1). */
   doubleFeatures?: number[];
   doubleProba?: number;
@@ -347,6 +353,30 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
   const creux = candidates.filter((c) => (c.score ?? 1) >= 0.25).map((c, k) => ({ ...c, index: k + 1 }));
   const ecartes = candidates.filter((c) => (c.score ?? 1) < 0.25);
 
+  // Dix sous-outils des deux bords : lignes « dent la plus haute » et « côté plat » (ou « bord à dent 2 »), protégées
+  // d'un point isolé (halo au-dessus d'une dent, ombre sous la lame).
+  const tBase = lines.map((l) => {
+    const axis: Point = [req.origin[0] + l.x * u[0], req.origin[1] + l.x * u[1]];
+    return (l.base[0] - axis[0]) * n[0] + (l.base[1] - axis[1]) * n[1];
+  });
+  const niveaux = niveauxBords(sm, tBase, { bladeH, dosT: nbProfils === 1 ? (req.dosT ?? null) : null, double: nbProfils === 2 }) ?? undefined;
+  // Outil « dents » : sommet et hauteur de chaque dent, sur le bord du haut et, à double profil, sur le bord du bas.
+  let dents: Dent[] = [];
+  if (niveaux) {
+    const at = (x: number, t: number): Point => [req.origin[0] + x * u[0] + t * n[0], req.origin[1] + x * u[1] + t * n[1]];
+    const xs = lines.map((l) => l.x);
+    // Fonds des creux validés de chaque bord → indice du repère le plus proche.
+    const fonds = (bord: 'haut' | 'bas') =>
+      creux.filter((c) => (c.profil ?? 'haut') === bord).map((c) => {
+        let k = 0;
+        for (let i = 1; i < xs.length; i++) if (Math.abs(xs[i] - c.xBottomPx) < Math.abs(xs[k] - c.xBottomPx)) k = i;
+        return k;
+      });
+    const tol = Math.max(0.5, 0.01 * bladeH);
+    dents = dentsDuBord('haut', sommetsDents(sm, useFrom, useTo, fonds('haut'), tol), xs, (i) => sm[i], niveaux.bas, at, { x: mmX, y: mmY });
+    if (nbProfils === 2) dents = [...dents, ...dentsDuBord('bas', sommetsDents(lowSm, useFrom, useTo, fonds('bas'), tol), xs, (i) => -lowSm[i], niveaux.haut, at, { x: mmX, y: mmY })];
+  }
+
   const unit: 'mm' | 'px' = mmX ? 'mm' : 'px';
   const kx = mmX ?? 1, ky = mmY ?? 1;
   // Double profil : profondeur = fond du creux → dent la plus haute du bord opposé ; sinon profondeur de coupe.
@@ -383,7 +413,7 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
     ? `1 profil (haut) : ${lines.length} repères du côté plat au contour, du cran de butée à la pointe ; ${creux.length} creux, profondeur moyenne ${stats.depthMean}${u1} ` +
       `(min ${stats.depthMin}, max ${stats.depthMax}, écart-type ${stats.depthStd}), espacement moyen ${stats.spacingMean}${u1}.`
     : `1 profil (haut) : ${lines.length} repères du cran de butée à la pointe ; aucun creux détecté (lame non taillée, ou contour des entailles non visible).`;
-  return { stepPx: step, lines, creux, ecartes, bladeHPx: r2(bladeH), doubleProfil, nbProfils, profils, bords, doubleFeatures: dFeat, doubleProba, doubleSource: dP === null ? 'regle' : 'perceptron', stats, message };
+  return { stepPx: step, lines, creux, ecartes, niveaux, dents, bladeHPx: r2(bladeH), doubleProfil, nbProfils, profils, bords, doubleFeatures: dFeat, doubleProba, doubleSource: dP === null ? 'regle' : 'perceptron', stats, message };
 }
 
 /**

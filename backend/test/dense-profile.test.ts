@@ -229,3 +229,42 @@ test('nombre de profils : 1 (haut) ou 2 (haut et bas), repères calculés d’ap
   assert.ok(at(820).base[1] < at(790).base[1] - 8, `pied ${at(820).base[1]} / ${at(790).base[1]}`);
   assert.match(s2.message, /^2 profils/);
 });
+
+test('outil dents : une dent entre chaque paire de creux et à chaque bout, hauteur jusqu’au côté plat', () => {
+  const depths = [10, 20, 15, 25, 12];
+  const { rgb, w, h, centers } = keyPhoto(depths);
+  const seg = segment(maskOf(rgb, w, h), w, h);
+  const res = denseProfile(seg, rgbToGray(rgb, w, h), { origin: [620, 480], u: [1, 0], n: [0, -1], lengthPx: 800, mmPerPx: 0.02 });
+  assert.ok(res?.niveaux && res.dents);
+  // Lignes des deux bords : dent la plus haute à 100 px au-dessus du dos, côté plat sur le dos.
+  assert.ok(Math.abs(res!.niveaux!.haut - 100) < 2, `haut ${res!.niveaux!.haut}`);
+  assert.ok(Math.abs(res!.niveaux!.bas) < 2, `bas ${res!.niveaux!.bas}`);
+  assert.deepEqual(res!.niveaux!.source, { haut: 'maximum', bas: 'minimum' });
+  assert.equal(res!.niveaux!.sousOutils.length, 10);
+  const dents = res!.dents!;
+  assert.equal(dents.length, 6, '5 creux → 6 dents');
+  assert.ok(dents.every((d) => d.bord === 'haut'));
+  assert.deepEqual(dents.map((d) => d.index), [1, 2, 3, 4, 5, 6]);
+  // Chaque dent est entre deux creux voisins, à pleine hauteur de lame (100 px = 2 mm).
+  for (let k = 1; k < 5; k++) assert.ok(dents[k].xPx + 620 > centers[k - 1] && dents[k].xPx + 620 < centers[k], `dent ${k + 1} en x=${dents[k].xPx + 620}`);
+  dents.forEach((d) => {
+    assert.ok(Math.abs(d.hauteurPx - 100) < 2.5, `dent ${d.index} : ${d.hauteurPx} px`);
+    assert.ok(Math.abs((d.hauteurMm ?? 0) - 2) < 0.06, `dent ${d.index} : ${d.hauteurMm} mm`);
+    assert.ok(Math.abs(d.sommet[1] - 380) < 2.5 && Math.abs(d.pied[1] - 480) < 2.5, `sommet ${d.sommet} pied ${d.pied}`);
+  });
+});
+
+test('outil dents : lame non taillée → aucune dent ; double profil → dents des deux bords, hauteur jusqu’au bord opposé', () => {
+  const plate = keyPhoto([]);
+  const lisse = denseProfile(segment(maskOf(plate.rgb, plate.w, plate.h), plate.w, plate.h), rgbToGray(plate.rgb, plate.w, plate.h), { origin: [620, 480], u: [1, 0], n: [0, -1], lengthPx: 800 });
+  assert.deepEqual(lisse?.dents, []);
+  const { rgb, w, h } = doublePhoto([10, 20, 15, 25, 12], [14, 22, 18, 9]);
+  const res = denseProfile(segment(maskOf(rgb, w, h), w, h), rgbToGray(rgb, w, h), { origin: [620, 500], u: [1, 0], n: [0, -1], lengthPx: 800 });
+  const haut = res!.dents!.filter((d) => d.bord === 'haut'), bas = res!.dents!.filter((d) => d.bord === 'bas');
+  assert.equal(haut.length, 6, '5 creux en haut → 6 dents');
+  assert.equal(bas.length, 5, '4 creux en bas → 5 dents');
+  // Lame de 100 px entre les sommets des deux bords : chaque dent mesure ≈ 100 px jusqu'à la ligne du bord opposé.
+  [...haut, ...bas].forEach((d) => assert.ok(Math.abs(d.hauteurPx - 100) < 3, `${d.bord} ${d.index} : ${d.hauteurPx}`));
+  // Les sommets du bas sont sur le bord du bas (y ≈ 480), leurs pieds sur la ligne du haut (y ≈ 380).
+  bas.forEach((d) => assert.ok(Math.abs(d.sommet[1] - 480) < 3 && Math.abs(d.pied[1] - 380) < 3, `bas ${d.index} : sommet ${d.sommet} pied ${d.pied}`));
+});
