@@ -698,3 +698,10 @@ est reconnue **à double profil** : les deux bords parallèles sont renommés **
 lieu de « Côté dent » / « Côté plat »), et la profondeur de chaque creux des deux profils se mesure **du point le plus
 profond du creux jusqu'à la dent la plus haute du bord opposé**. L'en-tête et la photo affichent « Double profil · n
 creux » ; le tableau des creux indique le bord de chacun.
+
+### Rapport des scans : tout ce qui est en base
+
+Le rapport des scans affiche le nombre de lignes de chaque table (`GET /api/learning/base`) et, pour chaque scan,
+un bouton **Tout afficher** qui charge `GET /api/learning/scans/:id` : photo enregistrée, ligne `photos` (paramètres,
+rendu, type, creux, taille des images), ligne `placements` (butée, pointe, axes, mesures complètes) et chaque
+questionnaire `scan_feedback`, champ par champ (objets et listes dépliés).

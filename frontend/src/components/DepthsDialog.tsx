@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { Button, Dialog, DialogContent, DialogTitle, IconButton, LinearProgress, useMediaQuery, useTheme } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
 import RefreshIcon from '@mui/icons-material/Refresh';
@@ -28,7 +28,19 @@ export function DepthsDialog({ onClose }: { onClose: () => void }) {
   const [rows, setRows] = useState<api.ScanDepths[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [all, setAll] = useState(false);
+  const [all, setAll] = useState(true);
+  const [counts, setCounts] = useState<Record<string, number> | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  const [details, setDetails] = useState<Record<string, api.ScanDetail | string>>({});
+  /** Détail complet d'un scan (photo, placement, questionnaires), chargé à la première ouverture. */
+  const toggle = (id: string) => {
+    setOpen(open === id ? null : id);
+    if (details[id]) return;
+    api
+      .scanDetail(id)
+      .then((d) => setDetails((p) => ({ ...p, [id]: d })))
+      .catch((e: Error) => setDetails((p) => ({ ...p, [id]: e.message })));
+  };
 
   const load = () => {
     setLoading(true);
@@ -36,6 +48,7 @@ export function DepthsDialog({ onClose }: { onClose: () => void }) {
     api
       .scanDepths(2000)
       .then(setRows)
+      .then(() => api.baseCounts().then(setCounts).catch(() => setCounts(null)))
       .catch((e: Error) => setError(e.message))
       .finally(() => setLoading(false));
   };
@@ -74,6 +87,15 @@ export function DepthsDialog({ onClose }: { onClose: () => void }) {
             ))}
           </div>
         )}
+        {counts && (
+          <div className="mb-3 flex flex-wrap gap-1.5">
+            {Object.entries(counts).map(([t, n]) => (
+              <span key={t} className="rounded-full bg-white px-2.5 py-1 text-[11px] text-slate-600 ring-1 ring-slate-200">
+                {TABLES[t] ?? t} : <b className="text-slate-900">{n}</b>
+              </span>
+            ))}
+          </div>
+        )}
         {rows && (
           <div className="mb-2.5 flex flex-wrap items-center gap-2">
             <span className="flex-1 text-xs text-slate-600">
@@ -97,6 +119,9 @@ export function DepthsDialog({ onClose }: { onClose: () => void }) {
         <ul className="m-0 flex list-none flex-col gap-2 p-0">
           {shown.map((r) => (
             <li key={r.id} className="rounded-2xl bg-white p-3 shadow-sm ring-1 ring-slate-200">
+              <button onClick={() => toggle(r.id)} className="float-right ml-2 rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-200">
+                {open === r.id ? 'Masquer' : 'Tout afficher'}
+              </button>
               <div className="flex flex-wrap items-baseline gap-x-2 text-sm">
                 <b className="text-slate-900">{r.reference ?? 'Référence inconnue'}</b>
                 {r.cleType && (
@@ -118,10 +143,88 @@ export function DepthsDialog({ onClose }: { onClose: () => void }) {
               ) : (
                 <p className="m-0 mt-1 text-xs text-slate-500">Pas d’échelle en mm pour ce scan.</p>
               )}
+              {open === r.id && <ScanDetailView id={r.id} detail={details[r.id]} />}
             </li>
           ))}
         </ul>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Noms lisibles des tables de la base. */
+const TABLES: Record<string, string> = {
+  photos: 'Scans',
+  placements: 'Placements',
+  scan_feedback: 'Questionnaires',
+  ponderations: 'Pondérations',
+  perceptrons: 'Perceptrons',
+  references_cles: 'Références',
+  reference_profils: 'Profils de référence',
+  shadow_model: 'Modèles d’ombre',
+};
+
+/** Tout ce qui est enregistré pour un scan : photo, puis chaque table, champ par champ (objets dépliés). */
+function ScanDetailView({ id, detail }: { id: string; detail: api.ScanDetail | string | undefined }) {
+  if (detail === undefined) return <p className="m-0 mt-2 text-xs text-slate-500">Chargement…</p>;
+  if (typeof detail === 'string') return <p className="m-0 mt-2 rounded-xl bg-red-50 p-2 text-xs text-red-800">Détail indisponible : {detail}</p>;
+  const hasImage = Number(detail.photo?.image_octets ?? 0) > 0 || Number(detail.photo?.original_octets ?? 0) > 0;
+  return (
+    <div className="mt-2.5 clear-both space-y-2">
+      {hasImage && <img src={`/api/learning/photos/${id}/image`} alt="" className="max-h-40 rounded-xl bg-slate-100 object-contain ring-1 ring-slate-200" />}
+      <Section title="Scan (table photos)" value={detail.photo} />
+      <Section title="Placement (table placements)" value={detail.placement} />
+      {detail.questionnaires.length ? (
+        detail.questionnaires.map((q, i) => <Section key={i} title={`Questionnaire ${i + 1} (table scan_feedback)`} value={q} />)
+      ) : (
+        <p className="m-0 text-xs text-slate-500">Aucun questionnaire enregistré pour ce scan.</p>
+      )}
+    </div>
+  );
+}
+
+function Section({ title, value }: { title: string; value: unknown }) {
+  return (
+    <details open className="rounded-xl bg-slate-50 p-2 ring-1 ring-slate-200">
+      <summary className="cursor-pointer text-xs font-bold text-slate-800">{title}</summary>
+      <div className="mt-1.5 overflow-x-auto text-[11px]">{value === null || value === undefined ? <span className="text-slate-400">rien d’enregistré</span> : <Value v={value} />}</div>
+    </details>
+  );
+}
+
+/** Valeur enregistrée : nombre, texte, liste ou objet (tableau clé / valeur, récursif). */
+function Value({ v }: { v: unknown }): ReactNode {
+  if (v === null || v === undefined) return <span className="text-slate-400">—</span>;
+  if (typeof v === 'number') return <span className="font-mono text-slate-900">{Number.isInteger(v) ? v : Math.round(v * 1000) / 1000}</span>;
+  if (typeof v === 'boolean') return <span className="font-mono">{v ? 'oui' : 'non'}</span>;
+  if (typeof v === 'string') return <span className="break-all text-slate-800">{v.length > 300 ? `${v.slice(0, 300)}… (${v.length} caractères)` : v}</span>;
+  if (Array.isArray(v)) {
+    if (!v.length) return <span className="text-slate-400">[ ]</span>;
+    if (v.every((x) => x === null || typeof x !== 'object')) return <span className="font-mono text-slate-800">[{v.map((x) => (typeof x === 'number' ? Math.round(x * 1000) / 1000 : String(x))).join(', ')}]</span>;
+    return (
+      <ol className="m-0 list-decimal space-y-1 pl-5">
+        {v.map((x, i) => (
+          <li key={i}>
+            <Value v={x} />
+          </li>
+        ))}
+      </ol>
+    );
+  }
+  const entries = Object.entries(v as Record<string, unknown>);
+  if (!entries.length) return <span className="text-slate-400">{'{ }'}</span>;
+  return (
+    <table className="w-full border-collapse">
+      <tbody>
+        {entries.map(([k, x]) => (
+          <tr key={k} className="border-t border-slate-200 first:border-t-0 align-top">
+            <td className="whitespace-nowrap py-0.5 pr-3 font-semibold text-slate-600">{k}</td>
+            <td className="py-0.5">
+              <Value v={x} />
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }

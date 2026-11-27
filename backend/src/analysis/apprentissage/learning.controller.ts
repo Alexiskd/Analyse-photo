@@ -135,6 +135,20 @@ export class LearningController {
     });
   }
 
+  /** Nombre de lignes de chaque table de la base (rapport des scans). */
+  @Get('base')
+  base() {
+    return learning.tableCounts();
+  }
+
+  /** Tout ce qui est enregistré pour un scan : photo, placement (mesures complètes), questionnaires. */
+  @Get('scans/:imageId')
+  async scan(@Param('imageId', ParseUUIDPipe) imageId: string) {
+    const d = await learning.scanDetail(imageId);
+    if (!d.photo && !d.placement && !d.questionnaires.length) throw new NotFoundException('Scan non enregistré.');
+    return d;
+  }
+
   /** Photo réduite d'un scan enregistré (JPEG). */
   @Get('photos/:imageId/image')
   @Header('Content-Type', 'image/jpeg')
