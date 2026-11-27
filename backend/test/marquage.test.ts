@@ -48,3 +48,15 @@ test('marquage : outils (distance, forme) et petit JSON', () => {
   assert.ok(MARQUAGE_DONNEES.equivalences.length >= 25);
   assert.equal(new Set(MARQUAGE_DONNEES.marques.map((m) => m.nom)).size, MARQUAGE_DONNEES.marques.length);
 });
+
+test('marquage : miettes de 2 lettres lues sur le métal → ni fausse marque ni fausse référence', () => {
+  // Lectures réelles du rapport des scans (aucun marquage lisible) : avant, « ASSAABLOY · AAA1 » était annoncé.
+  const r = reconnaitreMarquage(lu(['AA', 62], ['SA', 58], ['AN', 55], ['AAA', 60], ['NN', 50], ['LN', 45], ['COLON', 48], ['NA', 52], ['LON', 44], ['OR', 61], ['EX', 47], ['LA', 66]));
+  assert.equal(r.marque, null, r.message);
+  assert.equal(r.reference, null, r.message);
+  const r2 = reconnaitreMarquage(lu(['AN', 60], ['SN', 55], ['SE', 50], ['JJ', 48], ['NA', 61], ['JA', 59]));
+  assert.equal(r2.marque, null);
+  assert.equal(r2.reference, null);
+  // « GITY » lu sur une clé City : marque reconnue à une lettre près.
+  assert.equal(reconnaitreMarquage(lu(['GITY', 80], ['AL', 50])).marque?.nom, 'CITY');
+});

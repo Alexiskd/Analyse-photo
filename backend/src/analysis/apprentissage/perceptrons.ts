@@ -298,6 +298,27 @@ export class PerceptronBank {
       .catch((e: Error) => console.warn(`[perceptrons] poids non enregistrés : ${e.message}`));
   }
 
+  /** Sauvegarde des réglages : poids, biais et nombre d'apprentissages de chaque perceptron entraîné. */
+  exportState(): Record<string, PerceptronState> {
+    const out: Record<string, PerceptronState> = {};
+    for (const [k, s] of this.state) if (s.updates > 0) out[k] = { poids: [...s.poids], biais: s.biais, updates: s.updates };
+    return out;
+  }
+
+  /** Restauration d'une sauvegarde : seuls les perceptrons moins entraînés que la sauvegarde sont remplacés. */
+  importState(saved: Record<string, PerceptronState>, source = 'restauration'): number {
+    let n = 0;
+    for (const [k, s] of Object.entries(saved ?? {})) {
+      const cur = this.state.get(k);
+      const d = OUTILS.find((x) => key(x) === k);
+      if (!cur || !d || !Array.isArray(s?.poids) || !(Number(s.updates) > cur.updates)) continue;
+      this.restore(k, s);
+      this.persist(d, this.state.get(k)!, source, null);
+      n++;
+    }
+    return n;
+  }
+
   /** Attend la fin des écritures (tests). */
   flush() {
     return this.saving;

@@ -226,12 +226,13 @@ class ReferenceStore {
     this.saving = this.saving.then(async () => {
       if (this.pg) {
         const { rows } = await this.pg.query(
-          // Cotes et creux saisis : ils font foi ; cotes mesurées : seulement si la fiche n'en a pas.
+          // Cotes et creux saisis : ils font foi ; cotes mesurées : seulement si la fiche n'en a pas. Types explicites :
+          // sans eux, COALESCE de deux paramètres nuls est typé « text » et l'insertion échoue (aucun profil enregistré).
           `INSERT INTO references_cles (reference, libelle, marque, longueur_mm, largeur_mm, creux, echantillons)
-           VALUES ($1, $2, $3, COALESCE($4, $7), COALESCE($5, $8), $6, 1)
-           ON CONFLICT (reference) DO UPDATE SET marque = COALESCE($3, references_cles.marque),
-             longueur_mm = COALESCE($4, references_cles.longueur_mm, $7), largeur_mm = COALESCE($5, references_cles.largeur_mm, $8),
-             creux = COALESCE($6, references_cles.creux), echantillons = references_cles.echantillons + 1, updated_at = now()
+           VALUES ($1, $2, $3::text, COALESCE($4::real, $7::real), COALESCE($5::real, $8::real), $6::int, 1)
+           ON CONFLICT (reference) DO UPDATE SET marque = COALESCE($3::text, references_cles.marque),
+             longueur_mm = COALESCE($4::real, references_cles.longueur_mm, $7::real), largeur_mm = COALESCE($5::real, references_cles.largeur_mm, $8::real),
+             creux = COALESCE($6::int, references_cles.creux), echantillons = references_cles.echantillons + 1, updated_at = now()
            RETURNING echantillons`,
           [key, libelle, n.marque, n.longueurMm, n.largeurMm, n.creux, n.longueurMesureMm, n.largeurMesureMm],
         );

@@ -55,3 +55,27 @@ test('profondeur réelle : 13 perceptrons de 10 sous-outils chacun', async () =>
   assert.ok(Math.abs(bank.predict('profondeur', 'echelle', x) - 0.05) < 0.01);
   await bank.flush();
 });
+
+test('sauvegarde des réglages : export des perceptrons entraînés, restauration seulement si plus entraînée', async () => {
+  // Banque neuve (sans relire le fichier partagé par les autres tests).
+  const a = new PerceptronBank();
+  const x = photoDescriptor({ sharp: 500, glare: 1, dark: 3 }, 2000, 1500);
+  for (let i = 0; i < 20; i++) a.train('photo', 'nettete', x, 1, 'test');
+  const saved = a.exportState();
+  assert.deepEqual(Object.keys(saved), ['photo/nettete']);
+  assert.equal(saved['photo/nettete'].updates, 20);
+  // Base neuve : tout est restauré, la sortie est la même.
+  const b = new PerceptronBank();
+  assert.equal(b.importState(saved, 'test'), 1);
+  assert.equal(b.predict('photo', 'nettete', x), a.predict('photo', 'nettete', x));
+  assert.equal(b.updates('photo', 'nettete'), 20);
+  // Base plus entraînée que la sauvegarde : rien n'est écrasé.
+  for (let i = 0; i < 5; i++) b.train('photo', 'nettete', x, 0, 'test');
+  const before = b.predict('photo', 'nettete', x);
+  assert.equal(b.importState(saved, 'test'), 0);
+  assert.equal(b.predict('photo', 'nettete', x), before);
+  // Sauvegarde abîmée ou inconnue : ignorée.
+  assert.equal(b.importState({ 'inconnu/x': { poids: [1], biais: 0, updates: 99 }, 'photo/eclairage': { poids: 'x' as unknown as number[], biais: 0, updates: 9 } }, 'test'), 0);
+  await a.flush();
+  await b.flush();
+});

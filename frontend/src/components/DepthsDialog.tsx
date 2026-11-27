@@ -29,7 +29,7 @@ export function DepthsDialog({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [all, setAll] = useState(true);
-  const [counts, setCounts] = useState<Record<string, number> | null>(null);
+  const [counts, setCounts] = useState<api.BaseInfo | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [details, setDetails] = useState<Record<string, api.ScanDetail | string>>({});
   /** Détail complet d'un scan (photo, placement, questionnaires), chargé à la première ouverture. */
@@ -58,6 +58,8 @@ export function DepthsDialog({ onClose }: { onClose: () => void }) {
   const shown = all ? (rows ?? []) : withMm;
   const nCut = rows?.filter((r) => r.cleType === 'taillee').length ?? 0;
   const nBlank = rows?.filter((r) => r.cleType === 'ebauche').length ?? 0;
+  const nDouble = rows?.filter((r) => r.nbProfils === 2).length ?? 0;
+  const st = counts?.stockage;
 
   return (
     <Dialog open onClose={onClose} fullScreen={mobile} fullWidth maxWidth="md">
@@ -74,11 +76,12 @@ export function DepthsDialog({ onClose }: { onClose: () => void }) {
       <DialogContent dividers sx={{ p: { xs: 1.5, sm: 2 }, bgcolor: '#f1f5f9' }}>
         {error && <p className="rounded-xl bg-red-50 p-3 text-sm text-red-800">Profondeurs indisponibles : {error}</p>}
         {rows && (
-          <div className="mb-3 grid grid-cols-3 gap-2">
+          <div className="mb-3 grid grid-cols-4 gap-2">
             {[
-              { label: 'Scans en base', value: rows.length, cls: 'bg-white text-slate-900 ring-slate-200' },
+              { label: st?.archives ? `Scans (dont ${st.archives} archivés)` : 'Scans en base', value: st?.scansTotal ?? rows.length, cls: 'bg-white text-slate-900 ring-slate-200' },
               { label: 'Clés taillées', value: nCut, cls: 'bg-emerald-50 text-emerald-900 ring-emerald-200' },
               { label: 'Ébauches', value: nBlank, cls: 'bg-amber-50 text-amber-900 ring-amber-200' },
+              { label: 'Doubles profils', value: nDouble, cls: 'bg-sky-50 text-sky-900 ring-sky-200' },
             ].map((k) => (
               <div key={k.label} className={`rounded-2xl p-3 text-center shadow-sm ring-1 ${k.cls}`}>
                 <div className="text-2xl font-bold leading-none">{k.value}</div>
@@ -89,11 +92,37 @@ export function DepthsDialog({ onClose }: { onClose: () => void }) {
         )}
         {counts && (
           <div className="mb-3 flex flex-wrap gap-1.5">
-            {Object.entries(counts).map(([t, n]) => (
+            {Object.entries(counts.tables ?? {}).map(([t, n]) => (
               <span key={t} className="rounded-full bg-white px-2.5 py-1 text-[11px] text-slate-600 ring-1 ring-slate-200">
                 {TABLES[t] ?? t} : <b className="text-slate-900">{n}</b>
               </span>
             ))}
+          </div>
+        )}
+        {counts?.tailleMo !== undefined && (
+          <div className="mb-3 rounded-2xl bg-white p-3 text-xs text-slate-600 shadow-sm ring-1 ring-slate-200">
+            <div className="mb-1.5 flex items-center gap-2">
+              <b className="text-slate-900">Stockage</b>
+              <span>
+                {counts.tailleMo} Mo sur {counts.maxMo} Mo
+              </span>
+              <a
+                href="/api/learning/reglages/export"
+                className="ml-auto rounded-full bg-[#1f3a5f] px-3 py-1 text-[11px] font-semibold text-white no-underline hover:bg-sky-900"
+              >
+                Sauvegarder les réglages
+              </a>
+            </div>
+            <div className="h-1.5 overflow-hidden rounded-full bg-slate-100">
+              <div className="h-full rounded-full bg-sky-600" style={{ width: `${Math.min(100, Math.round((counts.tailleMo / (counts.maxMo || 1)) * 100))}%` }} />
+            </div>
+            {st && (
+              <p className="m-0 mt-1.5">
+                {st.originaux} photo{st.originaux > 1 ? 's' : ''} complète{st.originaux > 1 ? 's' : ''} ({st.originauxMo} Mo, les {st.gardeOriginaux} derniers scans) · {st.apercus} aperçu
+                {st.apercus > 1 ? 's' : ''} compressé{st.apercus > 1 ? 's' : ''} ({st.apercusMo} Mo) · {st.sansImage} sans image. Les scans anciens sont allégés puis résumés
+                automatiquement ; les réglages du modèle ne sont jamais effacés.
+              </p>
+            )}
           </div>
         )}
         {rows && (
@@ -129,6 +158,12 @@ export function DepthsDialog({ onClose }: { onClose: () => void }) {
                     {r.cleType === 'taillee' ? 'Clé taillée' : 'Ébauche'}
                   </span>
                 )}
+                {r.nbProfils && (
+                  <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${r.nbProfils === 2 ? 'bg-sky-100 text-sky-900' : 'bg-slate-100 text-slate-700'}`}>
+                    {r.nbProfils === 2 ? '2 profils' : '1 profil'}
+                  </span>
+                )}
+                {typeof r.creux === 'number' && <span className="text-xs text-slate-500">{r.creux} creux</span>}
                 <span className="text-xs text-slate-500">{date(r.createdAt)}</span>
                 {r.fichier && <span className="truncate text-xs text-slate-400">{r.fichier}</span>}
               </div>

@@ -73,26 +73,43 @@ export function fabricantParForme(ref: string): string | null {
   return /^[A-Z]{2,4}-\d{1,3}[A-Z]{0,2}$/.test(normalize(ref)) ? 'JMA' : null;
 }
 
-/** Candidats de texte : chaque mot, plus deux et trois mots voisins collés (marque coupée par l'OCR). */
-function candidats(mots: MotLu[]): Array<{ text: string; confidence: number }> {
-  const m = mots.map((w) => ({ text: normalize(w.text), confidence: w.confidence })).filter((w) => w.text.replace(/-/g, '').length >= 2);
-  const out = [...m];
-  for (let i = 0; i < m.length; i++) {
-    if (i + 1 < m.length) out.push({ text: m[i].text + m[i + 1].text, confidence: Math.min(m[i].confidence, m[i + 1].confidence) });
-    if (i + 2 < m.length) out.push({ text: m[i].text + m[i + 1].text + m[i + 2].text, confidence: Math.min(m[i].confidence, m[i + 1].confidence, m[i + 2].confidence) });
+interface Candidat {
+  text: string;
+  confidence: number;
+  /** Nombre de mots collés (1 = mot lu tel quel). */
+  parts: number;
+}
+
+/**
+ * Candidats de texte : chaque mot, plus deux et trois mots voisins collés (marque coupée par l'OCR). Seuls des morceaux
+ * d'au moins 3 caractères sont collés : les miettes de 2 lettres lues sur le métal (« AA », « SA », « NN »…) formaient
+ * de fausses marques (« AA » + « SA » → ASSA) et de fausses références (rapport des scans).
+ */
+function candidats(mots: MotLu[]): Candidat[] {
+  const m = mots.map((w) => ({ text: normalize(w.text), confidence: w.confidence, parts: 1 })).filter((w) => w.text.replace(/-/g, '').length >= 2);
+  const out: Candidat[] = [...m];
+  const big = m.filter((w) => w.text.replace(/-/g, '').length >= 3);
+  for (let i = 0; i < big.length; i++) {
+    if (i + 1 < big.length) out.push({ text: big[i].text + big[i + 1].text, confidence: Math.min(big[i].confidence, big[i + 1].confidence), parts: 2 });
+    if (i + 2 < big.length) out.push({ text: big[i].text + big[i + 1].text + big[i + 2].text, confidence: Math.min(big[i].confidence, big[i + 1].confidence, big[i + 2].confidence), parts: 3 });
   }
   return out;
 }
 
-/** Meilleure marque pour un texte : exacte, ou à 1-2 lettres près pour les noms d'au moins 4 lettres. */
-function marquePour(text: string): { m: Marque; score: number } | null {
-  const t = asLetters(text);
+/**
+ * Meilleure marque pour un texte : exacte, ou à 1-2 lettres près pour les noms d'au moins 5 lettres (une lettre
+ * remplacée pour un nom de 4 lettres lu nettement, ex. « GITY » → CITY). Les noms de 2
+ * lettres ne sont jamais reconnus seuls, ceux de 3 lettres seulement avec une lecture sûre (≥ 75 %).
+ */
+function marquePour(c: Candidat): { m: Marque; score: number } | null {
+  const t = asLetters(c.text);
   let best: { m: Marque; score: number } | null = null;
   for (const m of MARQUES) {
     for (const name of [m.nom, ...(m.alias ?? [])]) {
+      if (name.length < 3) continue;
       let score = 0;
-      if (t === name) score = 1;
-      else if (name.length >= 4 && t.length >= 3) {
+      if (t === name) score = name.length === 3 && c.confidence < 75 ? 0 : 1;
+      else if ((name.length >= 5 && t.length >= 4 && c.confidence >= 55) || (name.length === 4 && t.length === 4 && c.parts === 1 && c.confidence >= 70)) {
         const d = distance(t, name);
         const max = name.length >= 7 ? 2 : 1;
         if (d <= max) score = 1 - d / Math.max(t.length, name.length);
@@ -103,13 +120,19 @@ function marquePour(text: string): { m: Marque; score: number } | null {
   return best;
 }
 
-/** Meilleure référence connue pour un texte (forme exacte, sinon une confusion près). */
-function referencePour(text: string): { r: RefConnue; score: number } | null {
+/**
+ * Meilleure référence connue pour un texte (forme exacte, sinon une confusion près). Le texte lu doit avoir au moins
+ * 3 caractères, dont une lettre et un chiffre ; l'ajustement à un caractère près demande un seul mot d'au moins
+ * 5 caractères lu à 65 % ou plus.
+ */
+function referencePour(c: Candidat): { r: RefConnue; score: number } | null {
+  const text = c.text;
+  const compact = normalize(text).replace(/-/g, '');
+  if (compact.length < 3 || !/[A-Z]/.test(compact) || !/\d/.test(compact)) return null;
   const k = shape(text);
-  if (k.length < 2) return null;
   const exact = REF_BY_SHAPE.get(k);
-  if (exact) return { r: exact.find((x) => x.eq) ?? exact[0], score: normalize(text).replace(/-/g, '') === normalize(exact[0].texte).replace(/-/g, '') ? 1 : 0.9 };
-  if (k.length < 4) return null;
+  if (exact) return { r: exact.find((x) => x.eq) ?? exact[0], score: compact === normalize(exact[0].texte).replace(/-/g, '') ? 1 : 0.9 };
+  if (k.length < 5 || c.parts > 1 || c.confidence < 65) return null;
   let best: { r: RefConnue; score: number } | null = null;
   for (const [s, list] of REF_BY_SHAPE) {
     if (Math.abs(s.length - k.length) > 1) continue;
@@ -129,7 +152,7 @@ export function reconnaitreMarquage(mots: MotLu[]): MarquageResult {
   let serrureLue: { nom: string; type: Marque['type']; lu: string; score: number } | null = null;
   let fabLu: { nom: string; type: Marque['type']; lu: string; score: number } | null = null;
   for (const c of cands) {
-    const b = marquePour(c.text);
+    const b = marquePour(c);
     if (!b) continue;
     const s = Math.round(b.score * Math.max(0.4, c.confidence / 100) * 1000) / 1000;
     const v = { nom: b.m.nom, type: b.m.type, lu: c.text, score: s };
@@ -143,7 +166,7 @@ export function reconnaitreMarquage(mots: MotLu[]): MarquageResult {
   let refFab: string | null = null;
   for (const c of cands) {
     if (marqueTexts.has(c.text)) continue;
-    const r = referencePour(c.text);
+    const r = referencePour(c);
     if (!r) continue;
     const bonus = fabLu && r.r.fabricant === fabLu.nom ? 0.05 : 0;
     const s = Math.round(Math.min(1, r.score * Math.max(0.4, c.confidence / 100) + bonus) * 1000) / 1000;
@@ -154,7 +177,8 @@ export function reconnaitreMarquage(mots: MotLu[]): MarquageResult {
     }
   }
   if (!ref) {
-    const motif = mots.map((w) => ({ t: normalize(w.text), c: w.confidence })).filter((w) => !marqueTexts.has(w.t) && classify(w.t) === 'reference').sort((a, b) => b.c - a.c)[0];
+    // Référence inconnue gardée par son motif (lettres + chiffres) seulement si elle est lue nettement (≥ 70 %).
+    const motif = mots.map((w) => ({ t: normalize(w.text), c: w.confidence })).filter((w) => !marqueTexts.has(w.t) && w.c >= 70 && classify(w.t) === 'reference').sort((a, b) => b.c - a.c)[0];
     if (motif) ref = { texte: motif.t, lu: motif.t, score: Math.round(0.5 * Math.max(0.4, motif.c / 100) * 1000) / 1000, source: 'motif' };
   }
   const fabricant = fabLu?.nom ?? refFab ?? (ref ? fabricantParForme(ref.texte) : null);

@@ -1,5 +1,5 @@
 import { BadRequestException, Body, Controller, Get, Header, NotFoundException, Param, ParseUUIDPipe, Post, Query, StreamableFile } from '@nestjs/common';
-import { learning, Placement, ScanForm, Verdict } from './learning-store';
+import { imageMime, learning, Placement, ScanForm, Verdict } from './learning-store';
 import { perceptrons } from './perceptrons';
 
 const ECARTS = ['petit', 'moyen', 'grand'] as const;
@@ -137,8 +137,9 @@ export class LearningController {
 
   /** Nombre de lignes de chaque table de la base (rapport des scans). */
   @Get('base')
-  base() {
-    return learning.tableCounts();
+  async base() {
+    const [tables, usage] = await Promise.all([learning.tableCounts(), learning.usage()]);
+    return { tables, ...usage };
   }
 
   /** Tout ce qui est enregistré pour un scan : photo, placement (mesures complètes), questionnaires. */
@@ -149,14 +150,23 @@ export class LearningController {
     return d;
   }
 
-  /** Photo réduite d'un scan enregistré (JPEG). */
+  /** Photo d'un scan enregistré : aperçu compressé (WebP), sinon photo complète (WebP ou JPEG pour les anciens scans). */
   @Get('photos/:imageId/image')
-  @Header('Content-Type', 'image/jpeg')
   @Header('Cache-Control', 'no-store')
   async photoImage(@Param('imageId', ParseUUIDPipe) imageId: string) {
     const img = await learning.photoImage(imageId);
     if (!img) throw new NotFoundException('Photo non enregistrée.');
-    return new StreamableFile(img);
+    return new StreamableFile(img, { type: imageMime(img) });
+  }
+
+  /** Sauvegarde des réglages (JSON à télécharger) : tout ce que le modèle a appris, sans aucun scan. */
+  @Get('reglages/export')
+  async exportReglages() {
+    const b = await learning.exportReglages();
+    return new StreamableFile(Buffer.from(JSON.stringify(b, null, 1), 'utf8'), {
+      type: 'application/json; charset=utf-8',
+      disposition: `attachment; filename="reglages-sauvegarde.json"`,
+    });
   }
 
   /** Journal des derniers scans enregistrés dans cleservia (?limit=20, max 100). */

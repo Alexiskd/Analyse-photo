@@ -745,3 +745,29 @@ Corrigé à partir de trois photos qui échouaient (clé JPM argentée sur fond 
   vraiment (avant : comparés à la hauteur nominale, faussée par l'épaulement).
 - **Double profil** : en bas, seuls comptent les creux d'au moins 60 % de la profondeur médiane du haut ; il faut au
   moins 2 creux en haut et en bas — plus de faux double profil sur le dos plat.
+
+### Stockage sans limite (cleservia)
+
+Les réglages (`shadow_model`, `perceptrons`) et les références ne sont jamais effacés ; les scans sont allégés par paliers
+(`prune()` : au démarrage puis toutes les 25 écritures) :
+
+1. **Photo complète** en WebP (qualité 84, ≈ 2× plus léger que l'ancien JPEG 4:4:4 ; plus de seconde copie réduite) pour
+   les `CLESERVIA_ORIGINAUX` scans les plus récents (défaut 150) ;
+2. **aperçu compressé** (WebP 900 px, ≈ 25 Ko, encore rechargeable) jusqu'à `CLESERVIA_APERCUS` scans (défaut 3 000) ;
+3. au-delà : vignette, mesures, placement et questionnaire seulement (≈ 3 Ko par scan) ;
+4. si la base dépasse `CLESERVIA_MAX_MB` (défaut 750 Mo) : les scans les plus anciens sont résumés par jour dans
+   `cumul_jours` (jamais purgée : le total de scans reste connu) puis effacés.
+
+L'historique des poids (`ponderations`) garde les 100 dernières lignes par modèle, puis une par jour. Sauvegarde des
+réglages : `GET /api/learning/reglages/export` (bouton « Sauvegarder les réglages » du rapport) ; le fichier placé dans
+`backend/data/reglages-sauvegarde.json` (ou `CLESERVIA_SAUVEGARDE`) est restauré au démarrage quand la base est neuve ou
+moins entraînée. `GET /api/learning/base` rend la taille de la base et le détail des paliers.
+
+### Corrections tirées du listing des scans (27 nov.)
+
+- **Détourage rapide** : sur un fond de studio (blanc uniforme, sans ombre, clé d'une seule pièce), le masque « fond uni »
+  suffit et la gomme par coupe minimale (10 à 30 s sur le serveur gratuit) est sautée ; le trou d'anneau reste un trou,
+  une grande poche claire enfermée (tête polie) reste de la clé.
+- **Marquage** : les miettes de 2 lettres lues sur le métal ne forment plus de fausse marque ni de fausse référence.
+- **Références** : l'enregistrement d'un profil de référence échouait (paramètres nuls typés « text ») ; types explicites.
+- **Rapport** : nombre de profils (1 / 2) et de creux de chaque scan, décision de l'outil double profil enregistrée.

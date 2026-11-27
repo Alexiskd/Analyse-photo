@@ -14,9 +14,18 @@ export interface FloodReport {
   tolerance?: number;
   /** Part de la plus grande composante dans le premier plan (1 = une seule pièce). */
   cohesion?: number;
+  /** Part de la photo couverte par la clé. */
+  surface?: number;
+  /** Pixels de fond « intermédiaires » (ombre douce, dégradé) rapportés au périmètre de la clé. */
+  bande?: number;
+  /**
+   * Fond de studio (blanc uniforme, sans ombre ni dégradé, clé d'une seule pièce) : ce masque suffit, la gomme par
+   * coupe minimale (la plus lente du détourage) peut être sautée.
+   */
+  rapide?: boolean;
 }
 
-export function borderFloodMask(channels: [Uint8Array, Uint8Array, Uint8Array], gray: Gray): { mask: Uint8Array | null; report: FloodReport } {
+export function borderFloodMask(channels: [Uint8Array, Uint8Array, Uint8Array], gray: Gray): { mask: Uint8Array | null; report: FloodReport; /** Trous d'anneau rendus au fond (1 = trou). */ trous?: Uint8Array } {
   const { width: w, height: h } = gray;
   const [R, G, B] = channels;
   const border: number[] = [];
@@ -66,8 +75,10 @@ export function borderFloodMask(channels: [Uint8Array, Uint8Array, Uint8Array], 
   if (!best || bestArea < 0.002 * w * h) return { mask: null, report: { applicable: false, fond: med, tolerance: tol } };
   const mask = new Uint8Array(w * h);
   for (let i = 0; i < mask.length; i++) mask[i] = lab[i] === best ? 1 : 0;
-  // Poches enfermées couleur de fond (trou d'anneau) : redeviennent fond si ≥ 1,5 % de la clé.
+  // Poches enfermées couleur de fond : un trou d'anneau (1,5 % à 12 % de la clé) redevient du fond ; une poche plus
+  // grande est du métal brillant de la couleur du fond (tête ronde polie) et reste de la clé.
   const seen = new Uint8Array(w * h);
+  const trous = new Uint8Array(w * h);
   for (let i = 0; i < mask.length; i++) {
     if (!mask[i] || seen[i] || !isBg(i)) continue;
     const pocket: number[] = [];
@@ -77,9 +88,21 @@ export function borderFloodMask(channels: [Uint8Array, Uint8Array, Uint8Array], 
       const x = p % w, y = (p - x) / w;
       for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, y > 0 ? p - w : -1, y < h - 1 ? p + w : -1]) if (q >= 0 && mask[q] && !seen[q] && isBg(q)) { seen[q] = 1; stack.push(q); }
     }
-    if (pocket.length >= 0.015 * bestArea) for (const p of pocket) mask[p] = 0;
+    if (pocket.length >= 0.015 * bestArea && pocket.length <= 0.12 * bestArea) for (const p of pocket) { mask[p] = 0; trous[p] = 1; }
   }
-  return { mask, report: { applicable: true, fond: med, tolerance: tol, cohesion: Math.round((bestArea / total) * 1000) / 1000 } };
+  // Fond de studio ? Périmètre de la clé et bande de fond intermédiaire (ombre douce = bande épaisse).
+  let perimeter = 0, band = 0;
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      if (mask[i]) {
+        if (x === 0 || y === 0 || x === w - 1 || y === h - 1 || !mask[i - 1] || !mask[i + 1] || !mask[i - w] || !mask[i + w]) perimeter++;
+      } else if (bg[i] && Math.abs(gray.data[i] - med) > 6) band++;
+    }
+  const share = bestArea / total, surface = bestArea / (w * h), bande = perimeter ? band / perimeter : 99;
+  const rapide = med >= 235 && near >= 0.9 && share >= 0.97 && surface >= 0.01 && surface <= 0.7 && bande <= 2.5;
+  const r3 = (v: number) => Math.round(v * 1000) / 1000;
+  return { mask, trous, report: { applicable: true, fond: med, tolerance: tol, cohesion: r3(share), surface: r3(surface), bande: r3(bande), rapide } };
 }
 
 function median(v: number[]) {

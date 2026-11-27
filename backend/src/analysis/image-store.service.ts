@@ -221,12 +221,8 @@ export class ImageStoreService {
         }
         // Scan rechargé depuis cleservia : déjà enregistré et appris, on ne refait que le détourage.
         if (!record) return;
-        // Photo du scan gardée dans cleservia, réduite à 1200 px (≈ 100 Ko) pour tenir dans la base.
-        const photo = await sharp(Buffer.from(rgb.buffer, rgb.byteOffset, rgb.length), { raw: { width, height, channels: 3 } })
-          .resize({ width: 1200, height: 1200, fit: 'inside', withoutEnlargement: true })
-          .jpeg({ quality: 72, mozjpeg: true })
-          .toBuffer()
-          .catch(() => undefined);
+        // La photo complète est déjà enregistrée (persistScan, WebP) : plus de seconde copie réduite par scan. L'aperçu
+        // compressé n'est créé que lorsque le scan sort des plus récents (entretien du stockage de cleservia).
         // Paramètres et rendu de la photo dans cleservia.
         void learning.record({
           id: image.id,
@@ -237,7 +233,6 @@ export class ImageStoreService {
           // Rendu + mesures du détourage pour l'affinage (durées, surface de la clé, objets retirés).
           rendu: { sides: shadow.sides, removedPx: shadow.removedPx, complementContour: complement, detourage: this.detourageStats(image, ms) },
           thumbnail,
-          image: photo,
         });
       })
       .catch((e: Error) => {
@@ -258,9 +253,13 @@ export class ImageStoreService {
   /** Scan enregistré dans cleservia : photo complète de la version courante (JPEG), dimensions et version. */
   private async persistScan(image: StoredImage) {
     const version = image.version;
-    const jpeg = await this.encode(image.id, 'jpeg').catch(() => null);
-    if (!jpeg || image.version !== version) return;
-    await learning.saveScan(image.id, jpeg, image.width, image.height, { version });
+    // WebP (qualité 84) : environ deux fois plus léger que le JPEG 4:4:4 servi au navigateur, relu tel quel par sharp.
+    const webp = await sharp(Buffer.from(image.rgb.buffer, image.rgb.byteOffset, image.rgb.length), { raw: { width: image.width, height: image.height, channels: 3 } })
+      .webp({ quality: 84, effort: 2 })
+      .toBuffer()
+      .catch(() => null);
+    if (!webp || image.version !== version) return;
+    await learning.saveScan(image.id, webp, image.width, image.height, { version });
   }
 
   private readonly restoring = new Map<string, Promise<void>>();
@@ -684,7 +683,14 @@ export class ImageStoreService {
     image.denseCache.map.set(key, out);
     if (image.denseCache.map.size > 8) image.denseCache.map.delete(image.denseCache.map.keys().next().value as string);
     const ms = Math.round(performance.now() - t0);
-    void learning.annotate(id, { profil: { ms, lignes: res.lines.length, creux: res.creux.length, ecartes: res.ecartes?.length ?? 0, dosUtilise: dosT !== null } });
+    void learning.annotate(id, {
+      profil: {
+        ms, lignes: res.lines.length, creux: res.creux.length, ecartes: res.ecartes?.length ?? 0, dosUtilise: dosT !== null,
+        // Nombre de profils et décision de l'outil « double profil » (rapport des scans).
+        nbProfils: res.nbProfils ?? 1, doubleProba: res.doubleProba ?? null, doubleSource: res.doubleSource ?? null,
+        creuxBas: res.creux.filter((c) => c.profil === 'bas').length,
+      },
+    });
     return out;
   }
 
