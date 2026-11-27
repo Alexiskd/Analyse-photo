@@ -50,7 +50,7 @@ import TuneIcon from '@mui/icons-material/Tune';
 import ComputerIcon from '@mui/icons-material/Computer';
 import HistoryIcon from '@mui/icons-material/History';
 import * as api from './lib/api';
-import { alongY, teethAndFlatGuides, buteeHeightPx, buteeMarker, dist, extendAlongY, fitPlaced, manualFrame, markersFromGaps, placeOf, yDir } from './lib/geometry';
+import { alongY, teethAndFlatGuides, buteeHeightPx, buteeMarker, extendAlongY, fitPlaced, manualFrame, markersFromGaps, placeOf, yDir } from './lib/geometry';
 import { buildReport, buildSession, download, readSession, renderAnnotated } from './lib/files';
 import { shrinkPhoto } from './lib/photo';
 import { composeCutout } from './lib/cutout';
