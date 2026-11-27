@@ -93,6 +93,8 @@ export interface DenseProfile {
   creux: Creux[];
   /** Lot 10 : creux candidats écartés par le contrôle (score < 0,35). */
   ecartes?: Creux[];
+  /** Lot 12 : hauteur de lame (px) utilisée pour les seuils (signature du type de clé). */
+  bladeHPx?: number;
   stats: DenseStats;
   message: string;
 }
@@ -287,7 +289,7 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
     ? `${lines.length} repères du cran de butée à la pointe ; ${creux.length} creux, profondeur moyenne ${stats.depthMean}${u1} ` +
       `(min ${stats.depthMin}, max ${stats.depthMax}, écart-type ${stats.depthStd}), espacement moyen ${stats.spacingMean}${u1}.`
     : `${lines.length} repères du cran de butée à la pointe ; aucun creux détecté (lame non taillée, ou contour des entailles non visible).`;
-  return { stepPx: step, lines, creux, ecartes, stats, message };
+  return { stepPx: step, lines, creux, ecartes, bladeHPx: r2(bladeH), stats, message };
 }
 
 /**

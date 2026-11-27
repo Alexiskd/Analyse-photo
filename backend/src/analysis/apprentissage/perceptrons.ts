@@ -20,6 +20,7 @@ import { BOUT_FEATURES } from '../mesure/pointe';
 import { DOS_FEATURES } from '../mesure/axe-x';
 import { REF_FEATURES } from '../references/reference-model';
 import { CREUX_FEATURES, LAME_FEATURES } from '../mesure/creux-check';
+import { TYPE_SIG_FEATURES } from '../mesure/type-cle';
 
 export type Role = 'classe' | 'regression';
 export type Entree = 'photo' | 'cle' | 'type' | 'marche' | 'bout' | 'dos' | 'ref' | 'creux' | 'lame';
@@ -42,7 +43,8 @@ export const PHOTO_FEATURES = ['netteté (log)', 'reflets %', 'zones sombres %',
 /** Descripteur de la clé (après le détourage) : descripteur photo + mesures de la clé. */
 export const CLE_FEATURES = [...PHOTO_FEATURES, 'longueur / diagonale', 'largeur / longueur', 'surface clé %', 'ombre présente', 'confiance épaulement'];
 /** Entrées du type de clé : descripteur clé + profil des creux. */
-export const TYPE_FEATURES = [...CLE_FEATURES, 'creux / 10', 'profondeur max / nominale', 'écart-type profondeur / nominale', 'surface retirée %'];
+/** Lot 12 : entrées du type de clé = signature (creux validés, profondeurs, marches de l'outil « à cran »). */
+export const TYPE_FEATURES = TYPE_SIG_FEATURES;
 
 const N: Record<Entree, number> = { photo: PHOTO_FEATURES.length, cle: CLE_FEATURES.length, type: TYPE_FEATURES.length, marche: MARCHE_FEATURES.length, bout: BOUT_FEATURES.length, dos: DOS_FEATURES.length, ref: REF_FEATURES.length, creux: CREUX_FEATURES.length, lame: LAME_FEATURES.length };
 const LABELS: Record<Entree, string[]> = { photo: PHOTO_FEATURES, cle: CLE_FEATURES, type: TYPE_FEATURES, marche: MARCHE_FEATURES, bout: BOUT_FEATURES, dos: DOS_FEATURES, ref: [...REF_FEATURES], creux: CREUX_FEATURES, lame: LAME_FEATURES };
@@ -60,7 +62,7 @@ export const OUTILS: PerceptronDef[] = [
   { outil: 'pointe', nom: 'decalage', role: 'regression', entree: 'bout', min: -0.05, max: 0.05, lr: 0.3, description: 'Décalage de la pointe le long de la clé (fraction de la longueur, + au-delà de la pointe).' },
   { outil: 'creux', nom: 'sensibilite', role: 'regression', entree: 'lame', min: -0.7, max: 0.7, lr: 0.4, description: 'Log du facteur de sensibilité des creux (> 0 : moins de creux, < 0 : plus de creux).' },
   { outil: 'creux', nom: 'fiabilite', role: 'classe', entree: 'creux', lr: 0.3, description: 'Lot 10 : probabilité qu’un creux trouvé soit un vrai creux de taille (jugé creux par creux).' },
-  { outil: 'type', nom: 'taillee', role: 'classe', entree: 'type', lr: 0.3, description: 'Probabilité que la clé soit taillée (sinon ébauche), après 5 questionnaires.' },
+  { outil: 'type', nom: 'taillee', role: 'classe', entree: 'type', lr: 0.3, description: 'Lot 12 : probabilité que la clé soit taillée, d’après la signature (creux validés, profondeurs, marches de l’outil à cran) ; décide après 5 questionnaires.' },
   { outil: 'reperes', nom: 'accroche', role: 'classe', entree: 'cle', lr: 0.3, description: 'Probabilité que l’accrochage des repères au contour soit juste.' },
   { outil: 'orientation', nom: 'miroir', role: 'classe', entree: 'cle', lr: 0.3, description: 'Probabilité que la clé soit affichée en miroir (tête à droite) : l’affichage est inversé.' },
   { outil: 'orientation', nom: 'retournee', role: 'classe', entree: 'cle', lr: 0.3, description: 'Probabilité que la clé soit affichée retournée (dents en bas) : l’affichage est retourné.' },
