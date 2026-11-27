@@ -214,6 +214,15 @@ CREATE UNIQUE INDEX IF NOT EXISTS placements_photo_unique ON placements (photo_i
 CREATE INDEX IF NOT EXISTS photos_created ON photos (created_at);
 CREATE INDEX IF NOT EXISTS scan_feedback_created ON scan_feedback (created_at);
 CREATE INDEX IF NOT EXISTS placements_created ON placements (created_at);
+-- Résumé par jour des scans effacés par la purge (jamais purgé) : le total de tous les scans faits reste connu.
+CREATE TABLE IF NOT EXISTS cumul_jours (
+  jour date PRIMARY KEY,
+  scans integer NOT NULL DEFAULT 0,
+  taillees integer NOT NULL DEFAULT 0,
+  ebauches integer NOT NULL DEFAULT 0,
+  creux integer NOT NULL DEFAULT 0,
+  questionnaires integer NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS references_cles (
   reference text PRIMARY KEY,
   libelle text NOT NULL,
@@ -253,10 +262,23 @@ ALTER TABLE references_cles ADD COLUMN IF NOT EXISTS avis_echelle integer NOT NU
  * « reference_profils ») ne sont JAMAIS purgées.
  */
 const LOG_TABLES = ['photos', 'scan_feedback', 'placements'] as const;
-/** Taille max de la base avant purge (Mo) ; la base Render gratuite fait 1 Go. */
-const MAX_DB_BYTES = Math.max(50, Number(process.env.CLESERVIA_MAX_MB) || 900) * 1024 * 1024;
+/** Taille max de la base avant purge (Mo) ; la base Render gratuite fait 1 Go (marge gardée pour le journal WAL). */
+const MAX_DB_BYTES = Math.max(50, Number(process.env.CLESERVIA_MAX_MB) || 750) * 1024 * 1024;
 /** Part des lignes les plus anciennes retirée à chaque passe de purge. */
 const PURGE_FRACTION = 0.1;
+/**
+ * Stockage par paliers (scans sans limite, réglages jamais touchés) :
+ * 1. les KEEP_ORIGINALS scans les plus récents gardent la photo complète (WebP), rechargeable telle quelle ;
+ * 2. les suivants, jusqu'à KEEP_PREVIEWS, ne gardent qu'un aperçu compressé (WebP 900 px, ≈ 25 Ko), encore rechargeable ;
+ * 3. au-delà : plus d'image ni de descripteurs, seulement la vignette et les mesures (≈ 3 Ko par scan) ;
+ * 4. si la base dépasse quand même MAX_DB_BYTES : les lignes les plus anciennes sont résumées par jour dans
+ *    « cumul_jours » (jamais purgée) puis effacées.
+ */
+const KEEP_ORIGINALS = Math.max(5, Number(process.env.CLESERVIA_ORIGINAUX) || 150);
+const KEEP_PREVIEWS = Math.max(KEEP_ORIGINALS, Number(process.env.CLESERVIA_APERCUS) || 3000);
+/** Historique des poids : dernières lignes gardées par modèle ; au-delà, une seule ligne par jour. */
+const KEEP_HISTORY = 100;
+const PREVIEW_EDGE = 900;
 
 /** Placement d'un scan : butée, pointe, axes, repères « dent la plus haute » / « côté plat » et creux. */
 /** Profondeurs des creux d'un scan, en mm (ordre butée → pointe ; null pour un creux sans échelle). */
@@ -266,6 +288,9 @@ export interface ScanDepths {
   fichier: string | null;
   reference: string | null;
   cleType: string | null;
+  /** Nombre de profils (1 = haut, 2 = double profil) et de creux trouvés par le profil dense. */
+  nbProfils?: 1 | 2 | null;
+  creux?: number | null;
   profondeursMm: Array<number | null>;
 }
 
@@ -319,7 +344,10 @@ class LearningStore {
         this.backend = 'mémoire';
       })
       // Banque de perceptrons des outils (même base) : chargée après le schéma de cleservia.
-      .then(() => perceptrons.load(this.pg));
+      .then(() => perceptrons.load(this.pg))
+      .then(() => this.restoreBackup())
+      // Entretien du stockage après le chargement complet (schémas de cleservia et des perceptrons en place).
+      .then(() => void this.prune());
     return this.loading;
   }
 
@@ -345,7 +373,6 @@ class LearningStore {
         await this.recalibrateV3();
         await this.recalibrateV4();
       }
-      void this.prune();
     } else {
       const path = filePath();
       try {
@@ -837,7 +864,7 @@ class LearningStore {
     return out;
   }
 
-  /** Taille de la base et nombre de lignes par table. */
+  /** Taille de la base, nombre de lignes par table et détail du stockage par paliers. */
   async usage() {
     await this.load();
     if (!this.pg) return { backend: this.backend };
@@ -847,30 +874,167 @@ class LearningStore {
       const { rows } = await this.pg.query(`SELECT count(*)::int AS n FROM ${t}`);
       counts[t] = Number(rows[0].n);
     }
-    return { backend: this.backend, tailleMo: Math.round(Number(size.rows[0].b) / 1048576), maxMo: Math.round(MAX_DB_BYTES / 1048576), lignes: counts };
+    const st = await this.pg.query(`SELECT
+        count(*) FILTER (WHERE original IS NOT NULL)::int AS originaux,
+        count(*) FILTER (WHERE original IS NULL AND image IS NOT NULL)::int AS apercus,
+        count(*) FILTER (WHERE original IS NULL AND image IS NULL)::int AS sans_image,
+        COALESCE(sum(octet_length(original)), 0)::bigint AS o, COALESCE(sum(octet_length(image)), 0)::bigint AS i
+      FROM photos`);
+    const ar = await this.pg.query('SELECT COALESCE(sum(scans), 0)::int AS scans, COALESCE(sum(questionnaires), 0)::int AS q FROM cumul_jours');
+    const mo = (b: unknown) => Math.round((Number(b) / 1048576) * 10) / 10;
+    const r = st.rows[0];
+    return {
+      backend: this.backend,
+      tailleMo: Math.round(Number(size.rows[0].b) / 1048576),
+      maxMo: Math.round(MAX_DB_BYTES / 1048576),
+      lignes: counts,
+      stockage: {
+        originaux: Number(r.originaux), apercus: Number(r.apercus), sansImage: Number(r.sans_image),
+        originauxMo: mo(r.o), apercusMo: mo(r.i), gardeOriginaux: KEEP_ORIGINALS, gardeApercus: KEEP_PREVIEWS,
+        archives: Number(ar.rows[0].scans), questionnairesArchives: Number(ar.rows[0].q),
+        scansTotal: counts.photos + Number(ar.rows[0].scans),
+      },
+    };
+  }
+
+  private pruning: Promise<void> | null = null;
+  /**
+   * Entretien du stockage (au démarrage puis toutes les 25 écritures) — voir les paliers en tête de fichier. Les
+   * réglages (shadow_model, perceptrons) et les références ne sont jamais touchés ; l'historique des poids est allégé
+   * (les KEEP_HISTORY dernières lignes par modèle, puis une par jour).
+   */
+  prune(): Promise<void> {
+    this.pruning ??= this.doPrune().finally(() => (this.pruning = null));
+    return this.pruning;
+  }
+
+  private async doPrune() {
+    const pg = this.pg;
+    if (!pg) return;
+    try {
+      // 1. Historique des poids allégé (les poids courants sont dans « perceptrons » et « shadow_model »).
+      await pg.query(
+        `DELETE FROM ponderations p USING (
+           SELECT id, row_number() OVER (PARTITION BY modele ORDER BY id DESC) AS rn,
+                  row_number() OVER (PARTITION BY modele, created_at::date ORDER BY id DESC) AS rd
+             FROM ponderations) r
+          WHERE p.id = r.id AND r.rn > $1 AND r.rd > 1`,
+        [KEEP_HISTORY],
+      );
+      // 2. Photos complètes au-delà du palier 1 → aperçu compressé (15 par passe : calcul borné). L'ancienne copie
+      //    réduite (JPEG 1 200 px) des scans qui ont encore leur photo complète fait doublon : retirée.
+      let changed = await this.downgrade(pg, KEEP_ORIGINALS, 15);
+      changed += (await pg.query('UPDATE photos SET image = NULL WHERE original IS NOT NULL AND image IS NOT NULL RETURNING id')).rows.length;
+      // 3. Au-delà du palier 2 : ni image ni descripteurs (vignette et mesures gardées).
+      const cold = await pg.query(
+        `UPDATE photos SET image = NULL, original = NULL, descripteurs = NULL
+          WHERE (image IS NOT NULL OR original IS NOT NULL OR descripteurs IS NOT NULL)
+            AND id IN (SELECT id FROM photos ORDER BY created_at DESC OFFSET $1) RETURNING id`,
+        [KEEP_PREVIEWS],
+      );
+      changed += cold.rows.length;
+      if (changed) await pg.query('VACUUM photos');
+      // 4. Base encore trop grosse : paliers resserrés, puis lignes les plus anciennes résumées et effacées.
+      for (let pass = 0; pass < 5; pass++) {
+        const { rows } = await pg.query('SELECT pg_database_size(current_database())::bigint AS b');
+        if (Number(rows[0].b) <= MAX_DB_BYTES) return;
+        const tight = (await this.downgrade(pg, Math.max(5, Math.round(KEEP_ORIGINALS / (pass + 2))), 40)) > 0;
+        if (!tight) {
+          const old = await pg.query(`SELECT id FROM photos ORDER BY created_at ASC LIMIT GREATEST(1, (SELECT (count(*) * ${PURGE_FRACTION})::int FROM photos))`);
+          const ids = old.rows.map((r) => String(r.id));
+          if (!ids.length) return;
+          // Résumé par jour gardé pour toujours, puis lignes effacées (scan, placement, questionnaire).
+          await pg.query(
+            `INSERT INTO cumul_jours (jour, scans, taillees, ebauches, creux)
+             SELECT created_at::date, count(*)::int, count(*) FILTER (WHERE cle_type = 'taillee')::int,
+                    count(*) FILTER (WHERE cle_type = 'ebauche')::int, COALESCE(sum(creux), 0)::int
+               FROM photos WHERE id = ANY($1::uuid[]) GROUP BY 1
+             ON CONFLICT (jour) DO UPDATE SET scans = cumul_jours.scans + EXCLUDED.scans, taillees = cumul_jours.taillees + EXCLUDED.taillees,
+               ebauches = cumul_jours.ebauches + EXCLUDED.ebauches, creux = cumul_jours.creux + EXCLUDED.creux`,
+            [ids],
+          );
+          await pg.query(
+            `INSERT INTO cumul_jours (jour, questionnaires)
+             SELECT created_at::date, count(*)::int FROM scan_feedback WHERE photo_id = ANY($1::uuid[]) GROUP BY 1
+             ON CONFLICT (jour) DO UPDATE SET questionnaires = cumul_jours.questionnaires + EXCLUDED.questionnaires`,
+            [ids],
+          );
+          await pg.query('DELETE FROM photos WHERE id = ANY($1::uuid[])', [ids]);
+          await pg.query('DELETE FROM placements WHERE photo_id = ANY($1::uuid[])', [ids]);
+          await pg.query('DELETE FROM scan_feedback WHERE photo_id = ANY($1::uuid[])', [ids]);
+          console.log(`[cleservia] base pleine : ${ids.length} scans les plus anciens résumés (cumul_jours) puis effacés (passe ${pass + 1}).`);
+        }
+        for (const t of LOG_TABLES) await pg.query(`VACUUM FULL ${t}`);
+      }
+    } catch (e) {
+      console.warn(`[cleservia] entretien du stockage impossible : ${(e as Error).message}`);
+    }
+  }
+
+  /** Photos complètes au-delà des `keep` plus récentes → aperçu WebP (PREVIEW_EDGE px) ; rend le nombre de scans traités. */
+  private async downgrade(pg: PgClient, keep: number, limit: number): Promise<number> {
+    const { rows } = await pg.query('SELECT id FROM photos WHERE original IS NOT NULL ORDER BY created_at DESC OFFSET $1 LIMIT $2', [keep, limit]);
+    let n = 0;
+    for (const r of rows) {
+      try {
+        const o = await pg.query('SELECT original FROM photos WHERE id = $1', [r.id]);
+        const preview = await compressPreview(o.rows[0]?.original as Buffer);
+        await pg.query('UPDATE photos SET image = $2, original = NULL WHERE id = $1', [r.id, preview]);
+        n++;
+      } catch (e) {
+        // Compression impossible : la photo est gardée telle quelle au palier « aperçu » (rien n'est perdu, et elle ne
+        // bloque pas le palier 1) ; elle sera retirée avec les aperçus les plus anciens.
+        await pg.query('UPDATE photos SET image = original, original = NULL WHERE id = $1', [r.id]).catch(() => undefined);
+        console.warn(`[cleservia] aperçu impossible (${String(r.id)}) : ${(e as Error).message}`);
+      }
+    }
+    return n;
   }
 
   /**
-   * Purge quand la base est pleine : tant qu'elle dépasse MAX_DB_BYTES (5 passes au plus), les 10 % de lignes les plus
-   * anciennes de chaque table de journal (photos, scan_feedback, placements) sont effacées, puis l'espace est rendu
-   * (VACUUM FULL de ces tables). Les poids (shadow_model) et leur historique (ponderations) ne sont jamais touchés.
+   * Sauvegarde complète des réglages (JSON) : réglages globaux, seuils photo, perceptrons entraînés et fiches de
+   * référence. Tout ce que le modèle a appris tient dans ce fichier (quelques dizaines de Ko), sans aucun scan.
    */
-  async prune() {
-    if (!this.pg) return;
+  async exportReglages() {
+    await this.load();
+    const references = this.pg
+      ? (await this.pg.query('SELECT reference, libelle, marque, longueur_mm, largeur_mm, creux, echantillons FROM references_cles ORDER BY reference')).rows
+      : [];
+    return {
+      format: 'cleservia-reglages',
+      version: 1,
+      date: new Date().toISOString(),
+      reglages: this.reglages,
+      seuilsPhoto: this.seuilsPhotoModel,
+      perceptrons: perceptrons.exportState(),
+      references,
+    };
+  }
+
+  /**
+   * Restauration d'une sauvegarde (fichier CLESERVIA_SAUVEGARDE, défaut backend/data/reglages-sauvegarde.json) quand la
+   * base est neuve ou moins entraînée : une base perdue ou remplacée repart avec tout ce qui avait été appris.
+   */
+  private async restoreBackup() {
     try {
-      for (let pass = 0; pass < 5; pass++) {
-        const { rows } = await this.pg.query('SELECT pg_database_size(current_database())::bigint AS b');
-        if (Number(rows[0].b) <= MAX_DB_BYTES) return;
-        for (const t of LOG_TABLES) {
-          await this.pg.query(
-            `DELETE FROM ${t} WHERE ctid IN (SELECT ctid FROM ${t} ORDER BY created_at ASC LIMIT GREATEST(1, (SELECT (count(*) * ${PURGE_FRACTION})::int FROM ${t})))`,
-          );
-          await this.pg.query(`VACUUM FULL ${t}`);
-        }
-        console.log(`[cleservia] base pleine : 10 % des plus anciennes lignes de journal effacées (passe ${pass + 1}).`);
+      const paths = process.env.CLESERVIA_SAUVEGARDE
+        ? [process.env.CLESERVIA_SAUVEGARDE]
+        : [join(process.cwd(), 'data', 'reglages-sauvegarde.json'), join(process.cwd(), 'backend', 'data', 'reglages-sauvegarde.json')];
+      let raw: string | null = null;
+      for (const p of paths) raw ??= await fs.readFile(p, 'utf8').catch(() => null);
+      if (!raw) return;
+      const b = JSON.parse(raw) as Awaited<ReturnType<LearningStore['exportReglages']>>;
+      if (b?.format !== 'cleservia-reglages') return;
+      let n = 0;
+      if (b.reglages && Number(b.reglages.updates) > this.reglages.updates) {
+        this.reglages = sanitizeReglages(b.reglages);
+        if (this.pg) await this.saveModel('restauration');
+        n++;
       }
-    } catch (e) {
-      console.warn(`[cleservia] purge impossible : ${(e as Error).message}`);
+      n += perceptrons.importState(b.perceptrons);
+      if (n) console.log(`[cleservia] sauvegarde du ${b.date} restaurée (${n} réglages plus entraînés que la base).`);
+    } catch {
+      /* pas de sauvegarde : rien à restaurer */
     }
   }
 
@@ -895,6 +1059,9 @@ class LearningStore {
         fichier: (typeof m?.fichier === 'string' ? m.fichier : typeof rendu.fileName === 'string' ? rendu.fileName : null) as string | null,
         reference: typeof m?.reference === 'string' ? m.reference : null,
         cleType: typeof cleType === 'string' ? cleType : typeof rendu.cleType === 'string' ? (rendu.cleType as string) : null,
+        // Nombre de profils (bords à dent) noté par le profil dense : 1 (haut) ou 2 (double profil) ; null si non noté.
+        nbProfils: ((rendu.profil as Record<string, unknown> | undefined)?.nbProfils as 1 | 2 | undefined) ?? null,
+        creux: typeof (rendu.profil as Record<string, unknown> | undefined)?.creux === 'number' ? ((rendu.profil as Record<string, unknown>).creux as number) : typeof rendu.creux === 'number' ? (rendu.creux as number) : null,
         profondeursMm: mm.every((v) => v === null) ? [] : mm,
       };
     };
@@ -983,7 +1150,7 @@ class LearningStore {
   async photoImage(id: string): Promise<Buffer | null> {
     await this.load();
     if (!this.pg) return null;
-    const { rows } = await this.pg.query('SELECT image FROM photos WHERE id = $1', [id]);
+    const { rows } = await this.pg.query('SELECT COALESCE(image, original) AS image FROM photos WHERE id = $1', [id]);
     return (rows[0]?.image as Buffer) ?? null;
   }
 
@@ -1076,3 +1243,12 @@ const filePath = () => process.env.CLESERVIA_FILE || join(process.cwd(), 'data',
 
 /** Base « cleservia » partagée par tout le serveur. */
 export const learning = new LearningStore();
+
+/** Aperçu compressé d'une photo (WebP, PREVIEW_EDGE px au plus) ; sharp chargé à la demande. */
+export async function compressPreview(photo: Buffer): Promise<Buffer> {
+  const sharp = (await import('sharp')).default;
+  return sharp(photo).resize({ width: PREVIEW_EDGE, height: PREVIEW_EDGE, fit: 'inside', withoutEnlargement: true }).webp({ quality: 62, effort: 3 }).toBuffer();
+}
+
+/** Type MIME d'une image enregistrée (WebP ou JPEG) d'après ses premiers octets. */
+export const imageMime = (b: Buffer) => (b.length > 12 && b.toString('ascii', 0, 4) === 'RIFF' && b.toString('ascii', 8, 12) === 'WEBP' ? 'image/webp' : 'image/jpeg');

@@ -241,6 +241,9 @@ export interface ScanDepths {
   fichier: string | null;
   reference: string | null;
   cleType: string | null;
+  /** Nombre de profils (1 = haut, 2 = double profil) et de creux trouvés par le profil dense ; null si non noté. */
+  nbProfils?: 1 | 2 | null;
+  creux?: number | null;
   profondeursMm: Array<number | null>;
 }
 /** Profondeurs en mm de tous les scans enregistrés dans cleservia (plus récents d'abord). */
@@ -253,8 +256,17 @@ export interface ScanDetail {
   questionnaires: Array<Record<string, unknown>>;
 }
 export const scanDetail = (id: string) => request<ScanDetail>(`/api/learning/scans/${id}`);
-/** Nombre de lignes de chaque table de la base cleservia. */
-export const baseCounts = () => request<Record<string, number>>('/api/learning/base');
+/** État de la base cleservia : lignes par table, taille, et stockage par paliers (photos complètes, aperçus, archives). */
+export interface BaseInfo {
+  tables: Record<string, number>;
+  tailleMo?: number;
+  maxMo?: number;
+  stockage?: {
+    originaux: number; apercus: number; sansImage: number; originauxMo: number; apercusMo: number;
+    gardeOriginaux: number; gardeApercus: number; archives: number; questionnairesArchives: number; scansTotal: number;
+  };
+}
+export const baseCounts = () => request<BaseInfo>('/api/learning/base');
 
 /** Marque et référence gravées sur la clé (OCR local comparé au petit JSON des marques et références). */
 export interface Marquage {

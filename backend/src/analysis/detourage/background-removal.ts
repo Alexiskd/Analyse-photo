@@ -43,13 +43,17 @@ export async function removeBackgroundDetailed(rgb: Uint8Array, width: number, h
   const scale = Math.min(1, WORK_EDGE / Math.max(width, height));
   const gray = resizeArea(rgbToGray(rgb, width, height), scale);
   const channels = workChannels(rgb, width, height, scale);
-  const { mask } = eraseBackground(channels, gray);
-  // Métal brillant sur fond clair (tête ronde, flanc de lame perdus) : complété par le contour fermé de la clé.
-  const complement = completeFromEdges(mask, gray);
-  // Fond uni clair (photo de catalogue, scan) : le fond relié au bord est retiré par diffusion ; ce masque est ajouté à
-  // celui de la gomme (clé grise ou argentée de la couleur du fond, gomme en miettes). Les îlots sont retirés ensuite.
+  // Fond uni clair (photo de catalogue, scan) : le fond relié au bord est retiré par diffusion (quelques ms).
   const flood = borderFloodMask(channels, gray);
-  if (flood.mask) for (let i = 0; i < mask.length; i++) if (flood.mask[i]) mask[i] = 1;
+  // Fond de studio (blanc uniforme, sans ombre, clé d'une seule pièce) : ce masque suffit — la gomme par coupe minimale,
+  // l'étape la plus lente du détourage (10 à 30 s sur le serveur gratuit), est sautée. Sinon gomme complète, à laquelle
+  // le masque du fond uni est ajouté (clé grise de la couleur du fond, gomme en miettes).
+  const mask = flood.mask && flood.report.rapide ? flood.mask : eraseBackground(channels, gray).mask;
+  if (flood.mask && mask !== flood.mask) for (let i = 0; i < mask.length; i++) if (flood.mask[i]) mask[i] = 1;
+  // Métal brillant sur fond clair (flanc de lame, tête ronde) : complété par le contour fermé de la clé.
+  const complement = completeFromEdges(mask, gray);
+  // Le trou d'anneau reconnu par le fond uni reste un trou (le complément referme tout contour fermé).
+  if (flood.trous) for (let i = 0; i < mask.length; i++) if (flood.trous[i]) mask[i] = 0;
   const t1 = performance.now();
   // Bord affiné au mi-niveau métal / fond (même méthode que les repères), puis filtre de surface : trous bouchés,
   // îlots retirés, contour dé-crénelé (surface de la tête mieux détectée).
