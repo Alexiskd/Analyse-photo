@@ -285,7 +285,8 @@ export default function App() {
   const [keyKind, setKeyKind] = useState<KeyKindInfo | null>(null);
   useEffect(() => {
     if (!image || !dense) return setKeyKind(null);
-    const local = keyKindOf(dense);
+    // Lot 12 : type décidé par le serveur avec le profil (signature + perceptron), affiché sans attendre.
+    const local = dense.type ? { kind: dense.type.kind, creux: dense.type.creux } : keyKindOf(dense);
     setKeyKind(local);
     let cancelled = false;
     const s = dense.stats;

@@ -19,6 +19,7 @@ import { refineTip } from './mesure/pointe';
 import { AxeX, axeX } from './mesure/axe-x';
 import { Echelle, bladeWidthPx, echelle } from './mesure/echelle';
 import { lameDescriptor } from './mesure/creux-check';
+import { typeRule, typeSignature } from './mesure/type-cle';
 import { BlankSignature, blankSignature } from './references/blank-signature';
 import { references } from './references/reference-store';
 import { refKey } from './references/reference-model';
@@ -37,6 +38,14 @@ async function heicToRgba(buffer: Buffer): Promise<{ data: Uint8Array; width: nu
   const decodeHeic = require('heic-decode') as (o: { buffer: Uint8Array }) => Promise<{ width: number; height: number; data: Uint8ClampedArray }>;
   const img = await decodeHeic({ buffer: new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.length) });
   return { data: new Uint8Array(img.data.buffer, img.data.byteOffset, img.data.length), width: img.width, height: img.height };
+}
+
+/** Lot 12 : type de clé rendu avec le profil dense. */
+export interface TypeCle {
+  kind: 'taillee' | 'ebauche';
+  creux: number;
+  proba: number;
+  source: 'regle' | 'perceptron';
 }
 
 interface StoredImage {
@@ -72,7 +81,7 @@ interface StoredImage {
   sig?: { version: number; s: BlankSignature | null };
   echelle?: { version: number; e: (Echelle & { score: number }) | null };
   /** Lot 9 : profils denses déjà calculés pour la version courante (clé = requête arrondie), 8 au plus. */
-  denseCache?: { version: number; map: Map<string, DenseProfile & { perceptrons?: { creuxFiabilite: number | null } }> };
+  denseCache?: { version: number; map: Map<string, DenseProfile & { perceptrons?: { creuxFiabilite: number | null }; type?: TypeCle }> };
   /** Descripteurs des perceptrons (photo, clé) de la version courante. */
   descr?: { version: number; d: Descripteurs; withKey: boolean };
 }
@@ -586,7 +595,7 @@ export class ImageStoreService {
   }
 
   /** Profil dense : un repère par pas du cran de butée à la pointe, creux et statistiques. */
-  dense(id: string, req: DenseRequest): DenseProfile & { perceptrons?: { creuxFiabilite: number | null } } {
+  dense(id: string, req: DenseRequest): DenseProfile & { perceptrons?: { creuxFiabilite: number | null }; type?: TypeCle } {
     const image = this.get(id);
     // Lot 9 : profil mis en cache par version (le même placement redemandé répond aussitôt).
     const r = (v: number) => Math.round(v * 100) / 100;
@@ -621,7 +630,14 @@ export class ImageStoreService {
     const liste = res.creux.filter((c) => c.features).map((c) => [...c.features!, c.score ?? 0]);
     const mean = liste.length ? liste[0].slice(0, -1).map((_, j) => Math.round((liste.reduce((a, v) => a + v[j], 0) / liste.length) * 1000) / 1000) : undefined;
     perceptrons.remember(id, { creuxListe: liste, ...(mean ? { creux: mean } : {}), ...(lame ? { lame } : {}) });
-    const out = { ...res, perceptrons: { creuxFiabilite: fiab } };
+    // Lot 12 : type de clé rendu avec le profil (signature + perceptron « type/taillee » dès 5 apprentissages).
+    const sig = typeSignature({ creux: res.creux, bladeH: res.bladeHPx ?? 0, removedPercent: res.stats.removedPercent, marches: e?.marches, cranScore: e?.cran?.score ?? null });
+    const pt = perceptrons.updates('type', 'taillee') >= 5 ? perceptrons.predict('type', 'taillee', sig) : null;
+    const regle = typeRule(sig);
+    const proba = Math.round((pt ?? regle) * 1000) / 1000;
+    const type: TypeCle = { kind: proba >= 0.5 ? 'taillee' : 'ebauche', creux: res.creux.length, proba, source: pt === null ? 'regle' : 'perceptron' };
+    perceptrons.remember(id, { type: sig });
+    const out = { ...res, perceptrons: { creuxFiabilite: fiab }, type };
     image.denseCache.map.set(key, out);
     if (image.denseCache.map.size > 8) image.denseCache.map.delete(image.denseCache.map.keys().next().value as string);
     const ms = Math.round(performance.now() - t0);

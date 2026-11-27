@@ -635,3 +635,11 @@ résultat enregistré dans `photos.rendu.echelle`.
   « Position des creux » (décalés vers la tête / la pointe).
 - Affichage : calque fixe (axes, profil dense, butée, guides) gardé en cache et redessiné seulement si la vue ou ces
   données changent ; un rendu sans changement des données dessinées ne redessine rien.
+
+### Outil 12 — type de clé (v2)
+
+Type rendu avec le profil dense (`dense-profile` → `type`), décidé par une signature (`mesure/type-cle.ts`) : creux
+validés (lot 10) et leur score, profondeur max et écart-type rapportés à la lame, surface retirée, dents et creux
+trouvés par l'outil « à cran », score du cran de butée. Règle : taillée à partir de 2 creux validés au score moyen
+≥ 0,45 ; le perceptron `type/taillee` (entrées = signature) décide dès 5 questionnaires « Type réel de la clé ».
+La pastille s'affiche dès le profil reçu ; la route `kind` réutilise la même signature (cleservia).

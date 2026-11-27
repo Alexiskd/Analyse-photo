@@ -326,4 +326,6 @@ export interface DenseProfile {
   creux: Creux[];
   stats: DenseStats;
   message: string;
+  /** Lot 12 : type de clé rendu avec le profil (signature des creux validés et des marches, perceptron « type »). */
+  type?: { kind: 'taillee' | 'ebauche'; creux: number; proba: number; source: 'regle' | 'perceptron' };
 }

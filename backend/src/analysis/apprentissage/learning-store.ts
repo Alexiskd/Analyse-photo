@@ -8,7 +8,8 @@
 import { promises as fs } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { SHADOW_OPTIONS, ShadowOptions } from '../detourage/shadow-cut';
-import { Descripteurs, perceptrons, typeDescriptor } from './perceptrons';
+import { Descripteurs, perceptrons } from './perceptrons';
+import { typeFromStats, typeRule } from '../mesure/type-cle';
 
 export type Verdict = 'ok' | 'ombre' | 'rogne';
 /** Ampleur d'une erreur signalée : multiplie le pas de correction (× 0,5, × 1, × 2). */
@@ -597,12 +598,13 @@ class LearningStore {
    */
   async kind(id: string, k: KindInput, info: Record<string, unknown> = {}) {
     await this.load();
-    // Perceptron « type/taillee » : décide dès 5 questionnaires appris ; avant, la règle des 2 creux.
+    // Lot 12 : signature du type rendue avec le profil dense (creux validés, marches de l'outil à cran) ; à défaut,
+    // signature tirée des statistiques. Perceptron « type/taillee » dès 5 questionnaires appris, sinon la règle.
     const d = await perceptrons.descripteurs(id);
-    const tx = d?.cle ? typeDescriptor(d.cle, k) : null;
-    if (tx) perceptrons.remember(id, { type: tx });
-    const p = tx && perceptrons.updates('type', 'taillee') >= 5 ? perceptrons.predict('type', 'taillee', tx) : null;
-    const kind: KeyKind = p !== null ? (p >= 0.5 ? 'taillee' : 'ebauche') : k.creux >= MIN_CREUX_TAILLEE ? 'taillee' : 'ebauche';
+    const tx = d?.type && d.type.length === 8 ? d.type : typeFromStats(k);
+    if (!d?.type || d.type.length !== 8) perceptrons.remember(id, { type: tx });
+    const p = perceptrons.updates('type', 'taillee') >= 5 ? perceptrons.predict('type', 'taillee', tx) : null;
+    const kind: KeyKind = (p ?? typeRule(tx)) >= 0.5 ? 'taillee' : 'ebauche';
     this.saving = this.saving.then(async () => {
       if (this.pg) {
         // Infos accompagnant la photo (nom, origine scan / import, cotes du profil…) fusionnées dans le rendu.
