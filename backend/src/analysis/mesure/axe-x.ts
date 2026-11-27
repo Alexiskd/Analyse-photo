@@ -31,6 +31,8 @@ export interface AxeX {
   dosOffsetPx: number;
   /** Décalage appris appliqué (px). */
   apprisPx: number;
+  /** Un point de la droite du dos de la lame (px de la photo). */
+  dosPoint: Point;
   features: number[];
 }
 
@@ -92,6 +94,7 @@ export function axeX(seg: Segmentation, componentId: number, butee: Point, tip: 
     teteOffsetPx: r3(tete),
     dosOffsetPx: r3(dos),
     apprisPx: r3(apprisPx),
+    dosPoint: al.point,
     features,
   };
 }

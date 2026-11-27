@@ -21,6 +21,11 @@ export interface DenseRequest {
   mmPerPxY?: number | null;
   /** Sensibilité des creux apprise du questionnaire (× seuil de proéminence ; défaut 1). */
   creuxSensitivity?: number;
+  /**
+   * Lot 9 : position de la droite du dos de la lame le long de Y depuis l'origine (px), si connue (outil 6). Sur la
+   * lame, un pied de repère trouvé SOUS cette droite (ombre, halo) y est ramené : le dos est rectiligne.
+   */
+  dosT?: number | null;
 }
 
 export interface DenseLine {
@@ -128,7 +133,9 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
     // Bas : départ au bord trouvé derrière l'ombre (ou au bas du découpage), puis même fusion de méthodes qu'en haut
     // (découpage / gradient / mi-niveau) : le repère s'arrête exactement à la limite de la clé.
     const t0 = tOf(low) >= 0 && tOf(low) < height ? tOf(low) : Math.max(0, first);
-    const tb = Math.min(height, Math.max(0, fuseEdge(gray, base, n, t0, scale, -1)));
+    let tb = Math.min(height, Math.max(0, fuseEdge(gray, base, n, t0, scale, -1)));
+    // Lot 9 : sur la lame, le pied ne descend pas sous la droite du dos (ombre gardée) ; une encoche AU-DESSUS reste.
+    if (req.dosT !== null && req.dosT !== undefined && x > 0.05 * L && tb < req.dosT - 1.5 / scale) tb = Math.max(0, Math.min(height, req.dosT));
     const bottom: Point = [base[0] + tb * n[0], base[1] + tb * n[1]];
     lines.push({ x: r2(x), base: [r2(bottom[0]), r2(bottom[1])], top: [r2(top[0]), r2(top[1])], heightPx: r2(Math.max(0, height)) });
   }
@@ -162,17 +169,30 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
   const creux: Creux[] = findCreux(sm, useTo, nominal, thr, step, bladeH, req.creuxSensitivity ?? 1).map((c, k) => {
     const line = lines[c.bottom];
     const width = lines[c.end].x - lines[c.start].x + step;
+    // Lot 9 : fond du creux au sous-pixel (sommet de la parabole par les trois hauteurs autour du minimum).
+    const i = c.bottom;
+    let xb = line.x, hb = sm[i];
+    if (i > 0 && i < sm.length - 1) {
+      const a = sm[i - 1], b = sm[i], d = sm[i + 1], den = a - 2 * b + d;
+      if (den > 1e-9) {
+        const off = Math.max(-0.5, Math.min(0.5, (0.5 * (a - d)) / den));
+        xb = line.x + off * step;
+        hb = Math.min(b, b - 0.25 * (a - d) * off);
+      }
+    }
+    const depth = Math.max(c.depth, nominal - hb);
+    const bottomPt: Point = [r2(req.origin[0] + xb * u[0] + hb * n[0]), r2(req.origin[1] + xb * u[1] + hb * n[1])];
     return {
       index: k + 1,
       xStartPx: lines[c.start].x,
-      xBottomPx: line.x,
+      xBottomPx: r2(xb),
       xEndPx: lines[c.end].x,
-      bottom: line.top,
-      depthPx: r2(c.depth),
+      bottom: bottomPt,
+      depthPx: r2(depth),
       widthPx: r2(width),
       areaPx2: r2(c.area),
-      xMm: mmX ? r3(line.x * mmX) : null,
-      depthMm: mmY ? r3(c.depth * mmY) : null,
+      xMm: mmX ? r3(xb * mmX) : null,
+      depthMm: mmY ? r3(depth * mmY) : null,
       widthMm: mmX ? r3(width * mmX) : null,
     };
   });
