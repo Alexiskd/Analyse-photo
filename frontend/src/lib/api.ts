@@ -246,6 +246,16 @@ export interface ScanDepths {
 /** Profondeurs en mm de tous les scans enregistrés dans cleservia (plus récents d'abord). */
 export const scanDepths = (limit = 500) => request<ScanDepths[]>(`/api/learning/profondeurs?limit=${limit}`);
 
+/** Tout ce qui est enregistré en base pour un scan : photo, placement (mesures complètes), questionnaires. */
+export interface ScanDetail {
+  photo: Record<string, unknown> | null;
+  placement: Record<string, unknown> | null;
+  questionnaires: Array<Record<string, unknown>>;
+}
+export const scanDetail = (id: string) => request<ScanDetail>(`/api/learning/scans/${id}`);
+/** Nombre de lignes de chaque table de la base cleservia. */
+export const baseCounts = () => request<Record<string, number>>('/api/learning/base');
+
 /** Derniers scans enregistrés (plus récents d'abord). */
 export const recentScans = (limit = 20) => request<ScanRecord[]>(`/api/learning/photos?limit=${limit}`);
 

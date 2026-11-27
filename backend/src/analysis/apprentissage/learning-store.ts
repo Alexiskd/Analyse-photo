@@ -908,6 +908,47 @@ class LearningStore {
   }
 
   /**
+   * Tout ce qui est enregistré en base pour un scan : ligne « photos » (sans les octets des images, remplacés par leur
+   * taille), ligne « placements » (mesures complètes) et tous les questionnaires « scan_feedback ».
+   */
+  async scanDetail(id: string): Promise<{ photo: Record<string, unknown> | null; placement: Record<string, unknown> | null; questionnaires: Array<Record<string, unknown>> }> {
+    await this.load();
+    if (this.pg) {
+      const [ph, pl, fb] = await Promise.all([
+        this.pg.query(
+          `SELECT id, created_at, width, height, params, rendu, feedback, cle_type, creux,
+                  octet_length(image) AS image_octets, octet_length(original) AS original_octets, length(thumbnail) AS vignette_caracteres
+             FROM photos WHERE id = $1`,
+          [id],
+        ),
+        this.pg.query('SELECT * FROM placements WHERE photo_id = $1', [id]),
+        this.pg.query('SELECT * FROM scan_feedback WHERE photo_id = $1 ORDER BY created_at', [id]),
+      ]);
+      return { photo: ph.rows[0] ?? null, placement: pl.rows[0] ?? null, questionnaires: fb.rows };
+    }
+    const photo = this.file?.photos.find((x) => x.id === id) ?? null;
+    const placement = this.placementsFile.find((x) => x.photoId === id) ?? null;
+    return {
+      photo: photo ? ({ ...photo, thumbnail: photo.thumbnail ? `${String(photo.thumbnail).length} caractères` : null } as Record<string, unknown>) : null,
+      placement: placement as Record<string, unknown> | null,
+      questionnaires: this.forms.filter((f) => f.photoId === id) as unknown as Array<Record<string, unknown>>,
+    };
+  }
+
+  /** Nombre de lignes de chaque table de la base cleservia. */
+  async tableCounts(): Promise<Record<string, number>> {
+    await this.load();
+    if (!this.pg) return { photos: this.file?.photos.length ?? 0, placements: this.placementsFile.length, scan_feedback: this.forms.length };
+    const tables = ['photos', 'placements', 'scan_feedback', 'ponderations', 'perceptrons', 'references_cles', 'reference_profils', 'shadow_model'];
+    const { rows } = await this.pg.query(
+      `SELECT t, (xpath('/row/c/text()', query_to_xml(format('SELECT count(*) AS c FROM %I', t), false, true, '')))[1]::text::int AS n
+         FROM unnest($1::text[]) AS t WHERE to_regclass(t) IS NOT NULL`,
+      [tables],
+    );
+    return Object.fromEntries(rows.map((r) => [String(r.t), Number(r.n)]));
+  }
+
+  /**
    * Scan enregistré dans cleservia dès l'envoi : photo complète (JPEG de la version courante), dimensions et nom.
    * Réécrit à chaque nouvelle version (rotation, alignement, mise à l'échelle).
    */
