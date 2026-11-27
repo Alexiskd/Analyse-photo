@@ -723,3 +723,10 @@ règle (≥ 2 creux validés, profondeur, régularité, étendue) puis le percep
 questionnaires) donnent la probabilité d'un second bord à dent. Le questionnaire « Clé réversible ? » devient « Clé à
 double profil (dents sur les deux bords) ? » (champ `doubleProfil`, l'ancien `reversible` reste accepté) et entraîne ce
 perceptron.
+
+### Nombre de profils
+
+Le profil dense rend `nbProfils` (1 ou 2) et `profils` (`['haut']` ou `['haut', 'bas']`), décidé par l'outil double
+profil. Les repères sont calculés uniquement d'après ce nombre : **1 profil** → creux du haut seulement, repères du côté
+plat (droite du dos) au contour du haut ; **2 profils** → creux des deux bords, pied de chaque repère sur le contour du
+bas (plus de rappel sur la droite du dos), profondeur jusqu'à la dent la plus haute du bord opposé.

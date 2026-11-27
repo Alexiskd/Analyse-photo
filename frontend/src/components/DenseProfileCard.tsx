@@ -13,6 +13,7 @@ export function DenseProfileCard({ dense }: { dense: DenseProfile }) {
     <Box sx={{ p: 1.5, borderBottom: 1, borderColor: 'divider' }}>
       <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1, flexWrap: 'wrap', gap: 0.5 }}>
         <Typography variant="subtitle2">Profil dense</Typography>
+        <Chip size="small" color={dense.nbProfils === 2 ? 'success' : 'default'} label={dense.nbProfils === 2 ? '2 profils (haut + bas)' : '1 profil (haut)'} />
         <Chip size="small" label={`${dense.lines.length} repères`} />
         <Chip size="small" color="secondary" label={`${s.count} creux`} />
       </Stack>

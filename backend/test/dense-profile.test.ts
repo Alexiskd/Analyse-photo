@@ -210,3 +210,22 @@ test('outil double profil : caractéristiques du bas, règle et perceptron', asy
   assert.equal(res.doubleFeatures?.length, DOUBLE_FEATURES.length);
   assert.equal(res.doubleProfil, (res.doubleProba ?? 0) >= 0.5);
 });
+
+test('nombre de profils : 1 (haut) ou 2 (haut et bas), repères calculés d’après lui', () => {
+  const simple = keyPhoto([10, 20, 15, 25, 12]);
+  const s1 = denseProfile(segment(maskOf(simple.rgb, simple.w, simple.h), simple.w, simple.h), rgbToGray(simple.rgb, simple.w, simple.h), { origin: [620, 480], u: [1, 0], n: [0, -1], lengthPx: 800, stepPx: 2 });
+  assert.ok(s1);
+  assert.equal(s1.nbProfils, 1);
+  assert.deepEqual(s1.profils, ['haut']);
+  assert.ok(s1.creux.every((c) => c.profil === 'haut'));
+  assert.match(s1.message, /^1 profil/);
+  const dbl = doublePhoto([10, 20, 15, 25, 12], [14, 22, 18, 9]);
+  const s2 = denseProfile(segment(maskOf(dbl.rgb, dbl.w, dbl.h), dbl.w, dbl.h), rgbToGray(dbl.rgb, dbl.w, dbl.h), { origin: [620, 500], u: [1, 0], n: [0, -1], lengthPx: 800, stepPx: 2, dosT: 20 });
+  assert.ok(s2);
+  assert.equal(s2.nbProfils, 2);
+  assert.deepEqual(s2.profils, ['haut', 'bas']);
+  // 2 profils : le pied des repères suit le contour du bas (creux du bas à x = 820 → bord remonté de ~14 px), pas la droite du dos.
+  const at = (x: number) => s2.lines.reduce((b, l) => (Math.abs(l.x + 620 - x) < Math.abs(b.x + 620 - x) ? l : b));
+  assert.ok(at(820).base[1] < at(790).base[1] - 8, `pied ${at(820).base[1]} / ${at(790).base[1]}`);
+  assert.match(s2.message, /^2 profils/);
+});

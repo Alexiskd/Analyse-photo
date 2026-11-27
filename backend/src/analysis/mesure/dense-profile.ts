@@ -116,6 +116,14 @@ export interface DenseProfile {
   doubleProfil?: boolean;
   /** Noms des deux bords parallèles : [bord des entailles, bord opposé]. */
   bords?: [string, string];
+  /**
+   * Nombre de profils (bords à dent) : 1 = seulement le haut de la lame, 2 = haut et bas. Les repères en dépendent :
+   * 1 profil → repères du côté plat (droite du dos) au contour du haut, creux du haut seulement ;
+   * 2 profils → repères du contour du bas au contour du haut, creux des deux bords mesurés jusqu'au bord opposé.
+   */
+  nbProfils?: 1 | 2;
+  /** Bords à dent retenus, dans l'ordre (haut, puis bas si double profil). */
+  profils?: Array<'haut' | 'bas'>;
   /** Outil « double profil » : caractéristiques du bas et probabilité d'un second bord à dent (0 → 1). */
   doubleFeatures?: number[];
   doubleProba?: number;
@@ -310,10 +318,21 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
   const dP = req.doubleScorer?.(dFeat) ?? null;
   const doubleProba = Math.round((dP === null ? dRule : 0.5 * dRule + 0.5 * dP) * 1000) / 1000;
   const doubleProfil = doubleProba >= 0.5 && lowCands.length >= 1;
+  // Nombre de profils : 1 (haut seulement) ou 2 (haut et bas). Les repères sont calculés uniquement d'après lui.
+  const nbProfils: 1 | 2 = doubleProfil ? 2 : 1;
+  const profils: Array<'haut' | 'bas'> = nbProfils === 2 ? ['haut', 'bas'] : ['haut'];
+  if (nbProfils === 2) {
+    // 2 profils : le pied de chaque repère suit le contour du bas (bord à dent 2), sans rappel sur la droite du dos.
+    lines.forEach((l, i) => {
+      const t = -lowSm[i];
+      l.base = [r2(req.origin[0] + l.x * u[0] + t * n[0]), r2(req.origin[1] + l.x * u[1] + t * n[1])];
+    });
+  }
   // Dent la plus haute de chaque bord (le plus à l'extérieur) : référence de profondeur du bord opposé.
   const topMaxT = Math.max(...sm.slice(0, useTo));
   const lowMinT = -Math.max(...lowSm.slice(0, useTo));
-  const candidates: Creux[] = doubleProfil ? [...build(sm, 1, 'haut', lowMinT), ...build(lowSm, -1, 'bas', topMaxT)] : build(sm, 1, 'haut', null);
+  // Creux cherchés seulement sur les profils retenus : 1 profil → haut (pied sur le dos) ; 2 → haut et bas (bord opposé).
+  const candidates: Creux[] = profils.flatMap((p) => (nbProfils === 1 ? build(sm, 1, 'haut', null) : p === 'haut' ? build(sm, 1, 'haut', lowMinT) : build(lowSm, -1, 'bas', topMaxT)));
   // Lot 10 : contrôle « creux ou pas » ; les candidats écartés sont rendus à part et renumérotés.
   // Seuil 0,25 (rapport des scans : 24 questionnaires sur 41 avec des creux manqués, 2 seulement avec un creux en trop).
   const creux = candidates.filter((c) => (c.score ?? 1) >= 0.25).map((c, k) => ({ ...c, index: k + 1 }));
@@ -349,13 +368,13 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
   const bords: [string, string] = doubleProfil ? ['Bord à dent 1', 'Bord à dent 2'] : ['Côté dent', 'Côté plat'];
   const nHaut = creux.filter((c) => c.profil !== 'bas').length;
   const message = doubleProfil
-    ? `Clé à double profil : ${nHaut} creux sur le bord à dent 1, ${creux.length - nHaut} sur le bord à dent 2 ; profondeur de chaque creux ` +
+    ? `2 profils (clé à double profil) : ${nHaut} creux sur le bord à dent 1, ${creux.length - nHaut} sur le bord à dent 2 ; profondeur de chaque creux ` +
       `mesurée jusqu'à la dent la plus haute du bord opposé, moyenne ${stats.depthMean}${unit === 'mm' ? ' mm' : ' px'}.`
     : creux.length
-    ? `${lines.length} repères du cran de butée à la pointe ; ${creux.length} creux, profondeur moyenne ${stats.depthMean}${u1} ` +
+    ? `1 profil (haut) : ${lines.length} repères du côté plat au contour, du cran de butée à la pointe ; ${creux.length} creux, profondeur moyenne ${stats.depthMean}${u1} ` +
       `(min ${stats.depthMin}, max ${stats.depthMax}, écart-type ${stats.depthStd}), espacement moyen ${stats.spacingMean}${u1}.`
-    : `${lines.length} repères du cran de butée à la pointe ; aucun creux détecté (lame non taillée, ou contour des entailles non visible).`;
-  return { stepPx: step, lines, creux, ecartes, bladeHPx: r2(bladeH), doubleProfil, bords, doubleFeatures: dFeat, doubleProba, doubleSource: dP === null ? 'regle' : 'perceptron', stats, message };
+    : `1 profil (haut) : ${lines.length} repères du cran de butée à la pointe ; aucun creux détecté (lame non taillée, ou contour des entailles non visible).`;
+  return { stepPx: step, lines, creux, ecartes, bladeHPx: r2(bladeH), doubleProfil, nbProfils, profils, bords, doubleFeatures: dFeat, doubleProba, doubleSource: dP === null ? 'regle' : 'perceptron', stats, message };
 }
 
 /**
