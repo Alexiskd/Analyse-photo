@@ -708,9 +708,6 @@ questionnaire `scan_feedback`, champ par champ (objets et listes dépliés).
 
 ### Marque et référence gravées (outil « marquage »)
 
-> Depuis la reconnaissance par le contour (voir « Marque et référence par le contour » plus bas), cette lecture du
-> marquage gravé n'est plus que le dernier recours de l'outil de l'app.
-
 Une fois la clé reconnue, `GET /api/images/:id/marquage` lit le marquage gravé (OCR local tesseract.js, 4 orientations)
 et le compare au petit JSON `GET /api/marquage/donnees` (`identification/marques-references.ts`) : ~80 marques
 (serrures vendues en France, fabricants d'ébauches), 27 équivalences publiées (Silca / JMA / Errebi / Keyline / Ilco…)
@@ -800,28 +797,3 @@ moins entraînée. `GET /api/learning/base` rend la taille de la base et le dét
   4 s) pour les lectures et les calculs sur une photo déjà envoyée, avec un message d'attente.
 - **Affichage** : la visionneuse ne dessine plus rien quand sa zone fait 0 px (erreur `drawImage` / `InvalidStateError`) ;
   une erreur d'affichage imprévue est montrée en clair. L'appel `/analyze` (rapport texte retiré) n'est plus fait.
-
-### Marque et référence par le contour (Google Cloud Vision → Claude → outil de l'app)
-
-`GET /api/images/:id/marquage` reconnaît le fabricant et la référence de la clé par la **forme de l'ébauche**, pas par le
-texte gravé. Trois sources se passent la main (`identification/chaine-contour.ts`) :
-
-1. **Google Cloud Vision** (`cloud-vision.ts`) — la clé détourée sur fond blanc est envoyée à `WEB_DETECTION` (images
-   ressemblantes) ; la marque et la référence sont tirées des noms qui accompagnent ces images. Aucune lecture de texte
-   n'est demandée. Variables : `GOOGLE_VISION_KEY`, `GOOGLE_VISION_LIMITE` (photos par mois, défaut 950 ; Google en offre
-   1000).
-2. **Claude** (`claude-vision.ts`) — reçoit seulement la silhouette pleine de la clé et ses proportions : aucun texte
-   n'est visible. Proposition gardée si sa confiance atteint 50 %. Variables : `ANTHROPIC_API_KEY`, `ANTHROPIC_LIMITE`
-   (défaut 500 photos par mois), `ANTHROPIC_MODEL` (défaut `claude-haiku-5-5`).
-3. **Outil de l'app** — base de contours de cleservia (références déjà enregistrées : signature de forme, proportions,
-   cran, bout), puis lecture locale du marquage gravé en dernier recours. Gratuit, sans limite.
-
-Une source passe la main quand elle n'a pas de clé, que sa limite du mois est atteinte (photo comptée avant l'appel, table
-`usage_externe` : au-delà, le service n'est pas appelé), qu'elle refuse ou qu'elle ne reconnaît pas l'ébauche. Une source
-qui ne donne que la marque laisse les suivantes chercher la référence. La réponse dit la source utilisée (`moteur`), la
-méthode (`contour` ou `texte`), la trace de chaque essai (`essais`) et, si une limite ou une panne a joué, un
-avertissement avec le **lien direct de la console** qui la règle (quotas Google Cloud, console Claude).
-
-`GET /api/marquage/moteur` rend la source en service, les photos envoyées ce mois-ci à chaque service, les limites et les
-liens des consoles ; le rapport des scans l'affiche. Les clés ne sortent jamais du serveur. Avec une clé configurée, la
-photo détourée (Google) ou la silhouette (Claude) de chaque scan est envoyée à ce service.

@@ -315,44 +315,7 @@ export interface Marquage {
   lus: string[];
   confiance: number;
   message: string;
-  /** Source qui a reconnu la marque et la référence : Google Cloud Vision, Claude, ou l'outil de l'app. */
-  moteur?: SourceContour;
-  /** contour : reconnue par la forme de l'ébauche ; texte : lue sur le marquage gravé (dernier recours de l'outil de l'app). */
-  methode?: 'contour' | 'texte';
-  /** Essais faits dans l'ordre (Google, Claude, outil de l'app). */
-  essais?: Array<{ source: SourceContour; etat: 'ok' | 'rien' | 'limite' | 'sans-cle' | 'erreur'; message: string; lien?: string }>;
-  /** Un service externe n'a pas pu servir (limite du mois, clé refusée, panne) : raison lisible. */
-  avertissement?: string;
-  /** Lien direct de la console (Google Cloud ou Claude) qui règle l'avertissement. */
-  lien?: string;
-  /** Une limite mensuelle est atteinte : la source suivante a pris le relais. */
-  limiteAtteinte?: boolean;
 }
-export type SourceContour = 'google' | 'claude' | 'app';
-/** Un service externe de la chaîne de reconnaissance : clé présente ou non, consommation du mois, liens de sa console. */
-export interface ServiceContour {
-  id: 'google' | 'claude';
-  nom: string;
-  /** Une clé est configurée sur le serveur (la clé elle-même n'est jamais rendue). */
-  cle: boolean;
-  photos: number;
-  limite: number;
-  limiteAtteinte: boolean;
-  variable: string;
-  variableLimite: string;
-  /** Modèle utilisé (Claude). */
-  modele?: string;
-  /** Lien direct principal de la console. */
-  console: string;
-  liens: Array<{ label: string; url: string }>;
-}
-/** Chaîne de reconnaissance par le contour : source en service et état de chaque service ce mois-ci. */
-export interface MoteurMarquage {
-  mois: string;
-  actif: SourceContour;
-  services: ServiceContour[];
-}
-export const moteurMarquage = () => request<MoteurMarquage>('/api/marquage/moteur');
 export const marquage = (img: ImageInfo) => request<Marquage>(`/api/images/${img.id}/marquage?v=${img.version}`);
 
 /** Derniers scans enregistrés (plus récents d'abord). */
