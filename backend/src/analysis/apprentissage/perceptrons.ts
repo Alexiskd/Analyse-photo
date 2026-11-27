@@ -21,10 +21,11 @@ import { DOS_FEATURES } from '../mesure/axe-x';
 import { REF_FEATURES } from '../references/reference-model';
 import { CREUX_FEATURES, LAME_FEATURES } from '../mesure/creux-check';
 import { TYPE_SIG_FEATURES } from '../mesure/type-cle';
+import { DOUBLE_FEATURES } from '../mesure/double-profil';
 import { OutilProfondeur, PROFONDEUR_OUTILS, SOUS_OUTILS } from '../mesure/sous-outils';
 
 export type Role = 'classe' | 'regression';
-export type Entree = 'photo' | 'cle' | 'type' | 'marche' | 'bout' | 'dos' | 'ref' | 'creux' | 'lame' | `po-${OutilProfondeur}`;
+export type Entree = 'photo' | 'cle' | 'type' | 'marche' | 'bout' | 'dos' | 'ref' | 'creux' | 'lame' | 'double' | `po-${OutilProfondeur}`;
 
 export interface PerceptronDef {
   outil: string;
@@ -49,8 +50,8 @@ export const TYPE_FEATURES = TYPE_SIG_FEATURES;
 
 const PO_N = Object.fromEntries(PROFONDEUR_OUTILS.map((o) => [`po-${o}`, 10])) as Record<`po-${OutilProfondeur}`, number>;
 const PO_LABELS = Object.fromEntries(PROFONDEUR_OUTILS.map((o) => [`po-${o}`, SOUS_OUTILS[o]])) as Record<`po-${OutilProfondeur}`, string[]>;
-const N: Record<Entree, number> = { ...PO_N, photo: PHOTO_FEATURES.length, cle: CLE_FEATURES.length, type: TYPE_FEATURES.length, marche: MARCHE_FEATURES.length, bout: BOUT_FEATURES.length, dos: DOS_FEATURES.length, ref: REF_FEATURES.length, creux: CREUX_FEATURES.length, lame: LAME_FEATURES.length };
-const LABELS: Record<Entree, string[]> = { ...PO_LABELS, photo: PHOTO_FEATURES, cle: CLE_FEATURES, type: TYPE_FEATURES, marche: MARCHE_FEATURES, bout: BOUT_FEATURES, dos: DOS_FEATURES, ref: [...REF_FEATURES], creux: CREUX_FEATURES, lame: LAME_FEATURES };
+const N: Record<Entree, number> = { ...PO_N, photo: PHOTO_FEATURES.length, cle: CLE_FEATURES.length, type: TYPE_FEATURES.length, marche: MARCHE_FEATURES.length, bout: BOUT_FEATURES.length, dos: DOS_FEATURES.length, ref: REF_FEATURES.length, creux: CREUX_FEATURES.length, lame: LAME_FEATURES.length, double: DOUBLE_FEATURES.length };
+const LABELS: Record<Entree, string[]> = { ...PO_LABELS, photo: PHOTO_FEATURES, cle: CLE_FEATURES, type: TYPE_FEATURES, marche: MARCHE_FEATURES, bout: BOUT_FEATURES, dos: DOS_FEATURES, ref: [...REF_FEATURES], creux: CREUX_FEATURES, lame: LAME_FEATURES, double: DOUBLE_FEATURES };
 
 /** Un ou deux perceptrons par outil. */
 export const OUTILS: PerceptronDef[] = [
@@ -66,6 +67,7 @@ export const OUTILS: PerceptronDef[] = [
   { outil: 'creux', nom: 'sensibilite', role: 'regression', entree: 'lame', min: -0.7, max: 0.7, lr: 0.4, description: 'Log du facteur de sensibilité des creux (> 0 : moins de creux, < 0 : plus de creux).' },
   { outil: 'creux', nom: 'fiabilite', role: 'classe', entree: 'creux', lr: 0.3, description: 'Lot 10 : probabilité qu’un creux trouvé soit un vrai creux de taille (jugé creux par creux).' },
   { outil: 'type', nom: 'taillee', role: 'classe', entree: 'type', lr: 0.3, description: 'Lot 12 : probabilité que la clé soit taillée, d’après la signature (creux validés, profondeurs, marches de l’outil à cran) ; décide après 5 questionnaires.' },
+  { outil: 'double', nom: 'presence', role: 'classe', entree: 'double', lr: 0.4, description: 'Outil « double profil » : probabilité d’un second bord à dent (même détection qu’en haut, appliquée au bas de la lame) ; décide avec la règle dès 3 questionnaires.' },
   { outil: 'reperes', nom: 'accroche', role: 'classe', entree: 'cle', lr: 0.3, description: 'Probabilité que l’accrochage des repères au contour soit juste.' },
   { outil: 'orientation', nom: 'miroir', role: 'classe', entree: 'cle', lr: 0.3, description: 'Probabilité que la clé soit affichée en miroir (tête à droite) : l’affichage est inversé.' },
   { outil: 'orientation', nom: 'retournee', role: 'classe', entree: 'cle', lr: 0.3, description: 'Probabilité que la clé soit affichée retournée (dents en bas) : l’affichage est retourné.' },
@@ -114,6 +116,8 @@ export interface Descripteurs {
   creux?: number[];
   creuxListe?: number[][];
   lame?: number[];
+  /** Outil « double profil » : caractéristiques du bas de la lame. */
+  double?: number[];
   /** Calibrage de la profondeur : mesures des 11 outils « photo » et, par creux, outils 10 / 11 + profondeur mesurée. */
   po?: { photo: Record<string, number[]>; creux: Array<{ creux: number[]; reperes: number[]; mesureMm: number | null }> };
 }

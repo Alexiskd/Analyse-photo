@@ -192,3 +192,21 @@ test('profil dense : clé simple → côté dent / côté plat', () => {
   assert.deepEqual(res.bords, ['Côté dent', 'Côté plat']);
   assert.ok(res.creux.every((c) => c.profil === 'haut'));
 });
+
+test('outil double profil : caractéristiques du bas, règle et perceptron', async () => {
+  const { doubleFeatures, doubleRule, DOUBLE_FEATURES } = await import('../src/analysis/mesure/double-profil');
+  const haut = [1, 2, 3, 4, 5].map((k) => ({ xBottomPx: k * 120, depthPx: 15, score: 0.8 }));
+  const bas = [1, 2, 3, 4].map((k) => ({ xBottomPx: 60 + k * 120, depthPx: 18, score: 0.7 }));
+  const f = doubleFeatures(haut, bas, 100, 800);
+  assert.equal(f.length, DOUBLE_FEATURES.length);
+  assert.ok(doubleRule(f) >= 0.7, `double : ${doubleRule(f)}`);
+  assert.ok(doubleRule(doubleFeatures(haut, [], 100, 800)) < 0.1);
+  // Perceptron appris « non » : la décision suit la moyenne règle / perceptron.
+  const { rgb, w, h } = doublePhoto([10, 20, 15, 25, 12], [14, 22, 18, 9]);
+  const seg = segment(maskOf(rgb, w, h), w, h);
+  const res = denseProfile(seg, rgbToGray(rgb, w, h), { origin: [620, 500], u: [1, 0], n: [0, -1], lengthPx: 800, stepPx: 2, doubleScorer: () => 0 });
+  assert.ok(res);
+  assert.equal(res.doubleSource, 'perceptron');
+  assert.equal(res.doubleFeatures?.length, DOUBLE_FEATURES.length);
+  assert.equal(res.doubleProfil, (res.doubleProba ?? 0) >= 0.5);
+});

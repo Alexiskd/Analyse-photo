@@ -714,3 +714,12 @@ et le compare au petit JSON `GET /api/marquage/donnees` (`identification/marques
 et les 85 ébauches plates du catalogue. La lecture est ajustée : confusions O/0, I/1/L, S/5, B/8, Z/2, G/6, une lettre
 près, mots coupés recollés. Résultat (marque, référence, serrure, équivalents) affiché dans l'en-tête et dans
 « Échelle clé », et noté dans cleservia.
+
+### Outil « double profil »
+
+`mesure/double-profil.ts` applique au **bas** de la lame la même détection que sur le haut (profil dense lissé,
+creux par proéminence, contrôle « creux ou pas ») et résume le résultat en 8 caractéristiques (`DOUBLE_FEATURES`). Une
+règle (≥ 2 creux validés, profondeur, régularité, étendue) puis le perceptron cleservia **« double/presence »** (dès 3
+questionnaires) donnent la probabilité d'un second bord à dent. Le questionnaire « Clé réversible ? » devient « Clé à
+double profil (dents sur les deux bords) ? » (champ `doubleProfil`, l'ancien `reversible` reste accepté) et entraîne ce
+perceptron.

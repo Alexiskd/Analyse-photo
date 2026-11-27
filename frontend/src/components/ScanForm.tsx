@@ -17,7 +17,8 @@ export interface ScanAnswers {
   creuxReel?: number | null;
   creuxDetectes?: number | null;
   marque?: string;
-  reversible?: 'oui' | 'non';
+  /** Clé à double profil : deux bords à dent (anciennement « clé réversible »). */
+  doubleProfil?: 'oui' | 'non';
   detourage?: 'ok' | 'fond' | 'rogne' | 'flou';
   detourageZones?: string[];
   ombre?: 'ok' | 'ombre' | 'rogne' | 'sans';
@@ -56,7 +57,7 @@ export interface ScanAnswers {
 
 interface Props {
   /** Ce que l'app a trouvé (pré-remplit le type et le nombre de creux). */
-  detected: { kind: 'taillee' | 'ebauche'; creux: number; profondeurs?: Array<number | null> };
+  detected: { kind: 'taillee' | 'ebauche'; creux: number; profondeurs?: Array<number | null>; /** Outil « double profil » : second bord à dent détecté ? */ double?: boolean };
   onSubmit: (a: ScanAnswers) => Promise<void> | void;
   onClose: () => void;
   /** Smartphone : panneau dans la page, SOUS le rendu (qui reste visible et se recentre) ; ordinateur : panneau à droite. */
@@ -255,8 +256,9 @@ export function ScanForm({ detected, onSubmit, onClose, mobile, onLayout, refere
                 <span className="text-xs text-slate-500">détectés : {detected.creux}</span>
               </div>
             </Q>
-            <Q n={3} title="Clé réversible (dents des deux côtés) ?">
-              <Choices value={a.reversible} options={[['non', 'Non'], ['oui', 'Oui']]} onChange={set('reversible')} />
+            <Q n={3} title="Clé à double profil (dents sur les deux bords) ?">
+              <Choices value={a.doubleProfil} options={[['non', 'Non'], ['oui', 'Oui']]} onChange={set('doubleProfil')} />
+              {detected.double !== undefined && <span className="text-xs text-slate-500">détecté : {detected.double ? 'double profil' : 'un seul bord à dent'}</span>}
             </Q>
             <Q n={4} title="Référence de la clé" hint="Facultatif : touchez la référence proposée si c’est la bonne (ses cotes et son nombre de creux sont repris de la base).">
               {!!references?.matches.length && (
