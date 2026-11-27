@@ -71,7 +71,20 @@ export const keyFrame = (img: ImageInfo) => request<KeyFrame>(`/api/images/${img
 
 /** Étape 3 en un seul appel : repère de la clé + cran de butée / pointe automatiques (null si introuvables). */
 export const placementInit = (img: ImageInfo) =>
-  request<{ frame: KeyFrame; ends: Awaited<ReturnType<typeof autoKeyEnds>> | null; detourageMs: Record<string, number> | null }>(`/api/images/${img.id}/placement?v=${img.version}`);
+  request<{
+    frame: KeyFrame;
+    ends: Awaited<ReturnType<typeof autoKeyEnds>> | null;
+    /** Orientation d'affichage (dos de la lame horizontal, pointe à droite, dents en haut), perceptrons appliqués. */
+    affichage: {
+      angle: number;
+      flip: boolean;
+      miroir: boolean;
+      retournee: boolean;
+      correctionRad: number;
+      alignement: { correctionDeg: number; residuPx: number; points: number } | null;
+    } | null;
+    detourageMs: Record<string, number> | null;
+  }>(`/api/images/${img.id}/placement?v=${img.version}`);
 
 /** Ébauche de la clé : dimensions, contour, repère. Sans mmPerPx, le serveur cherche la pièce de 2 €. */
 export const blank = (img: ImageInfo, mmPerPx?: number | null) =>

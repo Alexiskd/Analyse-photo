@@ -533,6 +533,7 @@ enregistrés dans `photos.descripteurs`. Un perceptron jamais entraîné est neu
 | repères | `accroche` | fiabilité de l'accrochage au contour |
 | photo | `nettete`, `eclairage` | qualité de la photo |
 | orientation | `miroir`, `retournee` | affichage inversé / retourné (questionnaire « Orientation ») |
+| alignement | `correction`, `fiabilite` | rotation fine sur le dos de la lame (questionnaire « Orientation ») |
 | axe X | `decalage`, `fiabilite` | axe X décalé le long de Y (questionnaire « Axe X ») |
 | échelle | `correction`, `fiabilite` | facteur de l'échelle mm de la référence (questionnaire « Échelle en mm ») |
 
@@ -554,3 +555,11 @@ détourage sont enregistrés dans `scan_feedback.reponses` pour les prochains r�
 - Masque d'affichage : seule la clé est gardée (autres objets retirés), bord adouci sur 1 px, PNG compressé vite.
 - Le navigateur compose la clé détourée sur l'aperçu pendant le placement ; durées (ms) affichées et enregistrées
   dans cleservia (`photos.rendu.detourage` : durées, surface de la clé, objets retirés, ombre).
+
+### Outil 3 — orientation (v2)
+
+Droite ajustée sur le dos de la lame (bas de la clé, du cran de butée + 8 % à la pointe − 6 %, moindres carrés
+robustes) : lame horizontale, pointe à droite, dents en haut (`mesure/bottom-align.ts`, calculé dans
+`GET /api/images/:id/placement` → `affichage`). Perceptrons appliqués : `orientation/miroir`, `orientation/retournee`,
+`alignement/correction` (rotation fine), `alignement/fiabilite` ; questionnaire : « pointe trop haute / trop basse »
++ inclinaison. Orientation enregistrée dans cleservia (`photos.rendu.orientation`).

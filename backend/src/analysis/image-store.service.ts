@@ -14,6 +14,7 @@ import { removeBackgroundDetailed, rotateMask } from './detourage/background-rem
 import { learning } from './apprentissage/learning-store';
 import { Descripteurs, cleDescriptor, perceptrons, photoDescriptor } from './apprentissage/perceptrons';
 import { displayAlpha } from './detourage/display-mask';
+import { BottomAlign, bottomAlign, displayPlacement } from './mesure/bottom-align';
 import { GlobalStats } from './analysis.logic';
 import { ImageInfo, Point } from './analysis.types';
 
@@ -423,6 +424,55 @@ export class ImageStoreService {
     image.descr = { version: image.version, d, withKey: !!cle };
     if (cle) perceptrons.remember(id, { photo, cle });
     return d;
+  }
+
+  /**
+   * Outil 3 — orientation d'affichage : dos de la lame (droite ajustée sur le bas de la clé, entre le cran de butée et
+   * la pointe) horizontal, pointe à DROITE, dents en HAUT. Perceptrons appliqués : « orientation/miroir » (pointe du
+   * mauvais côté), « orientation/retournee » (dents du mauvais côté), « alignement/correction » (rotation fine).
+   * Résultat enregistré dans cleservia (rendu.orientation).
+   */
+  orientation(id: string, ends: KeyEnds | null) {
+    const seg = this.segmentation(id);
+    const f = keyFrame(seg);
+    if (!f) return null;
+    const cle = this.descriptors(id).cle;
+    // Portion de la lame : du cran de butée (+ 8 %) à la pointe (− 6 %), sinon 40 % → 90 % de la longueur.
+    let from: number | undefined, to: number | undefined;
+    let tipSign = 1;
+    if (ends) {
+      const xOf = (p: Point) => (p[0] - f.origin[0]) * f.u[0] + (p[1] - f.origin[1]) * f.u[1];
+      const xb = xOf(ends.butee), xt = xOf(ends.tip);
+      if (xt < xb) tipSign = -1;
+      const lo = Math.min(xb, xt), hi = Math.max(xb, xt), L = hi - lo;
+      if (L > 30) {
+        from = lo + 0.08 * L;
+        to = hi - 0.06 * L;
+      }
+    }
+    const al: BottomAlign | null = bottomAlign(seg, f, from, to);
+    let u: Point = al?.u ?? f.u, n: Point = al?.n ?? f.n;
+    // La pointe (moteur key-ends) décide du sens de X.
+    if (tipSign < 0) u = [-u[0], -u[1]];
+    const p = (outil: string, nom: string) => (cle && perceptrons.updates(outil, nom) ? perceptrons.predict(outil, nom, cle) : null);
+    const pm = p('orientation', 'miroir'), pr = p('orientation', 'retournee'), pc = p('alignement', 'correction');
+    const miroir = (pm ?? 0) > 0.5, retournee = (pr ?? 0) > 0.5;
+    if (miroir) u = [-u[0], -u[1]];
+    if (retournee) n = [-n[0], -n[1]];
+    const base = displayPlacement(u, n);
+    const angle = base.angle + (pc ?? 0);
+    const res = {
+      angle,
+      flip: base.flip,
+      miroir,
+      retournee,
+      correctionRad: pc ?? 0,
+      alignement: al ? { correctionDeg: al.correctionDeg, residuPx: al.residuPx, points: al.points } : null,
+    };
+    void learning.annotate(id, {
+      orientation: { angleDeg: Math.round((angle * 180) / Math.PI * 100) / 100, flip: base.flip, miroir, retournee, correctionRad: res.correctionRad, alignement: res.alignement },
+    });
+    return res;
   }
 
   /**
