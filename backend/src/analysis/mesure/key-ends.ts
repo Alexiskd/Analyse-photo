@@ -13,7 +13,8 @@
  */
 import { Point } from '../analysis.types';
 import { ScaleEnds, scaleFromEnds } from './scale-ends';
-import { Segmentation, keyFrame } from './segmentation';
+import { KeyFrame, Segmentation, keyFrame } from './segmentation';
+import { Marche, MarcheKind, bestCran, marches } from './cran';
 
 export interface KeyEnds {
   /** Axes X,Y du cran de butée à la pointe (comme après deux appuis manuels). */
@@ -25,6 +26,17 @@ export interface KeyEnds {
   shoulderFound: boolean;
   /** Confiance 0 → 1 (netteté de l'épaulement). */
   confidence: number;
+  /** Outil « à cran » : caractéristiques et score de la marche retenue comme cran de butée (null : estimation). */
+  cran?: { features: number[]; score: number } | null;
+  /** Marches du profil du haut classées (cran / dent / creux), position en fraction de la longueur. */
+  marches?: Array<{ pos: number; kind: MarcheKind; score: number }>;
+}
+
+export interface KeyEndsOptions {
+  /** Repère de la clé à utiliser (ex. axe aligné sur le dos de la lame) ; sinon keyFrame(seg). */
+  frame?: KeyFrame;
+  /** Perceptron « cran/est-cran » : probabilité qu'une marche soit le cran de butée (null s'il n'a rien appris). */
+  scorer?: (features: number[]) => number | null;
 }
 
 const percentile = (v: number[], p: number) => {
@@ -32,8 +44,8 @@ const percentile = (v: number[], p: number) => {
   return s.length ? s[Math.min(s.length - 1, Math.max(0, Math.round((s.length - 1) * p)))] : NaN;
 };
 
-export function autoKeyEnds(seg: Segmentation): KeyEnds | null {
-  const f = keyFrame(seg);
+export function autoKeyEnds(seg: Segmentation, opts: KeyEndsOptions = {}): KeyEnds | null {
+  const f = opts.frame ?? keyFrame(seg);
   if (!f) return null;
   const { width: w, height: h, labels, scale } = seg;
   const [ux, uy] = f.u;
@@ -94,14 +106,37 @@ export function autoKeyEnds(seg: Segmentation): KeyEnds | null {
       }
     }
   }
+  // Outil « à cran » : chaque marche du profil du haut est classée cran / dent / creux. La marche « cran » au meilleur
+  // score remplace l'épaulement de la règle quand elle est nettement meilleure (ou quand la règle n'a rien trouvé).
+  const list: Marche[] = Number.isFinite(top) ? marches(hi, lo, nb, top, H, opts.scorer) : [];
+  const best = bestCran(list);
+  const win = Math.max(3, Math.round(0.05 * nb));
+  const atRule = shoulder > 0 ? list.find((m) => Math.abs(m.k - shoulder) <= win) ?? null : null;
+  let chosen: Marche | null = atRule;
+  if (best && (!atRule || best.score > atRule.score + 0.1)) {
+    chosen = best;
+    shoulder = best.k;
+    const headTop = Math.max(...Array.from(hi.subarray(Math.max(0, best.k - win), best.k)).filter(Number.isFinite));
+    rise = Number.isFinite(headTop) ? (headTop - top) / H : rise;
+  }
   const shoulderFound = shoulder > 0.05 * nb && shoulder < 0.7 * nb;
   const sButee = shoulderFound ? sMin + shoulder : sMin + L / 3;
   const butee = toImg(sButee, Number.isFinite(top) ? top : 0);
 
   const ends = scaleFromEnds(seg, butee, tip, null, 'butee');
   if (!ends) return null;
-  const confidence = shoulderFound ? Math.round(Math.min(1, 0.5 + rise) * 100) / 100 : 0.3;
-  return { ends, butee, tip, shoulderFound, confidence };
+  const base = shoulderFound ? Math.min(1, 0.5 + rise) : 0.3;
+  // Confiance : moyenne de la netteté de l'épaulement et du score « cran » de la marche retenue.
+  const confidence = Math.round((chosen && shoulderFound ? (base + chosen.score) / 2 : base) * 100) / 100;
+  return {
+    ends,
+    butee,
+    tip,
+    shoulderFound,
+    confidence,
+    cran: chosen && shoulderFound ? { features: chosen.features, score: chosen.score } : null,
+    marches: list.map((m) => ({ pos: Math.round((m.k / nb) * 1000) / 1000, kind: m.kind, score: m.score })),
+  };
 }
 
 /**

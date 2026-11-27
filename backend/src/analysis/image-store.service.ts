@@ -59,6 +59,8 @@ interface StoredImage {
   /** Masque de travail de la gomme (version courante) et durées du détourage (ms). */
   work?: { mask: Uint8Array; width: number; height: number; scale: number };
   detourageMs?: Record<string, number>;
+  /** Cran de butée et pointe affinés (repère aligné sur le dos de la lame) de la version courante. */
+  ends?: { version: number; res: KeyEnds | null };
   /** Descripteurs des perceptrons (photo, clé) de la version courante. */
   descr?: { version: number; d: Descripteurs; withKey: boolean };
 }
@@ -406,7 +408,7 @@ export class ImageStoreService {
       const f = keyFrame(seg);
       if (f) {
         const comp = seg.components.find((c) => c.id === f.componentId);
-        const confidence = autoKeyEnds(seg)?.confidence ?? 0;
+        const confidence = this.endsOf(image)?.confidence ?? 0;
         cle = cleDescriptor(photo, {
           lengthPx: f.lengthPx,
           widthPx: f.yMax - f.yMin,
@@ -501,11 +503,51 @@ export class ImageStoreService {
    * de la butée (questionnaires + « butee/decalage »), décalage de la pointe (« pointe/decalage »), confiance pondérée
    * par « butee/fiabilite », fiabilité de la pointe (« pointe/fiabilite »).
    */
+  /**
+   * Outil 4 — cran de butée et pointe, avec le modèle et l'orientation :
+   * 1) premier placement (outil « à cran » + perceptron « cran/est-cran ») sur le repère de la clé ;
+   * 2) droite du dos de la lame entre ce cran et la pointe (outil 3) ;
+   * 3) cran recherché à nouveau dans le repère aligné sur cette droite (profil du haut mesuré perpendiculairement
+   *    à la vraie lame : marches plus nettes, cran mieux placé), qui sert ensuite à l'orientation.
+   * Calculé une fois par version de la photo ; caractéristiques de la marche retenue mémorisées pour l'apprentissage.
+   */
+  private endsOf(image: StoredImage): KeyEnds | null {
+    if (image.ends?.version === image.version) return image.ends.res;
+    const seg = this.segmentation(image.id);
+    const f = keyFrame(seg);
+    const scorer = (x: number[]) => (perceptrons.updates('cran', 'est-cran') ? perceptrons.predict('cran', 'est-cran', x) : null);
+    let res = f ? autoKeyEnds(seg, { frame: f, scorer }) : null;
+    let affine = false;
+    if (f && res) {
+      const xOf = (p: Point) => (p[0] - f.origin[0]) * f.u[0] + (p[1] - f.origin[1]) * f.u[1];
+      const xb = xOf(res.butee), xt = xOf(res.tip), L = Math.abs(xt - xb);
+      const al = L > 30 ? bottomAlign(seg, f, Math.min(xb, xt) + 0.08 * L, Math.max(xb, xt) - 0.06 * L) : null;
+      if (al) {
+        const again = autoKeyEnds(seg, { frame: { ...f, u: al.u, n: al.n }, scorer });
+        if (again) {
+          res = again;
+          affine = true;
+        }
+      }
+    }
+    image.ends = { version: image.version, res };
+    if (res?.cran) perceptrons.remember(image.id, { marche: res.cran.features });
+    if (res) {
+      const count = (k: string) => (res!.marches ?? []).filter((m) => m.kind === k).length;
+      void learning.annotate(image.id, {
+        butee: { score: res.cran?.score ?? null, confiance: res.confidence, epaulement: res.shoulderFound, alignee: affine, crans: count('cran'), dents: count('dent'), creux: count('creux') },
+      });
+    }
+    return res;
+  }
+
   autoEnds(id: string): KeyEnds & {
     perceptrons?: { buteeFiabilite: number | null; pointeFiabilite: number | null; miroir: number | null; retournee: number | null; echelle: number | null };
   } {
-    const res = autoKeyEnds(this.segmentation(id));
-    if (!res) throw new UnprocessableEntityException('Cran de butée et pointe introuvables : aucune clé détectée sur la photo.');
+    const found = this.endsOf(this.get(id));
+    if (!found) throw new UnprocessableEntityException('Cran de butée et pointe introuvables : aucune clé détectée sur la photo.');
+    // Copie : les décalages appris ne modifient pas le résultat mis en cache.
+    const res: KeyEnds = { ...found, butee: [...found.butee] as Point, tip: [...found.tip] as Point };
     const cle = this.descriptors(id).cle;
     const dx = res.tip[0] - res.butee[0], dy = res.tip[1] - res.butee[1];
     // Décalage du cran de butée appris des questionnaires (« trop vers la tête / la pointe ») : glissé le long de la clé.

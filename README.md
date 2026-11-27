@@ -563,3 +563,11 @@ robustes) : lame horizontale, pointe à droite, dents en haut (`mesure/bottom-al
 `GET /api/images/:id/placement` → `affichage`). Perceptrons appliqués : `orientation/miroir`, `orientation/retournee`,
 `alignement/correction` (rotation fine), `alignement/fiabilite` ; questionnaire : « pointe trop haute / trop basse »
 + inclinaison. Orientation enregistrée dans cleservia (`photos.rendu.orientation`).
+
+### Outil 4 — cran de butée (v2) et outil interne « à cran »
+
+`mesure/cran.ts` classe chaque marche du profil du haut de la clé en **cran / dent / creux** (montée, tenue côté tête,
+niveau de la lame côté pointe, raideur, débord sous la lame, position) ; score = règle fixe, mélangée au perceptron
+`cran/est-cran` dès qu'il a appris (réponse « Repère 0 · Butée » du questionnaire). Le cran est cherché deux fois :
+sur le repère de la clé, puis sur le repère aligné sur le dos de la lame (outil 3), qui sert ensuite à l'orientation.
+Score, confiance et nombre de crans / dents / creux enregistrés dans cleservia (`photos.rendu.butee`).
