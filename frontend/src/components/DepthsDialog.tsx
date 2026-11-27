@@ -30,6 +30,7 @@ export function DepthsDialog({ onClose }: { onClose: () => void }) {
   const [loading, setLoading] = useState(false);
   const [all, setAll] = useState(true);
   const [counts, setCounts] = useState<api.BaseInfo | null>(null);
+  const [moteur, setMoteur] = useState<api.MoteurMarquage | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [details, setDetails] = useState<Record<string, api.ScanDetail | string>>({});
   /** Détail complet d'un scan (photo, placement, questionnaires), chargé à la première ouverture. */
@@ -49,6 +50,7 @@ export function DepthsDialog({ onClose }: { onClose: () => void }) {
       .scanDepths(2000)
       .then(setRows)
       .then(() => api.baseCounts().then(setCounts).catch(() => setCounts(null)))
+      .then(() => api.moteurMarquage().then(setMoteur).catch(() => setMoteur(null)))
       .catch((e: Error) => setError(e.message))
       .finally(() => setLoading(false));
   };
@@ -60,6 +62,7 @@ export function DepthsDialog({ onClose }: { onClose: () => void }) {
   const nBlank = rows?.filter((r) => r.cleType === 'ebauche').length ?? 0;
   const nDouble = rows?.filter((r) => r.nbProfils === 2).length ?? 0;
   const st = counts?.stockage;
+  const lienBtn = 'rounded-full bg-white px-3 py-1 text-[11px] font-semibold text-slate-800 no-underline ring-1 ring-slate-300 hover:bg-slate-100';
 
   return (
     <Dialog open onClose={onClose} fullScreen={mobile} fullWidth maxWidth="md">
@@ -97,6 +100,73 @@ export function DepthsDialog({ onClose }: { onClose: () => void }) {
                 {TABLES[t] ?? t} : <b className="text-slate-900">{n}</b>
               </span>
             ))}
+          </div>
+        )}
+        {moteur && (
+          // Reconnaissance par le contour : chaîne Google → Claude → outil de l'app, consommation du mois, liens des consoles.
+          <div className="mb-3 rounded-2xl bg-white p-3 text-xs text-slate-600 shadow-sm ring-1 ring-slate-200">
+            <div className="mb-1 flex flex-wrap items-center gap-2">
+              <b className="text-slate-900">Marque et référence par le contour</b>
+              <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
+                En service : {moteur.actif === 'app' ? 'outil de l’app' : moteur.services.find((s) => s.id === moteur.actif)?.nom}
+              </span>
+            </div>
+            <p className="m-0 mb-2">
+              L’ébauche est reconnue par sa forme, pas par le texte gravé. Chaque source passe la main à la suivante quand sa limite du mois est atteinte, sans rien facturer au-delà.
+            </p>
+            <ol className="m-0 list-none space-y-2 p-0">
+              {moteur.services.map((s, i) => (
+                <li key={s.id} className="rounded-xl bg-slate-50 p-2.5 ring-1 ring-slate-200">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="grid h-5 w-5 place-items-center rounded-full bg-[#1f3a5f] text-[11px] font-bold text-white">{i + 1}</span>
+                    <b className="text-slate-900">{s.nom}</b>
+                    <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${!s.cle ? 'bg-slate-200 text-slate-700' : s.limiteAtteinte ? 'bg-amber-100 text-amber-900' : 'bg-emerald-100 text-emerald-800'}`}>
+                      {!s.cle ? 'Pas de clé' : s.limiteAtteinte ? 'Limite atteinte' : 'Actif'}
+                    </span>
+                    {s.cle && (
+                      <span>
+                        {s.photos} / {s.limite} photos ce mois-ci
+                      </span>
+                    )}
+                    <a href={s.console} target="_blank" rel="noreferrer" className="ml-auto rounded-full bg-[#1f3a5f] px-3 py-1 text-[11px] font-semibold text-white no-underline hover:bg-sky-900">
+                      {s.id === 'google' ? 'Google Cloud Console' : 'Console Claude'}
+                    </a>
+                  </div>
+                  {s.cle && (
+                    <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-200">
+                      <div className={`h-full rounded-full ${s.limiteAtteinte ? 'bg-amber-500' : 'bg-emerald-600'}`} style={{ width: `${Math.min(100, Math.round((s.photos / (s.limite || 1)) * 100))}%` }} />
+                    </div>
+                  )}
+                  <p className="m-0 mt-1.5">
+                    {s.id === 'google' ? 'Cherche les images qui ressemblent à la clé détourée.' : `Identifie la silhouette seule (modèle ${s.modele}).`}{' '}
+                    {s.cle ? (
+                      <>
+                        Limite réglable par la variable <code>{s.variableLimite}</code>.
+                      </>
+                    ) : (
+                      <>
+                        Pour l’activer, ajoutez la clé sur Render dans la variable <code>{s.variable}</code>.
+                      </>
+                    )}
+                  </p>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {s.liens.map((l) => (
+                      <a key={l.url + l.label} href={l.url} target="_blank" rel="noreferrer" className={lienBtn}>
+                        {l.label}
+                      </a>
+                    ))}
+                  </div>
+                </li>
+              ))}
+              <li className="rounded-xl bg-slate-50 p-2.5 ring-1 ring-slate-200">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="grid h-5 w-5 place-items-center rounded-full bg-[#1f3a5f] text-[11px] font-bold text-white">{moteur.services.length + 1}</span>
+                  <b className="text-slate-900">Outil de l’app</b>
+                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">Toujours disponible</span>
+                </div>
+                <p className="m-0 mt-1.5">Compare le contour aux références déjà enregistrées dans cleservia, puis lit le marquage gravé en dernier recours. Gratuit, sans limite.</p>
+              </li>
+            </ol>
           </div>
         )}
         {counts?.tailleMo !== undefined && (

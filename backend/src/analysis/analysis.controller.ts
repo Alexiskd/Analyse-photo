@@ -22,7 +22,12 @@ import type { Response } from 'express';
 const imageCache = (res: Response, _v?: string) => res.setHeader('Cache-Control', 'no-store');
 import { ImageStoreService } from './image-store.service';
 import { readFace } from './identification/ocr';
-import { MarquageResult, reconnaitreMarquage } from './identification/marquage';
+import { VISION_LIENS, lireVision, visionKey, visionLimite } from './identification/cloud-vision';
+import { CLAUDE_LIENS, claudeKey, claudeLimite, claudeModele, lireClaude } from './identification/claude-vision';
+import { contourImages } from './identification/contour';
+import { reconnaitreParContour } from './identification/chaine-contour';
+import { moisUsage } from './identification/service-externe';
+import { MarquageResult } from './identification/marquage';
 import { MARQUAGE_DONNEES } from './identification/marques-references';
 
 /** Marquage déjà lu, par photo et version. */
@@ -136,9 +141,11 @@ export class AnalysisController {
   }
 
   /**
-   * Marque et référence gravées sur la clé : lecture OCR locale de la photo affichée (4 orientations, repère de la
-   * clé), comparée et ajustée sur le petit JSON des marques et références ; résultat gardé par version et noté dans
-   * cleservia.
+   * Marque (fabricant) et référence de la clé reconnues par le CONTOUR de l'ébauche (pas par le texte gravé) :
+   * Google Cloud Vision (images ressemblantes) si GOOGLE_VISION_KEY est définie et sa limite du mois non atteinte, sinon
+   * Claude (silhouette seule) si ANTHROPIC_API_KEY est définie et sa limite non atteinte, sinon l'outil de l'app (base
+   * de contours de cleservia, puis lecture locale du marquage en dernier recours). Résultat gardé par version et noté
+   * dans cleservia, avec la source utilisée et la trace de chaque essai.
    */
   @Get(':id/marquage')
   async marquage(@Param('id', ParseUUIDPipe) id: string): Promise<MarquageResult> {
@@ -146,16 +153,24 @@ export class AnalysisController {
     const key = `${id}:${img.version}`;
     const hit = marquageCache.get(key);
     if (hit) return hit;
-    let words: Awaited<ReturnType<typeof readFace>> = [];
-    try {
-      words = await readFace({ face: 'recto', rgb: img.rgb, width: img.width, height: img.height, seg: this.store.segmentation(id) });
-    } catch (e) {
-      throw new UnprocessableEntityException(`Lecture du marquage impossible : ${(e as Error).message}`);
-    }
-    const res = reconnaitreMarquage(words.filter((w) => w.confidence >= 40));
+    const face = { face: 'recto' as const, rgb: img.rgb, width: img.width, height: img.height, seg: this.store.segmentation(id) };
+    const mois = moisUsage();
+    const res = await reconnaitreParContour({
+      images: () => contourImages(face),
+      reserve: (service, limite) => learning.usageReserve(service, mois, limite),
+      google: { cle: visionKey(), limite: visionLimite(), lienLimite: VISION_LIENS.quotas, lire: lireVision },
+      claude: { cle: claudeKey(), limite: claudeLimite(), lienLimite: CLAUDE_LIENS.console, lire: lireClaude },
+      app: {
+        contour: async () => {
+          const r = (await this.store.contourMatch(id))?.recognized;
+          return r ? { libelle: r.libelle, marque: r.marque, score: r.score } : null;
+        },
+        texte: async () => (await readFace(face)).filter((w) => w.confidence >= 40),
+      },
+    });
     marquageCache.set(key, res);
     if (marquageCache.size > 50) marquageCache.delete(marquageCache.keys().next().value as string);
-    void learning.annotate(id, { marquage: { marque: res.marque?.nom ?? null, reference: res.reference?.texte ?? null, lu: res.lus.slice(0, 12), confiance: res.confiance } });
+    void learning.annotate(id, { marquage: { marque: res.marque?.nom ?? null, reference: res.reference?.texte ?? null, lu: res.lus.slice(0, 12), confiance: res.confiance, moteur: res.moteur, methode: res.methode, essais: res.essais?.map((e) => `${e.source}:${e.etat}`) } });
     return res;
   }
 
@@ -413,5 +428,41 @@ export class MarquageController {
   @Get('donnees')
   donnees() {
     return MARQUAGE_DONNEES;
+  }
+
+  /**
+   * Chaîne de reconnaissance par le contour : source en service, photos envoyées ce mois-ci à chaque service, limites,
+   * et liens directs des consoles (Google Cloud, Claude). Les clés elles-mêmes ne sont jamais rendues.
+   */
+  @Get('moteur')
+  async moteur() {
+    const mois = moisUsage();
+    const service = async (id: 'google' | 'claude', nom: string, cle: boolean, limite: number, variable: string, variableLimite: string) => {
+      const photos = cle ? await learning.usageCount(id, mois) : 0;
+      return { id, nom, cle, photos, limite, limiteAtteinte: cle && photos >= limite, variable, variableLimite };
+    };
+    const g = await service('google', 'Google Cloud Vision', !!visionKey(), visionLimite(), 'GOOGLE_VISION_KEY', 'GOOGLE_VISION_LIMITE');
+    const c = await service('claude', 'Claude (Anthropic)', !!claudeKey(), claudeLimite(), 'ANTHROPIC_API_KEY', 'ANTHROPIC_LIMITE');
+    const L = VISION_LIENS;
+    return {
+      mois,
+      /** Première source de la chaîne capable de répondre maintenant. */
+      actif: g.cle && !g.limiteAtteinte ? 'google' : c.cle && !c.limiteAtteinte ? 'claude' : 'app',
+      services: [
+        {
+          ...g,
+          console: g.cle ? L.quotas : L.cle,
+          liens: g.cle
+            ? [{ label: 'Consommation', url: L.utilisation }, { label: 'Quotas', url: L.quotas }, { label: 'Alerte de budget', url: L.budget }, { label: 'Clé API', url: L.cle }]
+            : [{ label: '1 · Projet', url: L.projet }, { label: '2 · Facturation', url: L.facturation }, { label: '3 · Activer Cloud Vision', url: L.api }, { label: '4 · Créer la clé', url: L.cle }, { label: '5 · Alerte de budget', url: L.budget }],
+        },
+        {
+          ...c,
+          modele: claudeModele(),
+          console: CLAUDE_LIENS.console,
+          liens: [{ label: 'Console Claude', url: CLAUDE_LIENS.console }, { label: c.cle ? 'Clé API' : 'Créer la clé', url: CLAUDE_LIENS.cle }, { label: 'Limites', url: CLAUDE_LIENS.limites }],
+        },
+      ],
+    };
   }
 }

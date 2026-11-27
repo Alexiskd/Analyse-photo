@@ -14,7 +14,7 @@ export const ETAPES: Array<{ id: EtapeId; label: string; outil: string }> = [
   { id: 'axe', label: 'Axe X', outil: 'dos de la lame, bas de la tête' },
   { id: 'profil', label: 'Profil dense et creux', outil: 'un repère par pixel, creux validés' },
   { id: 'type', label: 'Type de clé', outil: 'ébauche, taillée, nombre de profils' },
-  { id: 'marquage', label: 'Marque et référence', outil: 'lecture du marquage gravé' },
+  { id: 'marquage', label: 'Marque et référence', outil: 'contour de l’ébauche : Google, Claude, puis outil de l’app' },
 ];
 
 export type EtapesEtat = Record<EtapeId, { etat: EtapeEtat; note?: string }>;

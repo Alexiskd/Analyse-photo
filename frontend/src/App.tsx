@@ -49,6 +49,11 @@ import {
 } from './types';
 
 const INITIAL_INFO = 'Ouvrez une photo. Molette : zoom ; glisser : déplacer ; double-clic : ajuster.';
+/** Nom affiché de chaque source de la chaîne de reconnaissance par le contour. */
+const SOURCE_CONTOUR: Record<api.SourceContour, string> = { google: 'Google Cloud Vision', claude: 'Claude', app: 'outil de l’app' };
+/** Nom de la console visée par un lien d'avertissement. */
+const consoleDe = (url: string) => (url.includes('google') ? 'Google Cloud Console' : 'Console Claude');
+
 /** Erreur en une ligne lisible (ce qui a échoué — quoi faire) pour le bandeau d'information. */
 const errorText = (e: unknown) => {
   const x = expliquer(e);
@@ -259,7 +264,9 @@ export default function App() {
         if (cancelled) return;
         setMarquage(m);
         const lu = [m.marque?.nom, m.reference?.texte].filter(Boolean).join(' · ');
-        step('marquage', lu ? 'ok' : 'saute', lu || 'rien de lisible');
+        step('marquage', lu ? 'ok' : 'saute', lu ? `${lu} (${SOURCE_CONTOUR[m.moteur ?? 'app']})` : 'ébauche non reconnue');
+        // Limite du mois atteinte, clé refusée ou service indisponible : dit en clair, avec la source qui a pris le relais.
+        if (m.avertissement) setInfo(m.avertissement);
       })
       // Le marquage est facultatif : son échec ne bloque rien et n'ouvre pas d'erreur.
       .catch(() => !cancelled && step('marquage', 'saute', 'lecture impossible'));
@@ -1007,9 +1014,21 @@ export default function App() {
   );
   const marquageLine = marquage && (marquage.marque || marquage.reference) && (
     <div className="border-b border-slate-200 px-4 py-2.5 text-sm">
-      <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Marquage gravé</div>
+      <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Marque et référence</div>
       <div className="font-bold text-slate-900">{[marquage.marque?.nom, marquage.reference?.texte].filter(Boolean).join(' · ')}</div>
       <div className="text-xs text-slate-500">{marquage.message}</div>
+      <div className="text-[11px] text-slate-400">
+        {marquage.methode === 'texte' ? 'Lu sur le marquage gravé par' : 'Reconnu par le contour ·'} {SOURCE_CONTOUR[marquage.moteur ?? 'app']}
+        {marquage.limiteAtteinte && ' (limite du mois atteinte en amont)'}
+        {marquage.lien && (
+          <>
+            {' · '}
+            <a href={marquage.lien} target="_blank" rel="noreferrer" className="font-semibold text-sky-700">
+              {consoleDe(marquage.lien)}
+            </a>
+          </>
+        )}
+      </div>
       {marquage.equivalents && (
         <div className="mt-1 flex flex-wrap gap-1">
           {Object.entries(marquage.equivalents).map(([f, refs]) => (
@@ -1161,7 +1180,19 @@ export default function App() {
           onClose={() => setErreur(null)}
         />
       )}
-      {info && <p className="m-0 border-t border-slate-200 bg-white px-4 py-1.5 text-xs text-slate-600 md:text-sm">{info}</p>}
+      {info && (
+        <p className="m-0 border-t border-slate-200 bg-white px-4 py-1.5 text-xs text-slate-600 md:text-sm">
+          {info}
+          {marquage?.lien && info === marquage.avertissement && (
+            <>
+              {' '}
+              <a href={marquage.lien} target="_blank" rel="noreferrer" className="font-semibold text-sky-700">
+                Ouvrir {consoleDe(marquage.lien)}
+              </a>
+            </>
+          )}
+        </p>
+      )}
 
       {mobile && (
         <>

@@ -223,6 +223,14 @@ CREATE TABLE IF NOT EXISTS cumul_jours (
   creux integer NOT NULL DEFAULT 0,
   questionnaires integer NOT NULL DEFAULT 0
 );
+-- Photos envoyées aux services externes de reconnaissance (google, claude), par mois (AAAA-MM) : sert à rester sous
+-- la limite mensuelle de chacun.
+CREATE TABLE IF NOT EXISTS usage_externe (
+  service text NOT NULL,
+  mois text NOT NULL,
+  photos integer NOT NULL DEFAULT 0,
+  PRIMARY KEY (service, mois)
+);
 CREATE TABLE IF NOT EXISTS references_cles (
   reference text PRIMARY KEY,
   libelle text NOT NULL,
@@ -1121,6 +1129,52 @@ class LearningStore {
       placement: placement as Record<string, unknown> | null,
       questionnaires: this.forms.filter((f) => f.photoId === id) as unknown as Array<Record<string, unknown>>,
     };
+  }
+
+  /** Compteurs des services externes en mémoire (sans base, ou si la base ne répond pas). */
+  private usageMem = new Map<string, number>();
+
+  /**
+   * Réserve un appel à un service externe (« google », « claude ») pour le mois : compte la photo si la limite n'est
+   * pas atteinte (une seule requête, sans course entre deux scans). `ok` faux : limite atteinte, la source suivante
+   * de la chaîne doit prendre le relais.
+   */
+  async usageReserve(service: string, mois: string, limite: number): Promise<{ ok: boolean; photos: number }> {
+    if (limite <= 0) return { ok: false, photos: await this.usageCount(service, mois) };
+    await this.load();
+    if (this.pg) {
+      try {
+        const { rows } = await this.pg.query(
+          `INSERT INTO usage_externe (service, mois, photos) VALUES ($1, $2, 1)
+           ON CONFLICT (service, mois) DO UPDATE SET photos = usage_externe.photos + 1 WHERE usage_externe.photos < $3::int
+           RETURNING photos`,
+          [service, mois, limite],
+        );
+        if (rows[0]) return { ok: true, photos: Number(rows[0].photos) };
+        return { ok: false, photos: await this.usageCount(service, mois) };
+      } catch (e) {
+        console.warn(`[cleservia] compteur ${service} : base indisponible (${(e as Error).message}), compte en mémoire.`);
+      }
+    }
+    const k = `${service}:${mois}`;
+    const n = this.usageMem.get(k) ?? 0;
+    if (n >= limite) return { ok: false, photos: n };
+    this.usageMem.set(k, n + 1);
+    return { ok: true, photos: n + 1 };
+  }
+
+  /** Photos envoyées à ce service ce mois-là. */
+  async usageCount(service: string, mois: string): Promise<number> {
+    await this.load();
+    if (this.pg) {
+      try {
+        const { rows } = await this.pg.query('SELECT photos FROM usage_externe WHERE service = $1 AND mois = $2', [service, mois]);
+        return Number(rows[0]?.photos ?? 0);
+      } catch {
+        /* base indisponible : compte en mémoire */
+      }
+    }
+    return this.usageMem.get(`${service}:${mois}`) ?? 0;
   }
 
   /** Nombre de lignes de chaque table de la base cleservia. */
