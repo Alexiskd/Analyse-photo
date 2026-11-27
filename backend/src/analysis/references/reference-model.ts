@@ -19,10 +19,13 @@
  */
 import { BlankSignature, signatureDistance } from './blank-signature';
 
-export const REF_FEATURES = ['signature', 'proportions', 'profil', 'dimensions', 'creux'] as const;
-export const REF_PRIOR = [1, 1, 0.6, 1, 1];
-/** Écart ramené à 1 pour chaque critère : 0,15 de signature, 5 % de proportions, 0,05 de profil, 3 % de dimensions, 1 creux. */
-const SCALES = [0.15, 0.05, 0.05, 0.03, 1];
+export const REF_FEATURES = ['signature', 'proportions', 'profil', 'dimensions', 'creux', 'cran', 'bout'] as const;
+export const REF_PRIOR = [1, 1, 0.6, 1, 1, 0.8, 0.8];
+/**
+ * Écart ramené à 1 pour chaque critère : 0,15 de signature, 5 % de proportions, 0,05 de profil, 3 % de dimensions,
+ * 1 creux ; cran et bout (lots 4 et 5) sont déjà normalisés (1 = écart typique).
+ */
+const SCALES = [0.15, 0.05, 0.05, 0.03, 1, 1, 1];
 const MAX_D = 5;
 export const PROFILE_POINTS = 32;
 
@@ -38,6 +41,10 @@ export interface RefSample {
   largeurMm: number | null;
   /** Nombre de creux de la référence (fiche references_cles). */
   creux: number | null;
+  /** Outil « à cran » : montée et position du cran de butée (caractéristiques « marche »). */
+  cran?: number[] | null;
+  /** Forme du bout (outil 5 : effilement, largeur du bout, symétrie, longueur effilée…). */
+  bout?: number[] | null;
 }
 
 export interface RefQuery {
@@ -50,6 +57,8 @@ export interface RefQuery {
   largeurMm: number | null;
   /** Creux détectés sur la clé scannée (comparés seulement pour une clé taillée). */
   creux: number | null;
+  cran?: number[] | null;
+  bout?: number[] | null;
 }
 
 export interface RefInfo {
@@ -129,10 +138,27 @@ export function normalizeProfile(v: unknown): number[] | null {
 
 const rel = (a: number, b: number) => Math.abs(a - b) / Math.max(1e-6, Math.abs(b));
 
-/** Distance par critère entre une clé et un échantillon (null quand le critère n'est pas comparable). */
-export function criteriaDistances(q: RefQuery, s: RefSample): Array<number | null> {
+/** Cran : montée (écart typique 0,15) et position le long de la clé (écart typique 0,03), moyenne. */
+function cranDistance(a?: number[] | null, b?: number[] | null): number {
+  if (!a || !b || a.length < 6 || b.length < 6) return NaN;
+  return (Math.abs(a[0] - b[0]) / 0.15 + Math.abs(a[5] - b[5]) / 0.03) / 2;
+}
+
+/** Bout : effilement, largeur du bout, symétrie, longueur effilée (écart typique 0,1 chacun), moyenne. */
+function boutDistance(a?: number[] | null, b?: number[] | null): number {
+  if (!a || !b || a.length < 4 || b.length < 4) return NaN;
+  let s = 0;
+  for (let i = 0; i < 4; i++) s += Math.abs(a[i] - b[i]) / 0.1;
+  return s / 4;
+}
+
+/**
+ * Distance par critère entre une clé et un échantillon (null quand le critère n'est pas comparable). `cheap` : sans la
+ * signature de forme (pré-filtre rapide des candidats).
+ */
+export function criteriaDistances(q: RefQuery, s: RefSample, cheap = false): Array<number | null> {
   const clip = (d: number, i: number) => r4(Math.min(MAX_D, d / SCALES[i]));
-  const sig = q.signature && s.signature ? signatureDistance(q.signature, s.signature) : NaN;
+  const sig = !cheap && q.signature && s.signature ? signatureDistance(q.signature, s.signature) : NaN;
   const prop = finite(q.ratio) && finite(s.ratio) && s.ratio > 0 ? rel(q.ratio, s.ratio) : NaN;
   let prof = NaN;
   if (q.profil && s.profil && q.profil.length === s.profil.length && q.cleType === 'ebauche' && s.cleType === 'ebauche') {
@@ -143,7 +169,12 @@ export function criteriaDistances(q: RefQuery, s: RefSample): Array<number | nul
   if (finite(q.largeurMm) && finite(s.largeurMm) && s.largeurMm > 0) dims.push(rel(q.largeurMm, s.largeurMm));
   const dim = dims.length ? dims.reduce((a, b) => a + b, 0) / dims.length : NaN;
   const creux = q.cleType === 'taillee' && finite(q.creux) && finite(s.creux) ? Math.abs(q.creux - s.creux) : NaN;
-  return [sig, prop, prof, dim, creux].map((d, i) => (Number.isFinite(d) ? clip(d, i) : null));
+  return [sig, prop, prof, dim, creux, cranDistance(q.cran, s.cran), boutDistance(q.bout, s.bout)].map((d, i) => (Number.isFinite(d) ? clip(d, i) : null));
+}
+
+/** Entrées du perceptron « reference/correspondance » : distances par critère ramenées à 0 → 1 (absent = 0,5). */
+export function criteriaVector(d: Array<number | null>): number[] {
+  return d.map((x) => (x === null ? 0.5 : r4(x / MAX_D)));
 }
 
 /** Distance combinée : moyenne des critères disponibles, pondérée par les poids fixes. */
@@ -160,12 +191,39 @@ export function combine(d: Array<number | null>, w: number[]): number {
 /** Ressemblance 0 → 100 % (distance 0 → 100 %, 0,5 → 72 %, 1 → 51 %). */
 export const refScore = (d: number) => (Number.isFinite(d) ? Math.round(100 * Math.exp(-d / 1.5)) : 0);
 
-/** Classement des références (meilleur échantillon de chacune, poids fixes REF_PRIOR) ; une référence lue dans `texte` est favorisée. */
-export function rankReferences(q: RefQuery, samples: RefSample[], refs: RefInfo[], texte?: string | null): RefMatch[] {
+/** Au-delà de ce nombre d'échantillons, pré-filtre sans signature : seules les meilleures références sont comparées en entier. */
+const PREFILTER_MIN = 80;
+const PREFILTER_KEEP = 40;
+
+/**
+ * Classement des références (meilleur échantillon de chacune) ; une référence lue dans `texte` est favorisée.
+ * Distance = moyenne pondérée REF_PRIOR, multipliée par (1,5 − p) quand le perceptron « reference/correspondance »
+ * (poids appris à chaque référence confirmée) donne une probabilité p. Pré-filtre rapide au-delà de 80 échantillons.
+ */
+export function rankReferences(
+  q: RefQuery,
+  samples: RefSample[],
+  refs: RefInfo[],
+  texte?: string | null,
+  scorer?: (crit: Array<number | null>) => number | null,
+): RefMatch[] {
+  let pool = samples;
+  if (samples.length > PREFILTER_MIN) {
+    const cheap = new Map<string, number>();
+    for (const s of samples) {
+      const d = combine(criteriaDistances(q, s, true), REF_PRIOR);
+      const cur = cheap.get(s.reference);
+      if (cur === undefined || d < cur) cheap.set(s.reference, d);
+    }
+    const keep = new Set([...cheap.entries()].sort((a, b) => a[1] - b[1]).slice(0, PREFILTER_KEEP).map(([r]) => r));
+    pool = samples.filter((s) => keep.has(s.reference));
+  }
   const byRef = new Map<string, { d: number; crit: Array<number | null> }>();
-  for (const s of samples) {
+  for (const s of pool) {
     const crit = criteriaDistances(q, s);
-    const d = combine(crit, REF_PRIOR);
+    let d = combine(crit, REF_PRIOR);
+    const p = scorer?.(crit) ?? null;
+    if (p !== null && Number.isFinite(d)) d *= 1.5 - p;
     const cur = byRef.get(s.reference);
     if (!cur || d < cur.d) byRef.set(s.reference, { d, crit });
   }

@@ -586,3 +586,12 @@ direction = droite du dos de la lame (outil 3), position = bas de la tête mesur
 origine au cran de butée, longueur jusqu'à la pointe affinée. Perceptrons `axe/decalage` et `axe/fiabilite` nourris
 par 6 caractéristiques « dos » (résidu du dos, écart dos − tête, correction d'angle, ombre, part du dos gardée,
 largeur ÷ longueur). Le navigateur pose cet axe sans appel `axis-tangent`. Enregistré dans `photos.rendu.axe`.
+
+### Outil 7 — reconnaissance de la référence (v2)
+
+Deux critères de plus dans `references/reference-model.ts` : **cran** (montée et position du cran de butée, outil
+« à cran ») et **bout** (forme du bout, outil 5), enregistrés pour chaque profil (`reference_profils.cran_bout`).
+Distance pondérée × (1,5 − p) avec p = perceptron `reference/correspondance`, appris à chaque référence confirmée
+(cible 1 pour la bonne, 0 pour les trois meilleures autres). Pré-filtre sans signature au-delà de 80 profils
+(40 références gardées), signature de la photo mise en cache par version ; durée (ms) rendue et enregistrée dans
+`photos.rendu.reference`.
