@@ -148,7 +148,7 @@ export class AnalysisController {
    * cran de butée / pointe automatiques (null si introuvables), calculés sur la segmentation déjà prête.
    */
   @Get(':id/placement')
-  placement(@Param('id', ParseUUIDPipe) id: string) {
+  async placement(@Param('id', ParseUUIDPipe) id: string) {
     const seg = this.store.segmentation(id);
     const f = keyFrame(seg);
     if (!f) throw new UnprocessableEntityException('Aucune clé détectée sur la photo.');
@@ -162,7 +162,9 @@ export class AnalysisController {
     const affichage = this.store.orientation(id, ends);
     // Outil 6 : axe X prêt à l'emploi (dos de la lame, bas de la tête, cran de butée → pointe).
     const axe = this.store.axeOf(id);
-    return { frame: { ...f, headBottom: headBottomOffset(seg, f) }, ends, affichage, axe, detourageMs: this.store.info(this.store.get(id)).detourageMs ?? null };
+    // Lot 8 : échelle en mm dans le même appel (référence reconnue + deux cotes, écart X / Y).
+    const echelle = await this.store.echelleOf(id).catch(() => null);
+    return { frame: { ...f, headBottom: headBottomOffset(seg, f) }, ends, affichage, axe, echelle, detourageMs: this.store.info(this.store.get(id)).detourageMs ?? null };
   }
 
   /** Cran de butée et pointe placés automatiquement, avec les axes X,Y correspondants. */

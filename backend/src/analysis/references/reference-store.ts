@@ -147,6 +147,23 @@ class ReferenceStore {
     return this.cache;
   }
 
+  /** Lot 8 : facteur d'échelle appris de la référence (lu frais dans cleservia, 1 par défaut). */
+  async facteurEchelle(reference: string): Promise<number> {
+    await this.load();
+    const key = refKey(reference);
+    if (this.pg) {
+      try {
+        const { rows } = await this.pg.query('SELECT facteur_echelle FROM references_cles WHERE reference = $1', [key]);
+        const f = Number(rows[0]?.facteur_echelle);
+        return Number.isFinite(f) && f > 0 ? f : 1;
+      } catch {
+        return 1;
+      }
+    }
+    const f = (this.file?.references[key] as (RefInfo & { facteurEchelle?: number }) | undefined)?.facteurEchelle;
+    return f && f > 0 ? f : 1;
+  }
+
   async list(): Promise<RefInfo[]> {
     return (await this.data()).refs;
   }

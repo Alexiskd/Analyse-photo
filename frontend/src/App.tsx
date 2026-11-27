@@ -1205,11 +1205,23 @@ export default function App() {
       setMode('pan');
       setAnnotationStart(null);
       setScaleFrame(null);
-      setAxes({ frame: f, keyLengthMm: Math.round(f.lengthPx), stepMm: 10, mmPerPx: 1, unit: 'px', pose: null });
+      const ech = pl.echelle;
+      if (ech) {
+        // Lot 8 : échelle en mm posée avec le placement (référence reconnue, deux cotes).
+        setAxes({ frame: f, keyLengthMm: Math.round(f.lengthPx * ech.mmPerPx * 100) / 100, stepMm: 1, mmPerPx: ech.mmPerPx, mmPerPxY: ech.mmPerPxY, unit: 'mm', pose: null });
+        setRefScale({ imageId: img.id, libelle: ech.reference });
+        setLastRef((p) => ({ ...p, reference: ech.reference }));
+      } else {
+        setAxes({ frame: f, keyLengthMm: Math.round(f.lengthPx), stepMm: 10, mmPerPx: 1, unit: 'px', pose: null });
+      }
       const r = pl.ends;
       setInfo(
         `Cran de butée et pointe placés automatiquement : ${f.lengthPx.toFixed(1)} px, axe X parallèle au dos de la lame et collé au bas de la tête` +
-          (r?.shoulderFound ? `, confiance ${Math.round(r.confidence * 100)} %.` : ' — épaulement peu net : vérifiez ou utilisez « X,Y » manuel.'),
+          (r?.shoulderFound ? `, confiance ${Math.round(r.confidence * 100)} %.` : ' — épaulement peu net : vérifiez ou utilisez « X,Y » manuel.') +
+          (ech
+            ? ` Échelle ${ech.reference} (${ech.score} %) : ${(ech.mmPerPx * 1000).toFixed(2)} µm/px` +
+              (ech.ecartPct === null ? ' (une seule cote).' : ech.coherente ? `, cotes cohérentes (écart ${ech.ecartPct} %).` : ` — écart X / Y de ${ech.ecartPct} % : vérifiez la référence ou la prise de vue.`)
+            : ''),
       );
       return;
     }

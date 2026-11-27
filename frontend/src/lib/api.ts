@@ -85,6 +85,18 @@ export const placementInit = (img: ImageInfo) =>
     } | null;
     /** Outil 6 : axe X prêt à l'emploi (dos de la lame, bas de la tête, cran de butée → pointe), px de la photo. */
     axe: (KeyFrame & { teteOffsetPx: number; dosOffsetPx: number; apprisPx: number }) | null;
+    /** Lot 8 : échelle en mm de la référence reconnue (deux cotes, écart X / Y), null si aucune référence reconnue. */
+    echelle: {
+      reference: string;
+      score: number;
+      mmPerPx: number;
+      mmPerPxY: number;
+      longueurPx: number;
+      largeurPx: number;
+      ecartPct: number | null;
+      coherente: boolean;
+      facteur: number;
+    } | null;
     detourageMs: Record<string, number> | null;
   }>(`/api/images/${img.id}/placement?v=${img.version}`);
 
