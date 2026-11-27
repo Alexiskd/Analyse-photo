@@ -21,9 +21,10 @@ import { DOS_FEATURES } from '../mesure/axe-x';
 import { REF_FEATURES } from '../references/reference-model';
 import { CREUX_FEATURES, LAME_FEATURES } from '../mesure/creux-check';
 import { TYPE_SIG_FEATURES } from '../mesure/type-cle';
+import { OutilProfondeur, PROFONDEUR_OUTILS, SOUS_OUTILS } from '../mesure/sous-outils';
 
 export type Role = 'classe' | 'regression';
-export type Entree = 'photo' | 'cle' | 'type' | 'marche' | 'bout' | 'dos' | 'ref' | 'creux' | 'lame';
+export type Entree = 'photo' | 'cle' | 'type' | 'marche' | 'bout' | 'dos' | 'ref' | 'creux' | 'lame' | `po-${OutilProfondeur}`;
 
 export interface PerceptronDef {
   outil: string;
@@ -46,8 +47,10 @@ export const CLE_FEATURES = [...PHOTO_FEATURES, 'longueur / diagonale', 'largeur
 /** Lot 12 : entrées du type de clé = signature (creux validés, profondeurs, marches de l'outil « à cran »). */
 export const TYPE_FEATURES = TYPE_SIG_FEATURES;
 
-const N: Record<Entree, number> = { photo: PHOTO_FEATURES.length, cle: CLE_FEATURES.length, type: TYPE_FEATURES.length, marche: MARCHE_FEATURES.length, bout: BOUT_FEATURES.length, dos: DOS_FEATURES.length, ref: REF_FEATURES.length, creux: CREUX_FEATURES.length, lame: LAME_FEATURES.length };
-const LABELS: Record<Entree, string[]> = { photo: PHOTO_FEATURES, cle: CLE_FEATURES, type: TYPE_FEATURES, marche: MARCHE_FEATURES, bout: BOUT_FEATURES, dos: DOS_FEATURES, ref: [...REF_FEATURES], creux: CREUX_FEATURES, lame: LAME_FEATURES };
+const PO_N = Object.fromEntries(PROFONDEUR_OUTILS.map((o) => [`po-${o}`, 10])) as Record<`po-${OutilProfondeur}`, number>;
+const PO_LABELS = Object.fromEntries(PROFONDEUR_OUTILS.map((o) => [`po-${o}`, SOUS_OUTILS[o]])) as Record<`po-${OutilProfondeur}`, string[]>;
+const N: Record<Entree, number> = { ...PO_N, photo: PHOTO_FEATURES.length, cle: CLE_FEATURES.length, type: TYPE_FEATURES.length, marche: MARCHE_FEATURES.length, bout: BOUT_FEATURES.length, dos: DOS_FEATURES.length, ref: REF_FEATURES.length, creux: CREUX_FEATURES.length, lame: LAME_FEATURES.length };
+const LABELS: Record<Entree, string[]> = { ...PO_LABELS, photo: PHOTO_FEATURES, cle: CLE_FEATURES, type: TYPE_FEATURES, marche: MARCHE_FEATURES, bout: BOUT_FEATURES, dos: DOS_FEATURES, ref: [...REF_FEATURES], creux: CREUX_FEATURES, lame: LAME_FEATURES };
 
 /** Un ou deux perceptrons par outil. */
 export const OUTILS: PerceptronDef[] = [
@@ -72,6 +75,19 @@ export const OUTILS: PerceptronDef[] = [
   { outil: 'axe', nom: 'fiabilite', role: 'classe', entree: 'dos', lr: 0.3, description: 'Probabilité que l’axe X soit bien collé au bas de la tête.' },
   { outil: 'echelle', nom: 'correction', role: 'regression', entree: 'cle', min: -0.2, max: 0.2, lr: 0.4, description: 'Log du facteur appliqué à l’échelle mm/px posée par la référence (> 0 : mesures plus grandes).' },
   { outil: 'echelle', nom: 'fiabilite', role: 'classe', entree: 'cle', lr: 0.3, description: 'Probabilité que l’échelle en mm de la référence soit juste.' },
+  // Calibrage de la profondeur réelle des creux : un perceptron par outil, nourri par ses 10 sous-outils.
+  ...PROFONDEUR_OUTILS.map(
+    (o): PerceptronDef => ({
+      outil: 'profondeur',
+      nom: o,
+      role: 'regression',
+      entree: `po-${o}`,
+      min: -0.15,
+      max: 0.15,
+      lr: 0.3,
+      description: `Correction de la profondeur réelle des creux due à l’outil « ${o} » (log du facteur), apprise des profondeurs réelles du questionnaire.`,
+    }),
+  ),
   { outil: 'photo', nom: 'nettete', role: 'classe', entree: 'photo', lr: 0.3, description: 'Probabilité que la photo soit nette (questionnaire « qualité »).' },
   { outil: 'photo', nom: 'eclairage', role: 'classe', entree: 'photo', lr: 0.3, description: 'Probabilité d’un éclairage correct (ni sombre, ni reflets).' },
 ];
@@ -98,6 +114,8 @@ export interface Descripteurs {
   creux?: number[];
   creuxListe?: number[][];
   lame?: number[];
+  /** Calibrage de la profondeur : mesures des 11 outils « photo » et, par creux, outils 10 / 11 + profondeur mesurée. */
+  po?: { photo: Record<string, number[]>; creux: Array<{ creux: number[]; reperes: number[]; mesureMm: number | null }> };
 }
 
 const sigmoid = (z: number) => 1 / (1 + Math.exp(-z));
@@ -232,7 +250,8 @@ export class PerceptronBank {
   list(d?: Descripteurs | null) {
     return OUTILS.map((p) => {
       const s = this.state.get(key(p))!;
-      const x = d?.[p.entree];
+      const po = p.entree.startsWith('po-') ? p.entree.slice(3) : null;
+      const x = po ? (po === 'creux' || po === 'reperes' ? d?.po?.creux[0]?.[po] : d?.po?.photo[po]) : (d?.[p.entree as Exclude<Entree, `po-${string}`>] as number[] | undefined);
       return {
         outil: p.outil,
         nom: p.nom,

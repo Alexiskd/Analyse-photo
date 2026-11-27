@@ -38,6 +38,8 @@ export interface ScanAnswers {
   fond?: 'clair' | 'fonce' | 'motif' | 'encombre';
   prise?: 'face' | 'inclinee';
   note?: number | null;
+  /** Profondeurs réelles des creux (mm, du fond au bas de la clé), dans l'ordre butée → pointe. */
+  profondeursReelles?: Array<number | null>;
   /** Déduite de netteté + éclairage à l'envoi (colonne « qualite » de cleservia). */
   qualite?: 'bonne' | 'floue' | 'sombre' | 'reflets';
   orientation?: 'ok' | 'miroir' | 'retournee' | 'pointe-haute' | 'pointe-basse';
@@ -54,7 +56,7 @@ export interface ScanAnswers {
 
 interface Props {
   /** Ce que l'app a trouvé (pré-remplit le type et le nombre de creux). */
-  detected: { kind: 'taillee' | 'ebauche'; creux: number };
+  detected: { kind: 'taillee' | 'ebauche'; creux: number; profondeurs?: Array<number | null> };
   onSubmit: (a: ScanAnswers) => Promise<void> | void;
   onClose: () => void;
   /** Smartphone : panneau dans la page, SOUS le rendu (qui reste visible et se recentre) ; ordinateur : panneau à droite. */
@@ -396,7 +398,30 @@ export function ScanForm({ detected, onSubmit, onClose, mobile, onLayout, refere
             <Q n={13} title="Profondeur des creux">
               <Choices value={a.profondeurs} options={[['justes', 'Justes'], ['trop-profondes', 'Trop profondes'], ['pas-assez', 'Pas assez profondes']]} onChange={set('profondeurs')} />
             </Q>
-            <Q n={14} title="Échelle en mm" hint="Comparez une cote connue (butée → pointe) à la mesure affichée.">
+            <Q n={14} title="Profondeurs réelles des creux (mm)" hint="Facultatif. Distance du fond de chaque creux au bas de la clé, mesurée (pied à coulisse, fiche). Elle calibre les 13 perceptrons de profondeur.">
+              <div className="grid grid-cols-3 gap-2">
+                {Array.from({ length: Math.max(detected.creux, a.creuxReel ?? 0) }, (_, i) => (
+                  <TextField
+                    key={i}
+                    size="small"
+                    label={`Creux ${i + 1}`}
+                    inputMode="decimal"
+                    placeholder={detected.profondeurs?.[i] != null ? String(detected.profondeurs[i]).replace('.', ',') : ''}
+                    value={mmText(a.profondeursReelles?.[i] ?? null)}
+                    onChange={(e) => {
+                      const v = toNum(e.target.value);
+                      setA((p) => {
+                        const list = [...(p.profondeursReelles ?? [])];
+                        list[i] = v;
+                        return { ...p, profondeursReelles: list };
+                      });
+                    }}
+                    sx={{ bgcolor: 'white' }}
+                  />
+                ))}
+              </div>
+            </Q>
+            <Q n={15} title="Échelle en mm" hint="Comparez une cote connue (butée → pointe) à la mesure affichée.">
               <Choices value={a.echelle} options={[['ok', 'Juste'], ['trop-grande', 'Mesures trop grandes'], ['trop-petite', 'Mesures trop petites']]} onChange={set('echelle')} />
               {a.echelle && a.echelle !== 'ok' && (
                 <Detail label="Écart estimé">
@@ -407,22 +432,22 @@ export function ScanForm({ detected, onSubmit, onClose, mobile, onLayout, refere
           </Bloc>
 
           <Bloc title="5 · La photo" sub="Perceptrons « photo »">
-            <Q n={15} title="Netteté">
+            <Q n={16} title="Netteté">
               <Choices value={a.nettete} options={[['nette', 'Nette'], ['legere', 'Légèrement floue'], ['floue', 'Floue']]} onChange={set('nettete')} />
             </Q>
-            <Q n={16} title="Éclairage">
+            <Q n={17} title="Éclairage">
               <Choices value={a.eclairage} options={[['bon', 'Bon'], ['sombre', 'Sombre'], ['surexpose', 'Surexposé'], ['reflets', 'Reflets']]} onChange={set('eclairage')} />
             </Q>
-            <Q n={17} title="Fond de la photo">
+            <Q n={18} title="Fond de la photo">
               <Choices value={a.fond} options={[['clair', 'Uni clair'], ['fonce', 'Uni foncé'], ['motif', 'À motif'], ['encombre', 'Encombré']]} onChange={set('fond')} />
             </Q>
-            <Q n={18} title="Prise de vue">
+            <Q n={19} title="Prise de vue">
               <Choices value={a.prise} options={[['face', 'De face (à plat)'], ['inclinee', 'Inclinée']]} onChange={set('prise')} />
             </Q>
           </Bloc>
 
           <Bloc title="6 · Bilan">
-            <Q n={19} title="Note globale du scan">
+            <Q n={20} title="Note globale du scan">
               <div className="flex gap-1.5">
                 {[1, 2, 3, 4, 5].map((v) => (
                   <button
@@ -437,10 +462,10 @@ export function ScanForm({ detected, onSubmit, onClose, mobile, onLayout, refere
                 ))}
               </div>
             </Q>
-            <Q n={20} title="À optimiser en priorité" hint="Plusieurs choix possibles.">
+            <Q n={21} title="À optimiser en priorité" hint="Plusieurs choix possibles.">
               <Choices value={a.priorites} options={PRIORITES} onChange={togglePrio} />
             </Q>
-            <Q n={21} title="Ce que vous observez">
+            <Q n={22} title="Ce que vous observez">
               <TextField
                 fullWidth
                 multiline

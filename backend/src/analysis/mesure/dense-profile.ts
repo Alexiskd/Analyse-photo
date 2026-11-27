@@ -63,6 +63,11 @@ export interface Creux {
   /** Hauteur du fond au-dessus de la droite du dos (px, mm si l'échelle est connue) : profondeur depuis le côté plat. */
   hauteurDosPx?: number;
   hauteurDosMm?: number | null;
+  /** Données de calibrage de la profondeur (sous-outils des repères). */
+  calib?: { footT: number; shift: number; slopeL: number; slopeR: number };
+  /** Profondeur réelle estimée (mm) : hauteur au-dessus du dos × correction des perceptrons « profondeur/* ». */
+  profondeurReelleMm?: number | null;
+  correctionPct?: number;
   xMm: number | null;
   depthMm: number | null;
   widthMm: number | null;
@@ -250,6 +255,7 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
       pied,
       hauteurDosPx: r2(hauteurDos),
       hauteurDosMm: mmY ? r3(hauteurDos * mmY) : null,
+      calib: { footT: r2(footT), shift: r3(shift ?? 0), slopeL: r3((level - hb) / half(xs, xb)), slopeR: r3((level - hb) / half(xb, xe)) },
       xMm: mmX ? r3(xb * mmX) : null,
       depthMm: mmY ? r3(depth * mmY) : null,
       widthMm: mmX ? r3(width * mmX) : null,
