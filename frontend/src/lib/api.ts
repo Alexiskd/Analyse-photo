@@ -1,5 +1,6 @@
 import type { AnalyzeResult, Bitting, Blank, Palette, BlankMatch, Calibration, DenseProfile, IdentifyResult, KeyFrame, Point, Pose, DetectCoinResult, ImageInfo } from '../types';
 import { decryptJwe, resetSession, session } from './secure';
+import { ApiError } from './erreurs';
 
 // ---------- Scans ----------
 // Les scans sont enregistrés dans la base cleservia dès l'envoi : le navigateur n'en garde aucune copie (ni fichier
@@ -10,12 +11,48 @@ export function fetchImage(url: string, init?: RequestInit): Promise<Response> {
   return fetch(url, { ...init, cache: 'no-store' });
 }
 
+/** Prévenu quand un appel attend avant un nouvel essai (serveur qui redémarre ou occupé) ; null : attente finie. */
+let onAttente: ((message: string | null) => void) | null = null;
+export const surAttente = (fn: ((message: string | null) => void) | null) => {
+  onAttente = fn;
+};
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** Appels rejouables sans effet de bord : lectures, et calculs sur une photo déjà envoyée. */
+const rejouable = (url: string, init?: RequestInit) =>
+  !(init?.body instanceof FormData) && (!init?.method || init.method === 'GET' || /^\/api\/(images|measure)\//.test(url));
+const DELAIS = [1500, 4000];
+
+/**
+ * Appel au serveur avec nouveaux essais : un 502 / 503 / 504 (serveur qui redémarre ou occupé) ou une coupure réseau
+ * est réessayé deux fois (1,5 s puis 4 s) pour les appels rejouables, avant de rendre une ApiError lisible.
+ */
+async function appel(url: string, init: RequestInit): Promise<Response> {
+  const essais = rejouable(url, init) ? DELAIS.length + 1 : 1;
+  for (let i = 0; ; i++) {
+    let res: Response | null = null;
+    let err: unknown = null;
+    try {
+      res = await fetch(url, init);
+    } catch (e) {
+      err = e;
+    }
+    const again = i < essais - 1 && (!res || res.status === 502 || res.status === 503 || res.status === 504);
+    if (!again) {
+      if (i > 0) onAttente?.(null);
+      if (res) return res;
+      throw new ApiError(err instanceof Error ? err.message : 'Failed to fetch', 0, url);
+    }
+    onAttente?.(`Serveur occupé ou en redémarrage — nouvel essai ${i + 2}/${essais}…`);
+    await pause(DELAIS[i]);
+  }
+}
+
 /** Requête JSON : réponses chiffrées (JWE) si une session sécurisée est ouverte, déchiffrées ici. */
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const sec = await session();
   const headers = new Headers(init?.headers);
   if (sec) headers.set('x-ap-session', sec.id);
-  const res = await fetch(url, { ...init, headers, cache: 'no-store' });
+  const res = await appel(url, { ...init, headers, cache: 'no-store' });
   if (res.ok && sec) {
     if (res.headers.get('x-ap-encrypted') === 'jwe') {
       const body = (await res.json()) as { jwe: string };
@@ -32,7 +69,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
     } catch {
       /* corps non JSON */
     }
-    throw new Error(message);
+    throw new ApiError(message, res.status, url);
   }
   return res.json() as Promise<T>;
 }

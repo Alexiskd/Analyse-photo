@@ -227,6 +227,14 @@ function drawProfile(ctx: CanvasRenderingContext2D, view: View, b: Bitting, up: 
   ctx.restore();
 }
 
+/** Source dessinable : dimensions non nulles (canvas, bitmap) ou image chargée. */
+function sourceReady(s: CanvasImageSource): boolean {
+  const o = s as { width?: number | SVGAnimatedLength; height?: number | SVGAnimatedLength; naturalWidth?: number; videoWidth?: number };
+  if (typeof o.naturalWidth === 'number') return o.naturalWidth > 0;
+  if (typeof o.videoWidth === 'number') return o.videoWidth > 0;
+  return typeof o.width !== 'number' || typeof o.height !== 'number' || (o.width > 0 && o.height > 0);
+}
+
 const DENSE_COLOR = 'rgba(255, 213, 0, 0.35)';
 const CREUX_COLOR = '#ff4081';
 
@@ -341,6 +349,8 @@ export function Viewer(p: Props) {
     const ca = Math.cos(view.angle ?? 0) * s, sa = Math.sin(view.angle ?? 0) * s;
     const fx = view.flip ? -1 : 1;
     ctx.setTransform(dpr * ca * fx, dpr * sa * fx, -dpr * sa, dpr * ca, dpr * view.offset[0], dpr * view.offset[1]);
+    // Photo pas encore décodée ou zone d'affichage vide : rien à dessiner (drawImage refuse une source de taille 0).
+    if (!(width > 0 && height > 0) || !sourceReady(img)) return;
     ctx.drawImage(img, 0, 0, width, height);
   };
 
@@ -397,7 +407,9 @@ export function Viewer(p: Props) {
     const ctx = canvas.getContext('2d')!;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
-    if (!source) return;
+    // Zone d'affichage de taille nulle (panneau replié, page en arrière-plan) : rien à dessiner — sinon drawImage
+    // lève « InvalidStateError » sur le calque fixe de 0 px et l'affichage s'arrête.
+    if (!source || !canvas.width || !canvas.height) return;
     const L = latest.current;
     const key = [view.base, view.zoom, view.offset[0], view.offset[1], view.angle, view.flip, w, h, dpr, L.axes, L.dense, L.guides, L.bitting, L.depths, L.compact, L.factorX, L.butee];
     const f = fixed.current;
@@ -508,7 +520,7 @@ export function Viewer(p: Props) {
       ctx.clip();
       ctx.fillStyle = '#20252b';
       ctx.fillRect(cx - r, cy - r, 2 * r, 2 * r);
-      ctx.drawImage(photoRef.current!, sx * dpr, sy * dpr, sw * dpr, sh * dpr, cx - r, cy - r, 2 * r, 2 * r);
+      if (photoRef.current?.width && photoRef.current.height) ctx.drawImage(photoRef.current, sx * dpr, sy * dpr, sw * dpr, sh * dpr, cx - r, cy - r, 2 * r, 2 * r);
       // Croix au point exact du doigt (le repère se pose là où elle est au relâcher).
       const px = cx + (lp.x - (sx + sw / 2)) * Z;
       const py = cy + (lp.y - (sy + sh / 2)) * Z;
