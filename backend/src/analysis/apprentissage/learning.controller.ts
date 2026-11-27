@@ -156,6 +156,7 @@ export class LearningController {
       buteeEcart: pick(r.buteeEcart, ECARTS),
       pointe: pick(r.pointe, ['ok', 'courte', 'longue', 'mal'] as const),
       pointeEcart: pick(r.pointeEcart, ECARTS),
+      pointeForme: pick(r.pointeForme, ['pointue', 'arrondie', 'coupee'] as const),
       reperes: pick(r.reperes, ['ok', 'faux', 'manquants', 'trop'] as const),
       profondeurs: pick(r.profondeurs, ['justes', 'trop-profondes', 'pas-assez'] as const),
       positionCreux: pick(r.positionCreux, ['ok', 'vers-tete', 'vers-pointe'] as const),

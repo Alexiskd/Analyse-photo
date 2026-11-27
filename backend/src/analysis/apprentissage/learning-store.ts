@@ -38,6 +38,8 @@ export interface ScanForm {
   /** Pointe : juste, trop courte (avant la vraie pointe), trop longue (au-delà) ; « mal » = ancien formulaire. */
   pointe?: 'ok' | 'courte' | 'longue' | 'mal';
   pointeEcart?: Ecart;
+  /** Forme réelle du bout (comparée à la forme mesurée, enregistrée pour l'affinage). */
+  pointeForme?: 'pointue' | 'arrondie' | 'coupee';
   reperes?: 'ok' | 'faux' | 'manquants' | 'trop';
   profondeurs?: 'justes' | 'trop-profondes' | 'pas-assez';
   positionCreux?: 'ok' | 'vers-tete' | 'vers-pointe';
@@ -452,10 +454,11 @@ class LearningStore {
       if (cle && r.butee !== 'ok') t('butee', 'decalage', cle, perceptrons.predict('butee', 'decalage', cle) + (r.butee === 'trop-tete' ? 1 : -1) * BUTEE_STEP * m(r.buteeEcart));
     }
     if (r.pointe) {
-      t('pointe', 'fiabilite', cle, r.pointe === 'ok' ? 1 : 0);
+      // Outil 5 : entrées = forme du bout (effilement, largeur, symétrie, netteté du bord…), pas le descripteur clé.
+      t('pointe', 'fiabilite', d.bout, r.pointe === 'ok' ? 1 : 0);
       // Pointe trop courte → glissée au-delà (+), trop longue → ramenée (−).
-      if (cle && (r.pointe === 'courte' || r.pointe === 'longue'))
-        t('pointe', 'decalage', cle, perceptrons.predict('pointe', 'decalage', cle) + (r.pointe === 'courte' ? 1 : -1) * POINTE_STEP * m(r.pointeEcart));
+      if (d.bout && (r.pointe === 'courte' || r.pointe === 'longue'))
+        t('pointe', 'decalage', d.bout, perceptrons.predict('pointe', 'decalage', d.bout ?? []) + (r.pointe === 'courte' ? 1 : -1) * POINTE_STEP * m(r.pointeEcart));
     }
     const real = r.creuxReel, det = r.creuxDetectes;
     if (cle && typeof real === 'number' && typeof det === 'number' && real >= 0 && det >= 0) {

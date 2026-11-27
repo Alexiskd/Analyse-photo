@@ -571,3 +571,10 @@ niveau de la lame côté pointe, raideur, débord sous la lame, position) ; scor
 `cran/est-cran` dès qu'il a appris (réponse « Repère 0 · Butée » du questionnaire). Le cran est cherché deux fois :
 sur le repère de la clé, puis sur le repère aligné sur le dos de la lame (outil 3), qui sert ensuite à l'orientation.
 Score, confiance et nombre de crans / dents / creux enregistrés dans cleservia (`photos.rendu.butee`).
+
+### Outil 5 — pointe (v2)
+
+Forme du bout mesurée (`mesure/pointe.ts` : effilement, largeur du bout, symétrie, longueur effilée, netteté du bord,
+correction) ; bout affiné en pleine résolution le long de la lame (gradient de gris, pas de 0,25 px) avant le calcul
+des axes, de l'orientation et de l'échelle. Perceptrons `pointe/fiabilite` et `pointe/decalage` nourris par la forme du
+bout ; questionnaire : pointe trop courte / trop longue + écart + forme du bout. Enregistré dans `photos.rendu.pointe`.
