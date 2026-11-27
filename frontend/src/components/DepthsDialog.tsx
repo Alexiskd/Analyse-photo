@@ -43,11 +43,13 @@ export function DepthsDialog({ onClose }: { onClose: () => void }) {
 
   const withMm = rows?.filter((r) => r.profondeursMm.length) ?? [];
   const shown = all ? (rows ?? []) : withMm;
+  const nCut = rows?.filter((r) => r.cleType === 'taillee').length ?? 0;
+  const nBlank = rows?.filter((r) => r.cleType === 'ebauche').length ?? 0;
 
   return (
     <Dialog open onClose={onClose} fullScreen={mobile} fullWidth maxWidth="md">
       <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1, pr: 1 }}>
-        <span className="flex-1">Profondeur des creux (mm)</span>
+        <span className="flex-1">Rapport des scans</span>
         <IconButton onClick={load} aria-label="Actualiser" disabled={loading}>
           <RefreshIcon />
         </IconButton>
@@ -58,6 +60,20 @@ export function DepthsDialog({ onClose }: { onClose: () => void }) {
       {loading && <LinearProgress />}
       <DialogContent dividers sx={{ p: { xs: 1.5, sm: 2 }, bgcolor: '#f1f5f9' }}>
         {error && <p className="rounded-xl bg-red-50 p-3 text-sm text-red-800">Profondeurs indisponibles : {error}</p>}
+        {rows && (
+          <div className="mb-3 grid grid-cols-3 gap-2">
+            {[
+              { label: 'Scans en base', value: rows.length, cls: 'bg-white text-slate-900 ring-slate-200' },
+              { label: 'Clés taillées', value: nCut, cls: 'bg-emerald-50 text-emerald-900 ring-emerald-200' },
+              { label: 'Ébauches', value: nBlank, cls: 'bg-amber-50 text-amber-900 ring-amber-200' },
+            ].map((k) => (
+              <div key={k.label} className={`rounded-2xl p-3 text-center shadow-sm ring-1 ${k.cls}`}>
+                <div className="text-2xl font-bold leading-none">{k.value}</div>
+                <div className="mt-1 text-[11px] font-medium opacity-80">{k.label}</div>
+              </div>
+            ))}
+          </div>
+        )}
         {rows && (
           <div className="mb-2.5 flex flex-wrap items-center gap-2">
             <span className="flex-1 text-xs text-slate-600">
@@ -83,6 +99,11 @@ export function DepthsDialog({ onClose }: { onClose: () => void }) {
             <li key={r.id} className="rounded-2xl bg-white p-3 shadow-sm ring-1 ring-slate-200">
               <div className="flex flex-wrap items-baseline gap-x-2 text-sm">
                 <b className="text-slate-900">{r.reference ?? 'Référence inconnue'}</b>
+                {r.cleType && (
+                  <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${r.cleType === 'taillee' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'}`}>
+                    {r.cleType === 'taillee' ? 'Clé taillée' : 'Ébauche'}
+                  </span>
+                )}
                 <span className="text-xs text-slate-500">{date(r.createdAt)}</span>
                 {r.fichier && <span className="truncate text-xs text-slate-400">{r.fichier}</span>}
               </div>

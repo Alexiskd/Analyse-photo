@@ -23,6 +23,8 @@ interface Props {
    * la butée, la pointe, le plat et les dents restent où ils sont sur la photo.
    */
   onRealDim?: (axis: 'x' | 'y', mm: number) => void;
+  /** Partie affichée : « echelle » (distances réelles X / Y) ou « reperes » (profondeurs) ; les deux par défaut. */
+  part?: 'echelle' | 'reperes';
 }
 
 const fr = (v: number) => v.toLocaleString('fr-FR', { maximumFractionDigits: 3 });
@@ -31,7 +33,9 @@ const fr = (v: number) => v.toLocaleString('fr-FR', { maximumFractionDigits: 3 }
  * Résultat des repères : échelles X / Y saisies en mm (distances réelles butée → pointe et plat → dent la plus haute),
  * puis la profondeur de chaque repère en mm. Un appui sur une ligne la sélectionne / désélectionne.
  */
-export function MeasureTable({ annotations, onButeeAdjust, selected, onSelect, scaleSource, axes, depths, measured, onRealDim }: Props) {
+export function MeasureTable({ annotations, onButeeAdjust, selected, onSelect, scaleSource, axes, depths, measured, onRealDim, part }: Props) {
+  const showScale = part !== 'reperes';
+  const showDepths = part !== 'echelle';
   const hasScale = !!axes && axes.unit !== 'px';
   const toggle = (i: number) => {
     const next = new Set(selected);
@@ -49,7 +53,7 @@ export function MeasureTable({ annotations, onButeeAdjust, selected, onSelect, s
 
   return (
     <>
-      {onRealDim && (
+      {showScale && onRealDim && (
         <Box sx={{ px: 1.5, pt: 1.5, pb: 1, borderBottom: 1, borderColor: 'divider' }}>
           <Typography variant="subtitle2" sx={{ mb: 1 }}>Échelle (distances réelles)</Typography>
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 1.5 }}>
@@ -73,13 +77,15 @@ export function MeasureTable({ annotations, onButeeAdjust, selected, onSelect, s
           </Typography>
         </Box>
       )}
-      {hasScale && vals.length > 0 && (
+      {showDepths && hasScale && vals.length > 0 && (
         <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap', px: 1.5, py: 1, fontSize: 13 }}>
           <span>{vals.length} repère{vals.length > 1 ? 's' : ''}</span>
           <span>Profondeur moyenne : <b>{mm3(mean!)} mm</b></span>
           <span>Max : <b>{mm3(max!)} mm</b></span>
         </Box>
       )}
+      {showDepths && (
+      <>
       <Table size="small" stickyHeader>
         <TableHead>
           <TableRow>
@@ -117,8 +123,10 @@ export function MeasureTable({ annotations, onButeeAdjust, selected, onSelect, s
           Aucun repère. Les repères des creux se posent automatiquement dès que la clé est détectée.
         </Typography>
       )}
+      </>
+      )}
       <Typography variant="caption" color={hasScale ? 'text.secondary' : 'warning.main'} sx={{ display: 'block', px: 2, py: 1 }}>
-        {hasScale ? scaleSource : 'Pas encore d’échelle en mm : saisir la distance réelle X et/ou Y ci-dessus pour obtenir les profondeurs en mm.'}
+        {hasScale ? scaleSource : showScale ? 'Pas encore d’échelle en mm : saisir la distance réelle X et/ou Y ci-dessus pour obtenir les profondeurs en mm.' : 'Profondeurs en px : saisir l’échelle dans « Échelle clé » pour les obtenir en mm.'}
       </Typography>
     </>
   );

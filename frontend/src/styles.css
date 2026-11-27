@@ -19,8 +19,9 @@ nav::-webkit-scrollbar {
   flex: 1;
   min-height: 180px;
   margin: 8px;
-  background: #20252b;
-  border-radius: 10px;
+  background: radial-gradient(ellipse at center, #2a323c 0%, #161b21 100%);
+  border-radius: 16px;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.05);
   overflow: hidden;
   position: relative;
 }

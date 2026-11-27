@@ -1,57 +1,18 @@
 import { type ReactNode, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AppBar,
   Box,
-  Button,
-  ButtonGroup,
-  Checkbox,
-  Chip,
-  Drawer,
-  IconButton,
   LinearProgress,
-  List,
-  ListItemButton,
-  ListItemIcon,
-  ListItemText,
-  ListSubheader,
-  Paper,
   SwipeableDrawer,
-  Tab,
-  Tabs,
-  ToggleButton,
-  ToggleButtonGroup,
-  Toolbar,
-  Tooltip,
-  Typography,
   useMediaQuery,
   useTheme,
 } from '@mui/material';
-import AddIcon from '@mui/icons-material/Add';
 import AddPhotoAlternateIcon from '@mui/icons-material/AddPhotoAlternate';
-import AnalyticsIcon from '@mui/icons-material/Analytics';
-import CameraAltIcon from '@mui/icons-material/CameraAlt';
-import ContentCutIcon from '@mui/icons-material/ContentCut';
-import DeleteIcon from '@mui/icons-material/Delete';
-import DeleteSweepIcon from '@mui/icons-material/DeleteSweep';
-import FileDownloadIcon from '@mui/icons-material/FileDownload';
-import FitScreenIcon from '@mui/icons-material/FitScreen';
-import FolderOpenIcon from '@mui/icons-material/FolderOpen';
-import ImageIcon from '@mui/icons-material/Image';
 import KeyIcon from '@mui/icons-material/Key';
 import LinearScaleIcon from '@mui/icons-material/LinearScale';
-import PaletteIcon from '@mui/icons-material/Palette';
-import MenuIcon from '@mui/icons-material/Menu';
-import OpenWithIcon from '@mui/icons-material/OpenWith';
-import RotateLeftIcon from '@mui/icons-material/RotateLeft';
-import RotateRightIcon from '@mui/icons-material/RotateRight';
-import SaveIcon from '@mui/icons-material/Save';
-import SaveAltIcon from '@mui/icons-material/SaveAlt';
-import TuneIcon from '@mui/icons-material/Tune';
-import ComputerIcon from '@mui/icons-material/Computer';
-import HistoryIcon from '@mui/icons-material/History';
+import StraightenIcon from '@mui/icons-material/Straighten';
+import AssessmentIcon from '@mui/icons-material/Assessment';
 import * as api from './lib/api';
-import { alignFrameToDisplay, alongY, teethAndFlatGuides, bottomOnXAxis, buteeHeightPx, buteeMarker, dist, extendAlongY, fitPlaced, markersFromGaps, originAt, parallelToY, placeOf, toHeadBottom, yDir } from './lib/geometry';
-import { buildReport, buildSession, download, readSession, renderAnnotated } from './lib/files';
+import { alignFrameToDisplay, alongY, teethAndFlatGuides, bottomOnXAxis, buteeHeightPx, buteeMarker, dist, fitPlaced, originAt, parallelToY, placeOf, toHeadBottom, yDir } from './lib/geometry';
 import { type PreparedPhoto, preparePhoto } from './lib/photo';
 import { type QualitePhoto, SEUILS_DEFAUT, type SeuilsPhoto, assessPhoto } from './lib/quality';
 import { composeCutout } from './lib/cutout';
@@ -59,42 +20,25 @@ import { depthMm } from './lib/depth';
 import { adjustImage } from './lib/adjust';
 import { viewStore } from './lib/viewStore';
 import { Viewer } from './components/Viewer';
-import { ImageSettings } from './components/ImageSettings';
 import { MeasureTable } from './components/MeasureTable';
-import { BittingCard } from './components/BittingCard';
-import { FaceCompareCard } from './components/FaceCompareCard';
-import { compareFaces } from './lib/compare';
 
 /** Carte « Code de taille » sous la visualisation : masquée (et plus lue automatiquement). */
 const SHOW_BITTING = false;
 /** Profil de taille superposé à la photo (courbe de hauteur de lame + coupes numérotées) : lu automatiquement. */
 const SHOW_PROFILE = true;
-import { PaletteDialog } from './components/PaletteDialog';
-import { AxesDialog } from './components/AxesDialog';
-import { ScaleNudge } from './components/ScaleNudge';
-import { IdentifyDialog } from './components/IdentifyDialog';
-import { CatalogDialog } from './components/CatalogDialog';
 import { AntiOcrShield } from './components/AntiOcr';
-import { Pose3DView } from './components/Pose3DView';
 import { DenseProfileCard } from './components/DenseProfileCard';
-import { KeyScanner } from './components/KeyScanner';
 import { KeyKindBadge, type KeyKindInfo, keyKindOf } from './components/KeyKindBadge';
-import { ScanLog } from './components/ScanLog';
-import { ModelDashboard } from './components/ModelDashboard';
-import InsightsIcon from '@mui/icons-material/Insights';
 import { ScanForm, type ScanAnswers } from './components/ScanForm';
 import { DepthsDialog } from './components/DepthsDialog';
 import QuizIcon from '@mui/icons-material/Quiz';
-import { MobileBar } from './components/MobileBar';
 import {
   EMPTY_CALIBRATION,
   type Annotation,
   type Axes,
   type Bitting,
-  type Palette,
   type Calibration,
   type DenseProfile,
-  type IdentifyResult,
   type KeyFrame,
   type LoadedImage,
   type Mode,
@@ -127,63 +71,43 @@ export default function App() {
   const [calib, setCalib] = useState<Calibration>(EMPTY_CALIBRATION);
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   /** Écart réel saisi par l'utilisateur entre chaque repère et le précédent (le premier : la butée), en mm ; null = non saisi. */
-  const [markerMm, setMarkerMm] = useState<Array<number | null>>([]);
+  const [, setMarkerMm] = useState<Array<number | null>>([]);
   /** Hauteur réelle de la butée saisie (masquée, chiffrée × facteur Y) : fixe l'échelle de l'axe Y. */
-  const [buteeReal, setButeeReal] = useState<number | null>(null);
+  const [buteeReal] = useState<number | null>(null);
   const [mode, setMode] = useState<Mode>('pan');
   const [annotationStart, setAnnotationStart] = useState<Point | null>(null);
   const [brightness, setBrightness] = useState(0);
   const [contrast, setContrast] = useState(1);
   const [showOriginal, setShowOriginal] = useState(false);
-  const [hideResults, setHideResults] = useState(false);
-  const [fullscreen, setFullscreen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [info, setInfo] = useState(INITIAL_INFO);
-  const [results, setResults] = useState(INITIAL_RESULTS);
+  const [, setResults] = useState(INITIAL_RESULTS);
   const [selected, setSelected] = useState<Set<number>>(new Set());
-  const [snapToEdge, setSnapToEdge] = useState(true);
+  const [snapToEdge] = useState(true);
   const [showCutout, setShowCutout] = useState(false);
   const [cutout, setCutout] = useState<ImageBitmap | null>(null);
   // Profil dense (repères du cran de butée à la pointe, creux et statistiques), recalculé avec les axes.
   const [dense, setDense] = useState<DenseProfile | null>(null);
-  const [showDense, setShowDense] = useState(true);
+  const [showDense] = useState(true);
   // Repères des creux tracés automatiquement (un par creux du profil dense) ; ceux tracés à la main sont gardés.
-  const [autoCreux, setAutoCreux] = useState(true);
+  const [autoCreux] = useState(true);
   // Repères automatiques reconnus par leur haut (fond du creux) : ils survivent aux recalages des axes.
   const autoTops = useRef<Set<string>>(new Set());
   // Perceptrons par photo : corrections d'orientation appliquées et facteur d'échelle (log), pour l'affinage.
   const hints = useRef(new Map<string, { miroir: boolean; retournee: boolean; echelle: number }>());
   // Autre face (recto / verso) affichée en même temps, même zoom.
-  const [otherBitmap, setOtherBitmap] = useState<ImageBitmap | null>(null);
+  const [, setOtherBitmap] = useState<ImageBitmap | null>(null);
   const [axes, setAxes] = useState<Axes | null>(null);
-  const [axesDialog, setAxesDialog] = useState(false);
-  // Palette couleur (clé / ombre / fond) et suppression de l'ombre (booléen).
-  const [paletteOpen, setPaletteOpen] = useState(false);
-  const [palette, setPalette] = useState<Palette | null>(null);
-  const [paletteBusy, setPaletteBusy] = useState(false);
-  const [paletteError, setPaletteError] = useState<string | null>(null);
-  // Longueur de lame du catalogue (cran de butée → pointe), proposée pour l'échelle.
-  const [bladeLengthMm, setBladeLengthMm] = useState<number | null>(null);
   // Échelle posée par l'utilisateur (cran de butée → pointe), en attente de la longueur de lame saisie.
-  const [scaleFrame, setScaleFrame] = useState<KeyFrame | null>(null);
+  const [, setScaleFrame] = useState<KeyFrame | null>(null);
   // Code de taille (profondeur de chaque coupe) et pas de profondeur du fabricant (catalogue ou saisi).
   const [bitting, setBitting] = useState<Bitting | null>(null);
-  const [bittingBusy, setBittingBusy] = useState(false);
-  const [bittingError, setBittingError] = useState<string | null>(null);
-  const [depthStep, setDepthStep] = useState<{ mm: number | null; fromCatalog: boolean }>({ mm: null, fromCatalog: false });
-  const [identifyOpen, setIdentifyOpen] = useState(false);
-  // Catalogues d'ébauches (extension navigateur) : référence / marque lues à l'identification.
-  const [catalogOpen, setCatalogOpen] = useState(false);
+  const [, setBittingBusy] = useState(false);
+  const [, setBittingError] = useState<string | null>(null);
+  const [depthStep] = useState<{ mm: number | null; fromCatalog: boolean }>({ mm: null, fromCatalog: false });
   const [lastRef, setLastRef] = useState<{ reference?: string; brand?: string }>({});
-  /** Tolérance (mm) de la comparaison des profondeurs recto / verso. */
-  const [faceTolMm, setFaceTolMm] = useState(0.1);
-  const [show3d, setShow3d] = useState(true);
   // Recto / verso : chaque face garde sa photo, sa calibration, ses repères et ses axes X,Y.
   const [faces, setFaces] = useState<Record<Face, FaceSnap> | null>(null);
-  const [face, setFace] = useState<Face>('recto');
-  const [lastAxesInput, setLastAxesInput] = useState<{ keyLengthMm: number | null; stepMm: number }>({ keyLengthMm: null, stepMm: 1 });
-  /** Écarts entre repères saisis dans la fenêtre des axes (butée → 1, 1 → 2, …), en mm. */
-  const [lastGaps, setLastGaps] = useState<number[]>([]);
+  const [face] = useState<Face>('recto');
   /**
    * Facteurs des mesures : racines réelles de a·t² + b·t + c = 0 (défaut 1, 8, 5 : −4 ± √11) ;
    * première racine → axe X (position X, écart), seconde → axe Y (profondeur, longueur). Valeurs absolues.
@@ -193,21 +117,14 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const canvasSize = useRef({ w: 0, h: 0 });
   const photoInput = useRef<HTMLInputElement>(null);
-  const cameraInput = useRef<HTMLInputElement>(null);
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  // Scanner de clé intégré (caméra de l'app) et feuilles du bas sur smartphone (outils, résultats).
-  const [scanner, setScanner] = useState(false);
-  const [sheet, setSheet] = useState<'outils' | 'resultats' | null>(null);
-  const [scanLogOpen, setScanLogOpen] = useState(false);
   const [depthsOpen, setDepthsOpen] = useState(false);
-  const [dashboardOpen, setDashboardOpen] = useState(false);
   // Questionnaire après chaque scan (une fois par photo, à l'apparition du type de clé) ; « Plus tard » le referme.
   const [formOpen, setFormOpen] = useState(false);
   const formAsked = useRef(new Set<string>());
-  const [tab, setTab] = useState(0);
+  /** Panneau affiché : repères de profondeur ou échelle de la clé. */
+  const [panel, setPanel] = useState<'reperes' | 'echelle' | null>(() => (window.matchMedia('(min-width: 900px)').matches ? 'reperes' : null));
   const theme = useTheme();
   const mobile = useMediaQuery(theme.breakpoints.down('md'));
-  const sessionInput = useRef<HTMLInputElement>(null);
 
   // Chargement de la photo affichée (source de vérité : l'API, déjà orientée EXIF).
   useEffect(() => {
@@ -691,16 +608,6 @@ export default function App() {
     }
   };
 
-  /** Photo prise par le scanner : une seule photo de la clé, analysée seule. */
-  const onScan = (file: File) => {
-    setScanner(false);
-    void openPhoto(file);
-  };
-  /** Le scanner propose l'appareil photo du système quand la caméra intégrée est indisponible. */
-  const scanFallback = () => {
-    setScanner(false);
-    cameraInput.current?.click();
-  };
 
   const openPhoto = (file: File) =>
     withBusy(async () => {
@@ -763,171 +670,15 @@ export default function App() {
     }
   };
 
-  /** Charge une face (photo + calibration + repères + axes) dans la visionneuse. */
-  const loadFace = async (snap: FaceSnap, keepView = false) => {
-    setImage(snap.image);
-    setCalib(snap.calib);
-    setAnnotations(snap.annotations);
-    setMarkerMm(snap.markerMm ?? []);
-    setAxes(snap.axes);
-    setSelected(new Set());
-    setMode('pan');
-    setAnnotationStart(null);
-    // Recto et verso à la même échelle : le zoom reste fixe quand on change de face.
-    if (!keepView) fit(snap.image);
-    await runAnalyze(snap.image, snap.calib, snap.annotations.length);
-  };
 
-  /** Bascule recto ↔ verso en conservant l'état de la face quittée. */
-  const switchFace = (target: Face) => {
-    if (!faces || !image || target === face) return;
-    const saved = { ...faces, [face]: { image, calib, annotations, axes, markerMm } };
-    setFaces(saved);
-    setFace(target);
-    void withBusy(() => loadFace(saved[target], true));
-  };
 
-  /**
-   * Résultat de l'identification : recto et verso ouverts, repère X,Y posé automatiquement sur les deux
-   * faces avec l'échelle du catalogue. Ébauche introuvable (found = false) : saisie manuelle de l'échelle.
-   */
-  const applyIdentification = (res: IdentifyResult, recto: File, verso: File) =>
-    withBusy(async () => {
-      setIdentifyOpen(false);
-      // Même placement que pour une photo ouverte : cran de butée et pointe automatiques, échelle alignée sur l'image et
-      // collée au bas de la tête ; l'échelle en mm du catalogue (si trouvée) est posée sur ces mêmes axes.
-      const snap = async (f: Face, file: File): Promise<FaceSnap> => {
-        const r = res.faces[f];
-        const mm = r.scale?.mmPerPx;
-        const image = { ...r.image, fileName: file.name };
-        const base = await autoAxes(image);
-        const axes: Axes | null =
-          base && res.found && mm
-            ? { ...base, unit: 'mm', mmPerPx: mm, keyLengthMm: Math.round(base.frame.lengthPx * mm * 10) / 10, stepMm: 1, pose: r.pose }
-            : base;
-        return { image, calib: EMPTY_CALIBRATION, annotations: [], axes };
-      };
-      const both = { recto: await snap('recto', recto), verso: await snap('verso', verso) };
-      setShowOriginal(false);
-      setBrightness(0);
-      setContrast(1);
-      setFaces(both);
-      setFace('recto');
-      await loadFace(both.recto);
-      const step = res.catalog?.dimensions.depthStepMm ?? null;
-      setDepthStep({ mm: step, fromCatalog: !!step });
-      setBladeLengthMm(res.catalog?.dimensions.bladeLengthMm ?? null);
-      const id = res.identification;
-      setLastRef({ reference: res.catalog?.reference ?? id.references[0], brand: id.brand ?? id.fabricants[0] });
-      const name = id.name ? `Clé ${id.brand ? id.brand + ' ' : ''}${id.name}` : 'Clé non identifiée';
-      const rec = res.recognition;
-      const recTxt = rec?.learned
-        ? ` Ébauche ${rec.learned.reference} apprise par la base locale (${rec.learned.samples} signature${rec.learned.samples > 1 ? 's' : ''}).`
-        : rec?.recognized
-          ? ` Base locale : ${rec.recognized.reference} (ressemblance ${rec.recognized.score} %).`
-          : '';
-      setInfo(`${name} — ${res.message}${recTxt}`);
-      if (!res.found) {
-        // Ébauche introuvable en API et en recherche DOM : l'utilisateur saisit l'échelle (appliquée aux deux faces).
-        setLastAxesInput((prev) => ({ ...prev, keyLengthMm: null }));
-        startScale();
-      }
-    });
 
-  /** Reconnaissance de l'ébauche par la base locale (signatures apprises), sans API. */
-  // Avis sur le retrait de l'ombre : enregistré dans cleservia, il ajuste les seuils pour les photos suivantes.
-  const sendShadowFeedback = (verdict: 'ok' | 'ombre' | 'rogne') =>
-    image &&
-    withBusy(async () => {
-      try {
-        const r = await api.shadowFeedback(image, verdict);
-        const what = verdict === 'ok' ? 'confirmée' : verdict === 'ombre' ? 'ombre restée : la coupe sera plus franche' : 'clé rognée : la coupe sera plus prudente';
-        setInfo(`Avis enregistré (${what}) — réglages : ${r.reglages.updates} mises à jour, base ${r.backend}.`);
-      } catch (e) {
-        setInfo(`Avis non enregistré : ${errorText(e)}`);
-      }
-    });
 
-  const recognizeBlank = () =>
-    image &&
-    withBusy(async () => {
-      try {
-        const r = await api.matchBlank(image);
-        if (!r.matches.length) return setInfo('Base locale vide : identifiez une clé (référence lue ou saisie) ou « Apprendre l’ébauche » pour la remplir.');
-        const list = r.matches.slice(0, 3).map((m) => `${m.reference}${m.brand ? ` (${m.brand})` : ''} ${m.score} %`).join(' · ');
-        setInfo(
-          r.recognized
-            ? `Ébauche reconnue : ${r.recognized.reference}${r.recognized.brand ? ` (${r.recognized.brand})` : ''}, ressemblance ${r.recognized.score} %. Autres : ${list}.`
-            : `Aucune ébauche au-dessus de ${r.minScore} % de ressemblance. Plus proches : ${list}.`,
-        );
-        if (r.recognized) setLastRef({ reference: r.recognized.reference, brand: r.recognized.brand ?? undefined });
-      } catch (e) {
-        setInfo(errorText(e));
-      }
-    });
 
-  const exportBlank = () =>
-    image &&
-    withBusy(async () => {
-      try {
-        const scale = mmAxes?.mmPerPx ?? null;
-        const b = await api.blank(image, scale);
-        download(new Blob([JSON.stringify({ fichier: image.fileName, ...b }, null, 2)], { type: 'application/json' }), 'ebauche_cle.json');
-        const d = b.dimensions;
-        setInfo(
-          d.lengthMm
-            ? `Ébauche : ${d.lengthMm} × ${d.headWidthMm} mm (lame ${d.bladeLengthMm} × ${d.bladeWidthMm} mm).`
-            : `Ébauche : ${d.lengthPx} px de long (aucune échelle).`,
-        );
-      } catch (e) {
-        setInfo(errorText(e));
-      }
-    });
 
-  const exportBlankPng = () =>
-    image &&
-    withBusy(async () => {
-      try {
-        const res = await api.fetchImage(api.blankPngUrl(image));
-        if (!res.ok) throw new Error('Aucune clé détectée sur la photo.');
-        download(await res.blob(), 'ebauche_cle.png');
-        setInfo('Ébauche détourée enregistrée (PNG recadré, fond transparent).');
-      } catch (e) {
-        setInfo(errorText(e));
-      }
-    });
 
-  const startAnnotation = () => {
-    if (!image) return;
-    setMode('annotate');
-    setAnnotationStart(null);
-    setInfo(
-      mobile
-        ? snapToEdge
-          ? 'Repère accroché au contour : appuyez sur la lame à l’endroit voulu — la loupe grossit sous votre doigt, glissez pour viser la croix puis relâchez pour poser le repère (pincez pour zoomer avant de viser).'
-          : 'Repère visuel : appuyez sur le premier point, puis sur le second (la loupe grossit sous votre doigt ; glissez pour viser).'
-        : snapToEdge
-        ? 'Repère accroché au contour : cliquez sur la lame à l’endroit voulu ; le repère se place droit, d’un bord à l’autre. Échap pour terminer.'
-        : 'Repère visuel : cliquez sur le premier point puis sur le second. Deux clics, sans glisser.',
-    );
-  };
 
-  const clearAnnotations = () => {
-    if (!annotations.length && !annotationStart) return;
-    if (!confirm('Effacer tous les repères visuels ?')) return;
-    setAnnotations([]);
-    setMarkerMm([]);
-    setSelected(new Set());
-    setAnnotationStart(null);
-    setMode('pan');
-  };
 
-  const deleteSelected = () => {
-    if (!selected.size) return;
-    setAnnotations(annotations.filter((_, i) => !selected.has(i)));
-    setMarkerMm(annotations.map((_, i) => markerMm[i] ?? null).filter((_, i) => !selected.has(i)));
-    setSelected(new Set());
-  };
 
   const onImageClick = (pt: Point, inside: boolean) => {
     if (!image) return;
@@ -1007,108 +758,9 @@ export default function App() {
     }
   };
 
-  /** Rotation de 90° de l'AFFICHAGE : la photo, les repères et les axes ne bougent pas dans l'image. */
-  const rotate = (clockwise: boolean) => {
-    if (!image) return;
-    const pl = placeOf(image);
-    const img = { ...image, place: { ...pl, angle: pl.angle + (clockwise ? Math.PI / 2 : -Math.PI / 2) } };
-    setImage(img);
-    // Échelle en pixels : réalignée sur la nouvelle inclinaison de l'affichage.
-    if (axes && axes.unit === 'px') {
-      const a = axes;
-      void glueToKey(img, alignFrameToDisplay(a.frame, img.place.angle, img.place.flip)).then((frame) => setAxes({ ...a, frame }));
-    }
-    fit(img);
-    setInfo('Affichage tourné de 90°. Photo, repères et axes inchangés.');
-  };
 
-  const saveAnnotated = () =>
-    image &&
-    bitmap &&
-    withBusy(async () => {
-      try {
-        download(
-          await renderAnnotated(
-            bitmap,
-            image.width,
-            image.height,
-            annotations,
-            markerDepths,
-            // Échelle donnée par l'utilisateur : conversion px → mm adaptée à la photo (X le long de la lame, Y = profondeur).
-            axes?.unit === 'mm' && axes.mmPerPx > 0 ? { mmPerPx: axes.mmPerPx, mmPerPxY: axes.mmPerPxY } : null,
-          ),
-          'photo_annotee.png',
-        );
-        setInfo('Image annotée enregistrée.');
-      } catch (e) {
-        alert(errorText(e));
-      }
-    });
 
-  const applyAxes = (keyLengthEnc: number, stepMm: number, gapsEnc: number[] = []) =>
-    image &&
-    withBusy(async () => {
-      setAxesDialog(false);
-      // Échelle saisie chiffrée (× facteur X) : déchiffrée avant usage.
-      const keyLengthMm = keyLengthEnc / factor.x;
-      const gapsMm = gapsEnc.map((g) => g / factor.x);
-      setLastAxesInput({ keyLengthMm, stepMm });
-      setLastGaps(gapsMm);
-      setButeeReal(null);
-      try {
-        // Axes posés cran de butée → pointe s'ils viennent d'être placés, sinon axes existants, sinon repère automatique.
-        const frame = scaleFrame ?? axes?.frame ?? toHeadBottom(await api.keyFrame(image));
-        setScaleFrame(null);
-        const mmPerPx = keyLengthMm / frame.lengthPx;
-        // Perspective : position de la caméra estimée sur la lame (échelle saisie, sans pièce de référence).
-        const pose = await api.pose(image, { mmPerPx }).catch(() => null);
-        setAxes({ frame, keyLengthMm, stepMm, mmPerPx, pose, unit: 'mm' });
-        // Repères créés à partir des écarts saisis (butée → 1, 1 → 2, …), parallèles à Y.
-        if (gapsMm.length) {
-          setAnnotations(markersFromGaps(frame, mmPerPx, gapsMm));
-          setMarkerMm([]);
-          setSelected(new Set());
-          setTab(1);
-        }
-        // Recto / verso : la même dimension de clé calibre aussi l'autre face (sa propre longueur en pixels).
-        if (faces) {
-          const other: Face = face === 'recto' ? 'verso' : 'recto';
-          const snap = faces[other];
-          try {
-            const f2 = snap.axes?.frame ?? toHeadBottom(await api.keyFrame(snap.image));
-            // Même clé sur les deux faces : mm/px de l'autre face = mm/px de celle-ci × (longueur auto ici ÷ longueur auto là-bas).
-            const [autoHere, autoThere] = await Promise.all([api.keyFrame(image), api.keyFrame(snap.image)]);
-            const mm2 = mmPerPx * (autoHere.lengthPx / autoThere.lengthPx);
-            const pose2 = await api.pose(snap.image, { mmPerPx: mm2 }).catch(() => null);
-            setFaces({ ...faces, [other]: { ...snap, axes: { frame: f2, keyLengthMm, stepMm, mmPerPx: mm2, pose: pose2, unit: 'mm' } } });
-          } catch {
-            /* pas de clé détectée sur l'autre face : elle reste sans axes */
-          }
-        }
-        setInfo(
-          `Axes X,Y : échelle chiffrée (${keyLengthEnc.toLocaleString('fr-FR')} saisis = ${frame.lengthPx.toFixed(1)} px) ; graduations tous les ${stepMm.toLocaleString('fr-FR')} mm. ` +
-            (pose
-              ? `Perspective : caméra à ${pose.distanceMm} mm, inclinée de ${pose.tiltDeg}° (focale supposée ${pose.intrinsics.focal35} mm éq. 24×36).`
-              : 'Perspective non calculable : échelle uniforme (indicative).'),
-        );
-      } catch (e) {
-        setInfo(errorText(e));
-      }
-    });
 
-  const openPalette = async () => {
-    if (!image) return;
-    setPaletteOpen(true);
-    setPaletteBusy(true);
-    setPaletteError(null);
-    try {
-      setPalette(await api.palette(image));
-    } catch (e) {
-      setPaletteError(errorText(e));
-    } finally {
-      setPaletteBusy(false);
-    }
-  };
 
   /** Hauteur (px) du repère Butée : modifiée par l'utilisateur, sinon hauteur de la clé au cran de butée. */
   const buteeHeight = (a: Axes) => a.buteeHeightPx ?? buteeHeightPx(a.frame, a.mmPerPx);
@@ -1120,34 +772,7 @@ export default function App() {
     setAxes({ ...axes, buteeHeightPx: h, mmPerPxY: buteeReal === null ? axes.mmPerPxY : buteeReal / factor.y / h });
   };
 
-  /**
-   * Échelle en direct (boutons X / Y sur la photo) : multiplie l'échelle d'un seul axe par k.
-   * X : longueur cran de butée → pointe suit ; Y garde sa valeur (figée à l'échelle courante s'il suivait X).
-   */
-  const nudgeScale = (axis: 'x' | 'y', k: number) =>
-    setAxes((a) => {
-      if (!a || a.unit === 'px') return a;
-      if (axis === 'y') return { ...a, mmPerPxY: (a.mmPerPxY ?? a.mmPerPx) * k };
-      return { ...a, mmPerPx: a.mmPerPx * k, keyLengthMm: a.keyLengthMm * k, mmPerPxY: a.mmPerPxY ?? a.mmPerPx, pose: null, fromMarkers: undefined };
-    });
 
-  /**
-   * Allonge ou raccourcit les repères sélectionnés (sinon le dernier) de deltaMm, par le haut (Y croissant)
-   * ou par le bas, le long de l'axe Y, selon l'échelle des axes.
-   */
-  const extendMarkers = (end: 'haut' | 'bas', deltaMm: number) => {
-    if (!annotations.length) return setInfo('Aucun repère à modifier : tracez d’abord un repère.');
-    if (!mmAxes) return setInfo('Échelle inconnue : posez d’abord les axes X,Y (cran de butée → pointe) en mm.');
-    const n = yDir(mmAxes.frame);
-    const targets = selected.size ? selected : new Set([annotations.length - 1]);
-    // Le long de Y : échelle de l'axe Y (hauteur de la butée), sinon celle des axes.
-    const yScale = mmAxes.mmPerPxY ?? mmAxes.mmPerPx;
-    const px = deltaMm / yScale;
-    const minPx = 0.1 / yScale;
-    setAnnotations(annotations.map((a, i) => (targets.has(i) ? extendAlongY(a, n, end, px, minPx) : a)));
-    const nb = targets.size;
-    setInfo(`${nb === 1 ? 'Repère' : `${nb} repères`} ${deltaMm > 0 ? 'allongé' : 'raccourci'}${nb > 1 ? 's' : ''} de ${Math.abs(deltaMm).toLocaleString('fr-FR')} mm vers le ${end}.`);
-  };
 
   /** Axes X,Y en pixels de l'image (aucune dimension saisie) sur un repère cran de butée → pointe. */
   const pxAxesOf = async (frame: KeyFrame, img: LoadedImage | null = image): Promise<Axes> => {
@@ -1169,19 +794,6 @@ export default function App() {
     }
   };
 
-  /**
-   * Cran de butée et pointe placés automatiquement (moteur key-ends) : axes X,Y à l'échelle de l'image (px),
-   * axe Y sur le cran de butée trouvé, axe X sur le bas de la tête. Aucune dimension n'est demandée.
-   */
-  /** Axes X,Y d'une photo dès l'envoi : cran de butée et pointe automatiques, sinon repère de la clé (px). */
-  const autoAxes = async (img: LoadedImage): Promise<Axes | null> => {
-    try {
-      const r = await api.autoKeyEnds(img);
-      return await pxAxesOf({ ...r.ends, ...originAt(r.ends, r.butee) }, img);
-    } catch {
-      return pixelAxes(img);
-    }
-  };
 
   const autoPlaceEnds = async (img: LoadedImage | null = image) => {
     if (!img) return;
@@ -1221,132 +833,26 @@ export default function App() {
     }
   };
 
-  const startScale = () => {
-    if (!image) return;
-    setMode('scale');
-    setAnnotationStart(null);
-    setScaleFrame(null);
-    setInfo('Axes X,Y : appuyez sur le cran de butée (épaulement qui limite l’entrée dans le cylindre), puis sur la pointe de la clé. Échelle de l’image (px), rien à saisir. Échap pour annuler.');
-  };
 
-  const removeAxes = () => {
-    setAxes(null);
-    setAxesDialog(false);
-    setInfo('Axes X,Y retirés.');
-  };
 
-  const moveAxesOrigin = () => {
-    if (!axes) return setInfo('Ajoutez d’abord les axes avec le bouton X,Y.');
-    setMode('origin');
-    setAnnotationStart(null);
-    setInfo('Cliquez sur la clé à l’endroit où l’axe Y doit croiser l’axe X. Échap pour annuler.');
-  };
 
-  const exportCutout = () =>
-    image &&
-    withBusy(async () => {
-      try {
-        const res = await api.fetchImage(api.cutoutUrl(image));
-        if (!res.ok) throw new Error('Détourage impossible');
-        download(await res.blob(), 'cle_detouree.png');
-        setInfo('Clé détourée enregistrée (PNG, fond transparent).');
-      } catch (e) {
-        alert(errorText(e));
-      }
-    });
 
-  const analyze = () => image && withBusy(async () => void (await runAnalyze(image, calib, annotations.length)));
 
-  const exportReport = () =>
-    image &&
-    withBusy(async () => {
-      const r = await runAnalyze(image, calib, annotations.length);
-      if (!r) return;
-      download(buildReport(r.metrics, annotations, axes), 'rapport_photo.json');
-      setInfo('Rapport enregistré.');
-    });
 
-  const saveSession = () =>
-    image &&
-    withBusy(async () => {
-      try {
-        const png = await (await api.fetchImage(api.imageUrl(image, 'png'))).blob();
-        download(await buildSession(png, { calib, annotations, brightness, contrast, axes }), 'session.mbsession');
-        setInfo('Session enregistrée.');
-      } catch (e) {
-        alert(`Session : ${errorText(e)}`);
-      }
-    });
 
-  const loadSession = (file: File) =>
-    withBusy(async () => {
-      try {
-        const { photo, session } = await readSession(file);
-        const uploaded = await api.uploadImage(photo, 'photo.png');
-        const img = { ...uploaded, fileName: file.name };
-        setImage(img);
-        setCalib(session.calib);
-        setAnnotations(session.annotations);
-        setMarkerMm([]);
-        setAxes(session.axes);
-        setFaces(null);
-          setSelected(new Set());
-        setShowOriginal(false);
-        setBrightness(session.brightness);
-        setContrast(session.contrast);
-        setMode('pan');
-        setAnnotationStart(null);
-        fit(img);
-        await runAnalyze(img, session.calib, session.annotations.length);
-        setInfo('Session restaurée.');
-      } catch (e) {
-        alert(`Session : ${errorText(e)}`);
-      }
-    });
 
-  const toggleFullscreen = (on = !document.fullscreenElement) => {
-    if (on && !document.fullscreenElement) void document.documentElement.requestFullscreen?.();
-    if (!on && document.fullscreenElement) void document.exitFullscreen();
-  };
 
-  const resetImageSettings = () => {
-    setBrightness(0);
-    setContrast(1);
-    setShowOriginal(false);
-  };
-
-  useEffect(() => {
-    const onChange = () => setFullscreen(!!document.fullscreenElement);
-    document.addEventListener('fullscreenchange', onChange);
-    return () => document.removeEventListener('fullscreenchange', onChange);
-  }, []);
-
-  // Raccourcis clavier : F11, Échap, F8, Ctrl+O, Ctrl+S, Origine.
+  // Raccourcis clavier : Échap (fin de tracé), Ctrl+O (importer), Origine (recentrer).
   const shortcuts = useRef<(e: KeyboardEvent) => void>(() => {});
   shortcuts.current = (e: KeyboardEvent) => {
     const ctrl = e.ctrlKey || e.metaKey;
-    // Pendant une saisie (fenêtre X,Y), seules Échap et Ctrl+S restent des raccourcis.
-    const typing = (e.target as HTMLElement | null)?.tagName === 'INPUT';
-    if (typing && e.key !== 'Escape' && !(ctrl && e.key.toLowerCase() === 's')) return;
-    if (e.key === 'Escape' && (axesDialog || settingsOpen || identifyOpen)) {
-      setIdentifyOpen(false);
-      setAxesDialog(false);
-      setSettingsOpen(false);
-      e.preventDefault();
-      return;
-    }
-    if (e.key === 'F11') toggleFullscreen();
-    else if (e.key === 'Escape') {
-      if (mode !== 'pan') {
-        setMode('pan');
-        setAnnotationStart(null);
-        setInfo('Tracé terminé.');
-      }
-      toggleFullscreen(false);
-    }
-    else if (e.key === 'F8') setHideResults((h) => !h);
-    else if (ctrl && e.key.toLowerCase() === 'o') openPhotos();
-    else if (ctrl && e.key.toLowerCase() === 's') void saveSession();
+    if ((e.target as HTMLElement | null)?.tagName === 'INPUT' && e.key !== 'Escape') return;
+    if (e.key === 'Escape') {
+      if (mode === 'pan') return;
+      setMode('pan');
+      setAnnotationStart(null);
+      setInfo('Tracé terminé.');
+    } else if (ctrl && e.key.toLowerCase() === 'o') openPhotos();
     else if (e.key === 'Home') fit();
     else return;
     e.preventDefault();
@@ -1357,97 +863,18 @@ export default function App() {
     return () => window.removeEventListener('keydown', handler);
   }, []);
 
-  const stopMode = () => {
-    setMode('pan');
-    setAnnotationStart(null);
-    setInfo('Tracé terminé.');
-  };
-
-  const actions: Array<{ label: string; short: string; icon: ReactNode; onClick: () => unknown; primary?: boolean; always?: boolean }> = [
-    { label: 'Ouvrir une photo', short: 'Ouvrir', icon: <AddPhotoAlternateIcon />, onClick: openPhotos, primary: true, always: true },
-    { label: 'Tracer repère', short: 'Repère', icon: <LinearScaleIcon />, onClick: startAnnotation, primary: true },
-    { label: 'X,Y : cran de butée → pointe', short: 'X,Y', icon: <AddIcon />, onClick: startScale },
-    { label: 'Effacer repères', short: 'Effacer', icon: <DeleteSweepIcon />, onClick: clearAnnotations },
-    { label: 'Enregistrer image', short: 'Image', icon: <SaveIcon />, onClick: saveAnnotated },
-    { label: 'Analyser', short: 'Analyser', icon: <AnalyticsIcon />, onClick: analyze },
-    { label: 'Exporter rapport', short: 'Rapport', icon: <FileDownloadIcon />, onClick: exportReport },
-  ];
-
-  const menu: Array<{ title: string; items: DrawerItem[] }> = [
-    {
-      title: 'Session',
-      items: [
-        { label: 'Ouvrir depuis l’ordinateur', icon: <ComputerIcon />, onClick: () => photoInput.current?.click() },
-        { label: 'Scanner une clé (caméra)', icon: <CameraAltIcon />, onClick: () => setScanner(true) },
-        { label: 'Questionnaire du scan (améliorer cleservia)', icon: <QuizIcon />, onClick: () => (image && keyKind ? setFormOpen(true) : setInfo('Ouvrez ou scannez une clé : le questionnaire porte sur le scan affiché.')) },
-        { label: 'Tableau de bord du modèle (cleservia)', icon: <InsightsIcon />, onClick: () => setDashboardOpen(true) },
-        { label: 'Journal des derniers scans (cleservia)', icon: <HistoryIcon />, onClick: () => setScanLogOpen(true) },
-        { label: 'Profondeurs des creux (mm), tous les scans', icon: <HistoryIcon />, onClick: () => setDepthsOpen(true), hint: 'Export CSV' },
-        { label: 'Appareil photo du téléphone', icon: <CameraAltIcon />, onClick: () => cameraInput.current?.click() },
-        { label: 'Sauver session', icon: <SaveAltIcon />, onClick: saveSession, hint: 'Ctrl+S' },
-        { label: 'Ouvrir session', icon: <FolderOpenIcon />, onClick: () => sessionInput.current?.click() },
-        { label: 'Exporter clé détourée (PNG)', icon: <ContentCutIcon />, onClick: exportCutout },
-        { label: 'Récupérer l’ébauche (JSON : dimensions, contour)', icon: <KeyIcon />, onClick: exportBlank },
-        { label: 'Ébauche détourée recadrée (PNG)', icon: <KeyIcon />, onClick: exportBlankPng },
-        { label: 'Reconnaître l’ébauche (base locale)', icon: <KeyIcon />, onClick: recognizeBlank },
-      ],
-    },
-    {
-      title: 'Ombre (apprentissage)',
-      items: [
-        { label: 'Ombre bien retirée', icon: <ContentCutIcon />, onClick: () => sendShadowFeedback('ok') },
-        { label: 'Ombre restée sous la clé', icon: <ContentCutIcon />, onClick: () => sendShadowFeedback('ombre'), hint: 'Couper plus' },
-        { label: 'Clé rognée', icon: <ContentCutIcon />, onClick: () => sendShadowFeedback('rogne'), hint: 'Couper moins' },
-      ],
-    },
-    {
-      title: 'Affichage',
-      items: [
-        { label: 'Recentrer', icon: <FitScreenIcon />, onClick: () => fit(), hint: 'Origine' },
-        { label: 'Rotation 90° droite', icon: <RotateRightIcon />, onClick: () => rotate(true) },
-        { label: 'Rotation 90° gauche', icon: <RotateLeftIcon />, onClick: () => rotate(false) },
-        { label: 'Réglages image', icon: <TuneIcon />, onClick: () => setSettingsOpen(true) },
-        { label: 'Afficher original (sans réglages)', checked: showOriginal, onClick: () => setShowOriginal(!showOriginal) },
-        { label: 'Afficher la clé détourée', checked: showCutout, onClick: () => setShowCutout(!showCutout) },
-        { label: 'Profil dense (repères cran → pointe)', checked: showDense, onClick: () => setShowDense(!showDense) },
-        { label: 'Repères des creux automatiques', checked: autoCreux, onClick: () => setAutoCreux(!autoCreux) },
-        { label: 'Palette couleur et ombre…', icon: <PaletteIcon />, onClick: () => void openPalette() },
-        { label: 'Vue 3D de la caméra (three.js)', checked: show3d, onClick: () => setShow3d(!show3d) },
-        { label: 'Masquer les résultats', checked: hideResults, onClick: () => setHideResults(!hideResults), hint: 'F8' },
-        { label: 'Plein écran', checked: fullscreen, onClick: () => toggleFullscreen(), hint: 'F11' },
-        { label: 'Rétablir les réglages image', icon: <ImageIcon />, onClick: resetImageSettings },
-      ],
-    },
-    {
-      title: 'Repères',
-      items: [
-        { label: 'Accrocher au contour de la clé', checked: snapToEdge, onClick: () => setSnapToEdge(!snapToEdge) },
-        { label: 'Supprimer repère(s) sélectionné(s)', icon: <DeleteIcon />, onClick: deleteSelected },
-        { label: 'Axes X,Y : cran de butée → pointe (mm)', icon: <AddIcon />, onClick: startScale },
-        { label: 'Déplacer l’origine des axes', icon: <OpenWithIcon />, onClick: moveAxesOrigin },
-      ],
-    },
-  ];
 
   // Échelle des longueurs du tableau : axes X,Y (catalogue de l'ébauche ou dimension saisie), en perspective si connue.
   // Facteurs X / Y de la photo affichée et de l'autre face (1 tant que le jeton n'est pas résolu).
   const NO_FACTOR = { x: 1, y: 1 };
   const factor = (image?.factorsToken && factorsByToken[image.factorsToken]) || NO_FACTOR;
-  const otherFactor = (otherSnap?.image.factorsToken && factorsByToken[otherSnap.image.factorsToken]) || NO_FACTOR;
   const mmAxes = axes && axes.unit !== 'px' ? axes : null;
   const scaleSource = mmAxes?.fromMarkers
     ? `Échelle chiffrée : écarts réels saisis (${mmAxes.fromMarkers}). X, écarts, longueurs chiffrés ; profondeurs en clair.`
     : mmAxes
     ? `Échelle chiffrée : axes X,Y (clé de ${(Math.round(mmAxes.keyLengthMm * factor.x * 1000) / 1000).toLocaleString('fr-FR')}). X, écarts, longueurs chiffrés ; profondeurs en clair.`
-    : 'Aucune échelle : bouton « Identifier » (cotes catalogue) ou « X,Y » (dimension saisie) pour obtenir les longueurs en mm.';
+    : 'Mesures en px : saisir la distance réelle X et/ou Y dans « Échelle clé » pour obtenir les longueurs en mm.';
 
-  // Comparaison recto / verso : face affichée (état en cours) et autre face (état sauvegardé), toujours dans l'ordre recto puis verso.
-  const faceCompare = useMemo(() => {
-    if (!faces || !otherSnap) return null;
-    const cur = { annotations, axes: mmAxes };
-    const other = { annotations: otherSnap.annotations, axes: otherSnap.axes && otherSnap.axes.unit !== 'px' ? otherSnap.axes : null };
-    return face === 'recto' ? compareFaces(cur, other, faceTolMm) : compareFaces(other, cur, faceTolMm);
-  }, [faces, otherSnap, annotations, mmAxes, face, faceTolMm]);
 
   /** Lecture du code de taille sur la photo affichée, avec l'échelle des axes X,Y et le pas de profondeur. */
   const readBitting = async () => {
@@ -1477,146 +904,81 @@ export default function App() {
   }, [image?.id, image?.version, mmAxes?.mmPerPx, depthStep.mm]);
 
 
-  // Rapport et repères : panneau du bas sur ordinateur, feuille glissante (« Résultats ») sur smartphone.
-  const resultsPanel = (
-    <>
-      <Tabs value={tab} onChange={(_, v) => setTab(v)} variant="fullWidth" sx={{ minHeight: 40, '& .MuiTab-root': { minHeight: 40 } }}>
-        <Tab label="Rapport" />
-        <Tab label={`Repères (${annotations.length})`} />
-      </Tabs>
-      <Box sx={{ overflow: 'auto', flex: 1 }}>
-        {tab === 0 ? (
-          <>
-          {dense && <DenseProfileCard dense={dense} />}
-          <Box component="pre" sx={{ m: 0, p: 1.5, fontFamily: 'Consolas, "Roboto Mono", monospace', fontSize: { xs: 11, sm: 13 }, whiteSpace: 'pre-wrap' }}>
-            {results}
-          </Box>
-          </>
-        ) : (
-          <>
-            {image && SHOW_BITTING && (
-              <BittingCard
-                bitting={bitting}
-                loading={bittingBusy}
-                error={bittingError}
-                stepMm={depthStep.mm}
-                stepFromCatalog={depthStep.fromCatalog}
-                onStep={(mm) => setDepthStep({ mm, fromCatalog: false })}
-                onRead={() => void readBitting()}
-              />
-            )}
-            {annotations.length > 0 && (
-              <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, px: 1.5, pt: 1 }}>
-                <Typography variant="caption" color="text.secondary">
-                  {selected.size ? `${selected.size} repère(s) sélectionné(s)` : 'Dernier repère'} — longueur le long de Y :
-                </Typography>
-                <ButtonGroup size="small" variant="outlined" disabled={!mmAxes}>
-                  <Button title="Allonger de 1 mm vers le haut" onClick={() => extendMarkers('haut', 1)}>↑ +1 mm</Button>
-                  <Button title="Raccourcir de 1 mm par le haut" onClick={() => extendMarkers('haut', -1)}>↑ −1 mm</Button>
-                </ButtonGroup>
-                <ButtonGroup size="small" variant="outlined" disabled={!mmAxes}>
-                  <Button title="Allonger de 1 mm vers le bas" onClick={() => extendMarkers('bas', 1)}>↓ +1 mm</Button>
-                  <Button title="Raccourcir de 1 mm par le bas" onClick={() => extendMarkers('bas', -1)}>↓ −1 mm</Button>
-                </ButtonGroup>
-              </Box>
-            )}
-            <MeasureTable
-              annotations={annotations}
-              onButeeAdjust={adjustButee}
-              selected={selected}
-              onSelect={setSelected}
-              scaleSource={scaleSource}
-              axes={mmAxes}
-              depths={markerDepths}
-              measured={refMesures()}
-              onRealDim={setRealDim}
-            />
-            {faceCompare && <FaceCompareCard compare={faceCompare} tolMm={faceTolMm} onTol={setFaceTolMm} />}
-          </>
-        )}
-      </Box>
-    </>
+  // Interface épurée : import, questionnaire, repères de profondeur, échelle de la clé, rapport des scans en base.
+  const kindCut = keyKind?.kind === 'taillee';
+  const tools: Array<{ id: string; label: string; icon: ReactNode; onClick: () => void; active?: boolean; needsImage?: boolean }> = [
+    { id: 'upload', label: 'Importer', icon: <AddPhotoAlternateIcon fontSize="small" />, onClick: openPhotos },
+    { id: 'form', label: 'Formulaire', icon: <QuizIcon fontSize="small" />, onClick: () => setFormOpen(true), active: formOpen, needsImage: true },
+    { id: 'reperes', label: 'Repères profondeur', icon: <LinearScaleIcon fontSize="small" />, onClick: () => setPanel(panel === 'reperes' && mobile ? null : 'reperes'), active: panel === 'reperes', needsImage: true },
+    { id: 'echelle', label: 'Échelle clé', icon: <StraightenIcon fontSize="small" />, onClick: () => setPanel(panel === 'echelle' && mobile ? null : 'echelle'), active: panel === 'echelle', needsImage: true },
+    { id: 'rapport', label: 'Rapport des scans', icon: <AssessmentIcon fontSize="small" />, onClick: () => setDepthsOpen(true) },
+  ];
+  const toolDisabled = (t: (typeof tools)[number]) => busy || (!!t.needsImage && !(image && keyKind));
+
+  const measure = (part: 'reperes' | 'echelle') => (
+    <MeasureTable
+      part={part}
+      annotations={annotations}
+      onButeeAdjust={adjustButee}
+      selected={selected}
+      onSelect={setSelected}
+      scaleSource={scaleSource}
+      axes={mmAxes}
+      depths={markerDepths}
+      measured={refMesures()}
+      onRealDim={setRealDim}
+    />
   );
+  const panelBody =
+    panel === 'echelle' ? (
+      measure('echelle')
+    ) : (
+      <>
+        {dense && <DenseProfileCard dense={dense} />}
+        {measure('reperes')}
+      </>
+    );
 
   return (
     <Box sx={{ height: '100dvh', display: 'flex', flexDirection: 'column', bgcolor: 'background.default' }}>
-      <AppBar position="static" elevation={mobile ? 0 : 1} sx={mobile ? { background: 'linear-gradient(135deg, #0f2238 0%, #1f3a5f 60%, #1b5e8c 100%)', pt: 'env(safe-area-inset-top)' } : undefined}>
-        <Toolbar variant="dense" sx={{ gap: 1 }}>
-          <IconButton edge="start" color="inherit" aria-label="Menu" onClick={() => setDrawerOpen(true)}>
-            <MenuIcon />
-          </IconButton>
-          <Typography variant="h6" noWrap sx={{ flex: 1, fontSize: { xs: 16, sm: 20 }, fontWeight: 700, letterSpacing: 0.5 }}>
-            {mobile ? 'Analyse clé' : 'Analyse Photo clé plate'}
-          </Typography>
-          <Tooltip title="Scanner une clé">
-            <IconButton color="inherit" onClick={() => setScanner(true)}>
-              <CameraAltIcon />
-            </IconButton>
-          </Tooltip>
-          <Tooltip title="Recentrer">
-            <span>
-              <IconButton color="inherit" onClick={() => fit()} disabled={!image}>
-                <FitScreenIcon />
-              </IconButton>
-            </span>
-          </Tooltip>
-        </Toolbar>
-        {busy && <LinearProgress color="secondary" />}
-      </AppBar>
-
-      {/* Actions : rangées sur ordinateur, bande défilante sur smartphone. */}
-      <Box
-        component="nav"
-        sx={{
-          display: { xs: 'none', md: 'flex' },
-          gap: 1,
-          px: 1,
-          py: 1,
-          flexWrap: { xs: 'nowrap', md: 'wrap' },
-          overflowX: { xs: 'auto', md: 'visible' },
-          scrollbarWidth: 'none',
-          bgcolor: 'background.paper',
-          borderBottom: 1,
-          borderColor: 'divider',
-        }}
-      >
-        {actions.map((a) => (
-          <Button
-            key={a.label}
-            size="small"
-            variant={a.primary ? 'contained' : 'outlined'}
-            startIcon={a.icon}
-            onClick={() => void a.onClick()}
-            disabled={(busy || !image) && !a.always}
-            sx={{ flexShrink: 0, whiteSpace: 'nowrap', textTransform: 'none', borderRadius: 5 }}
+      <header className="relative z-10 flex items-center gap-3 bg-gradient-to-r from-slate-900 via-[#1f3a5f] to-sky-800 px-4 pb-2.5 pt-[calc(env(safe-area-inset-top)+10px)] text-white shadow-md">
+        <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-white/15 ring-1 ring-white/25">
+          <KeyIcon fontSize="small" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <h1 className="m-0 truncate text-base font-bold tracking-wide sm:text-lg">Analyse Photo clé plate</h1>
+          <p className="m-0 truncate text-[11px] text-sky-100/80">Profondeur des creux à l’échelle réelle</p>
+        </div>
+        {keyKind && (
+          <span
+            className={`shrink-0 rounded-full px-3 py-1 text-xs font-bold shadow ring-1 ${kindCut ? 'bg-emerald-500 text-white ring-emerald-300/60' : 'bg-amber-400 text-amber-950 ring-amber-200/70'}`}
           >
-            {mobile ? a.short : a.label}
-          </Button>
-        ))}
-      </Box>
-
-      <Box sx={{ px: 1, pt: 1, display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
-        {faces && (
-          <ToggleButtonGroup size="small" exclusive value={face} onChange={(_, v) => v && switchFace(v)} disabled={busy}>
-            <ToggleButton value="recto" sx={{ py: 0.25, px: 1.5 }}>
-              Recto
-            </ToggleButton>
-            <ToggleButton value="verso" sx={{ py: 0.25, px: 1.5 }}>
-              Verso
-            </ToggleButton>
-          </ToggleButtonGroup>
+            {kindCut ? `Clé taillée · ${keyKind.creux} creux` : 'Ébauche'}
+          </span>
         )}
-        {mode !== 'pan' && (
-          <Chip size="small" color="warning" label={mode === 'manual' ? 'Calibration' : mode === 'origin' ? 'Origine des axes' : mode === 'scale' ? (annotationStart ? 'X,Y : pointe' : 'X,Y : cran de butée') : 'Tracé des repères'} onDelete={stopMode} />
-        )}
-      </Box>
+        {busy && <LinearProgress color="secondary" sx={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 3 }} />}
+      </header>
 
-      <Box sx={{ position: 'relative', flex: 1, display: 'flex', flexDirection: 'column', minHeight: 180 }}>
-      {mmAxes && image && (
-        <ScaleNudge umPerPxX={mmAxes.mmPerPx * 1000} umPerPxY={(mmAxes.mmPerPxY ?? mmAxes.mmPerPx) * 1000} onNudge={nudgeScale} compact={mobile} />
+      {!mobile && (
+        <nav className="flex gap-2 border-b border-slate-200 bg-white px-3 py-2">
+          {tools.map((t) => (
+            <button
+              key={t.id}
+              disabled={toolDisabled(t)}
+              onClick={t.onClick}
+              className={`flex items-center gap-1.5 rounded-full px-4 py-1.5 text-sm font-semibold transition active:scale-[0.97] disabled:cursor-default disabled:opacity-40 ${
+                t.active ? 'bg-[#1f3a5f] text-white shadow' : t.id === 'upload' ? 'bg-sky-50 text-sky-900 ring-1 ring-sky-200 hover:bg-sky-100' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              {t.icon}
+              {t.label}
+            </button>
+          ))}
+        </nav>
       )}
-      {(() => {
-        const main = (
+
+      <Box sx={{ flex: 1, minHeight: 0, display: 'flex' }}>
+        <Box sx={{ position: 'relative', flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 180 }}>
           <Viewer
             source={source ?? preview}
             width={image?.width ?? preview?.width ?? 0}
@@ -1632,78 +994,45 @@ export default function App() {
             butee={viewButee}
             factorX={factor.x}
             aiAxis={axes?.frame.u ?? null}
-            bitting={SHOW_PROFILE && !showOriginal && !(showDense && dense) ? bitting : null}
-            dense={showDense && !showOriginal ? dense : null}
-            depths={showOriginal ? null : markerDepths}
+            bitting={SHOW_PROFILE && !(showDense && dense) ? bitting : null}
+            dense={showDense ? dense : null}
+            depths={markerDepths}
             guides={viewGuides}
             onImageClick={onImageClick}
             compact={mobile}
           />
-        );
-        if (!faces || !otherSnap) return main;
-        // Recto et verso affichés ensemble (recto en haut), même échelle et MÊME ZOOM : déplacer ou
-        // zoomer l'une déplace l'autre. Les outils agissent sur la face active (cadre bleu).
-        const other = (
-          <Viewer
-            source={otherBitmap}
-            width={otherSnap.image.width}
-            height={otherSnap.image.height}
-            place={placeOf(otherSnap.image)}
-            onSize={() => undefined}
-            onFit={() => fit()}
-            mode="pan"
-            pts={[]}
-            annotations={otherSnap.annotations}
-            annotationStart={null}
-            axes={otherSnap.axes}
-            butee={otherSnap.axes ? buteeMarker(otherSnap.axes.frame, otherSnap.axes.mmPerPx, otherSnap.axes.buteeHeightPx) : null}
-            factorX={otherFactor.x}
-            onImageClick={() => undefined}
-            compact={mobile}
-          />
-        );
-        const pane = (f: Face, node: ReactNode) => (
-          <Box
-            key={f}
-            onDoubleClick={() => f !== face && switchFace(f)}
-            sx={{ position: 'relative', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', border: 2, borderColor: f === face ? 'primary.main' : 'transparent', borderRadius: 1 }}
-          >
-            {node}
-            <Chip
-              size="small"
-              label={f === 'recto' ? 'Recto' : 'Verso'}
-              color={f === face ? 'primary' : 'default'}
-              onClick={() => f !== face && switchFace(f)}
-              sx={{ position: 'absolute', top: 6, right: 6, zIndex: 2 }}
-            />
-          </Box>
-        );
-        return (
-          <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 0.5, minHeight: 0 }}>
-            {pane('recto', face === 'recto' ? main : other)}
-            {pane('verso', face === 'verso' ? main : other)}
-          </Box>
-        );
-      })()}
-        {keyKind && !showOriginal && <KeyKindBadge info={keyKind} />}
-        {show3d && mmAxes?.pose && <Pose3DView pose={mmAxes.pose} onClose={() => setShow3d(false)} />}
-        {!image && !busy && (
-          // Accueil : scanner directement depuis l'app, ou importer une photo.
-          <div className="pointer-events-none absolute inset-0 z-[3] flex items-center justify-center p-5">
-            <div className="pointer-events-auto w-full max-w-sm rounded-3xl bg-white/95 p-6 text-center shadow-2xl ring-1 ring-black/5 backdrop-blur">
-              <div className="mx-auto mb-3 grid h-14 w-14 place-items-center rounded-2xl bg-gradient-to-br from-sky-400 to-blue-700 text-white shadow-lg">
-                <KeyIcon />
+          {keyKind && <KeyKindBadge info={keyKind} />}
+          {busy && (
+            // Chargement : voile léger et anneau animé au-dessus de la photo (la photo reste visible).
+            <div className="pointer-events-none absolute inset-0 z-[5] grid place-items-center bg-slate-900/25 backdrop-blur-[1px]">
+              <div className="flex items-center gap-3 rounded-2xl bg-white/95 px-4 py-3 text-sm font-semibold text-slate-800 shadow-xl ring-1 ring-black/5">
+                <span className="h-5 w-5 animate-spin rounded-full border-[3px] border-sky-200 border-t-sky-600" />
+                Analyse de la clé…
               </div>
-              <h2 className="mb-1 text-lg font-bold text-slate-900">Scanner une clé</h2>
-              <p className="mb-5 text-sm text-slate-500">Clé à plat sur un fond uni : détourage, butée, pointe et creux sont trouvés automatiquement.</p>
-              <button onClick={() => setScanner(true)} className="mb-2 flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-sky-500 to-blue-700 py-3.5 text-base font-semibold text-white shadow-lg shadow-sky-500/30 active:scale-[0.98]">
-                <CameraAltIcon fontSize="small" /> Scanner la clé
-              </button>
-              <button onClick={openPhotos} className="w-full rounded-2xl bg-slate-100 py-3 text-sm font-semibold text-slate-700 active:scale-[0.98]">
-                Importer une photo
-              </button>
             </div>
-          </div>
+          )}
+          {!image && !busy && (
+            <div className="pointer-events-none absolute inset-0 z-[3] flex items-center justify-center p-5">
+              <div className="pointer-events-auto w-full max-w-sm rounded-3xl bg-white/95 p-6 text-center shadow-2xl ring-1 ring-black/5 backdrop-blur">
+                <div className="mx-auto mb-3 grid h-14 w-14 place-items-center rounded-2xl bg-gradient-to-br from-sky-400 to-blue-700 text-white shadow-lg">
+                  <KeyIcon />
+                </div>
+                <h2 className="mb-1 text-lg font-bold text-slate-900">Importer une clé</h2>
+                <p className="mb-5 text-sm text-slate-500">Clé plate à plat sur un fond uni : détourage, butée, pointe et creux sont trouvés automatiquement, en px.</p>
+                <button onClick={openPhotos} className="flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-sky-500 to-blue-700 py-3.5 text-base font-semibold text-white shadow-lg shadow-sky-500/30 active:scale-[0.98]">
+                  <AddPhotoAlternateIcon fontSize="small" /> Importer une photo
+                </button>
+              </div>
+            </div>
+          )}
+        </Box>
+        {!mobile && image && panel && (
+          <aside className="flex w-[380px] shrink-0 flex-col overflow-auto border-l border-slate-200 bg-white">
+            <div className="sticky top-0 z-[1] border-b border-slate-200 bg-white/95 px-4 py-2.5 text-sm font-bold text-slate-800 backdrop-blur">
+              {panel === 'echelle' ? 'Échelle de la clé' : `Repères de profondeur (${annotations.length})`}
+            </div>
+            {panelBody}
+          </aside>
         )}
       </Box>
 
@@ -1722,177 +1051,50 @@ export default function App() {
           onLayout={() => fit()}
         />
       )}
-      <Typography variant="body2" color="text.secondary" sx={{ px: 1.5, py: 0.5, minHeight: 28, ...(mobile && { fontSize: 12, minHeight: 0, maxHeight: 54, overflow: 'auto' }) }}>
-        {info}
-      </Typography>
-
-      {!hideResults && !mobile && (
-        <Paper square elevation={2} sx={{ display: 'flex', flexDirection: 'column', maxHeight: { xs: '32dvh', md: 300 } }}>
-          {resultsPanel}
-        </Paper>
-      )}
+      {info && <p className="m-0 border-t border-slate-200 bg-white px-4 py-1.5 text-xs text-slate-600 md:text-sm">{info}</p>}
 
       {mobile && (
         <>
-          <MobileBar
-            hasImage={!!image}
-            busy={busy}
-            results={annotations.length + (dense?.creux.length ?? 0)}
-            onMenu={() => setDrawerOpen(true)}
-            onTools={() => setSheet('outils')}
-            onScan={() => setScanner(true)}
-            onResults={() => setSheet('resultats')}
-            onFit={() => fit()}
-          />
+          <nav className="grid grid-cols-5 gap-1 border-t border-slate-200 bg-white px-1.5 pb-[calc(env(safe-area-inset-bottom)+6px)] pt-1.5">
+            {tools.map((t) => (
+              <button
+                key={t.id}
+                disabled={toolDisabled(t)}
+                onClick={t.onClick}
+                className={`flex flex-col items-center gap-0.5 rounded-xl px-1 py-1.5 text-[10px] font-semibold leading-tight active:scale-95 disabled:opacity-40 ${t.active ? 'bg-[#1f3a5f] text-white' : 'text-slate-700'}`}
+              >
+                {t.icon}
+                {t.label}
+              </button>
+            ))}
+          </nav>
           <SwipeableDrawer
             anchor="bottom"
-            open={sheet !== null}
+            open={!!panel && !!image}
             onOpen={() => undefined}
-            onClose={() => setSheet(null)}
+            onClose={() => setPanel(null)}
             disableSwipeToOpen
-            slotProps={{ paper: { sx: { borderTopLeftRadius: 24, borderTopRightRadius: 24, maxHeight: '78dvh', pb: 'env(safe-area-inset-bottom)' } } }}
+            slotProps={{ paper: { sx: { borderTopLeftRadius: 24, borderTopRightRadius: 24, maxHeight: '74dvh', pb: 'env(safe-area-inset-bottom)' } } }}
           >
             <div className="mx-auto mb-1 mt-2.5 h-1.5 w-10 rounded-full bg-slate-300" />
-            {sheet === 'outils' ? (
-              <div className="grid grid-cols-3 gap-2.5 p-4">
-                {actions.map((a) => (
-                  <button
-                    key={a.label}
-                    disabled={(busy || !image) && !a.always}
-                    onClick={() => {
-                      setSheet(null);
-                      void a.onClick();
-                    }}
-                    className={`flex flex-col items-center gap-1.5 rounded-2xl px-2 py-3.5 text-xs font-semibold active:scale-95 disabled:opacity-40 ${a.primary ? 'bg-blue-50 text-blue-900' : 'bg-slate-100 text-slate-700'}`}
-                  >
-                    <span className="text-[22px] leading-none">{a.icon}</span>
-                    {a.short}
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <Box sx={{ display: 'flex', flexDirection: 'column', minHeight: '40dvh', maxHeight: '74dvh' }}>{resultsPanel}</Box>
-            )}
+            <div className="px-4 pb-1 text-sm font-bold text-slate-800">{panel === 'echelle' ? 'Échelle de la clé' : `Repères de profondeur (${annotations.length})`}</div>
+            <Box sx={{ overflow: 'auto' }}>{panelBody}</Box>
           </SwipeableDrawer>
         </>
       )}
       {!mobile && formOpen && keyKind && <ScanForm key={image?.id} mobile={false} detected={{ kind: keyKind.kind, creux: keyKind.creux, profondeurs: dense?.creux.map((c) => c.profondeurReelleMm ?? c.hauteurDosMm ?? null) }} onSubmit={submitScanForm} references={refSuggest} onClose={() => setFormOpen(false)} />}
-      {dashboardOpen && <ModelDashboard onClose={() => setDashboardOpen(false)} />}
-      {scanLogOpen && <ScanLog onClose={() => setScanLogOpen(false)} />}
       {depthsOpen && <DepthsDialog onClose={() => setDepthsOpen(false)} />}
-      {scanner && <KeyScanner onCapture={onScan} onGallery={scanFallback} onClose={() => setScanner(false)} />}
-
-      <Drawer anchor="left" open={drawerOpen} onClose={() => setDrawerOpen(false)}>
-        <Box sx={{ width: 300 }} role="presentation">
-          {menu.map((group) => (
-            <List key={group.title} dense subheader={<ListSubheader>{group.title}</ListSubheader>}>
-              {group.items.map((item) => (
-                <ListItemButton
-                  key={item.label}
-                  disabled={!image && group.title !== 'Session'}
-                  onClick={() => {
-                    setDrawerOpen(false);
-                    void item.onClick();
-                  }}
-                >
-                  <ListItemIcon sx={{ minWidth: 40 }}>
-                    {item.checked !== undefined ? <Checkbox edge="start" size="small" checked={item.checked} tabIndex={-1} disableRipple sx={{ p: 0 }} /> : item.icon}
-                  </ListItemIcon>
-                  <ListItemText primary={item.label} secondary={!mobile ? item.hint : undefined} />
-                </ListItemButton>
-              ))}
-            </List>
-          ))}
-        </Box>
-      </Drawer>
-
-      {catalogOpen && (
-        <CatalogDialog
-          reference={lastRef.reference}
-          brand={lastRef.brand}
-          onClose={() => setCatalogOpen(false)}
-          onApply={(r) => {
-            setCatalogOpen(false);
-            if (r.dimensions.bladeLengthMm) setBladeLengthMm(r.dimensions.bladeLengthMm);
-            if (r.dimensions.depthStepMm) setDepthStep({ mm: r.dimensions.depthStepMm, fromCatalog: true });
-            setLastRef((p) => ({ ...p, reference: r.reference }));
-            setInfo(`Cotes catalogue ${r.reference} appliquées — « X,Y » pour poser l’échelle avec la longueur de lame.`);
-          }}
-        />
-      )}
       <AntiOcrShield />
-      {identifyOpen && <IdentifyDialog onClose={() => setIdentifyOpen(false)} onApply={(res, recto, verso) => void applyIdentification(res, recto, verso)} />}
-      {axesDialog && (
-        <AxesDialog
-          keyLengthMm={(() => {
-            // Échelles affichées chiffrées (× facteur X) dans la fenêtre de saisie.
-            const real = bladeLengthMm ?? mmAxes?.keyLengthMm ?? lastAxesInput.keyLengthMm;
-            return real === null ? null : Math.round(real * factor.x * 1000) / 1000;
-          })()}
-          stepMm={mmAxes?.stepMm ?? lastAxesInput.stepMm}
-          hasAxes={!!axes}
-          lengthPx={(scaleFrame ?? axes?.frame)?.lengthPx ?? null}
-          gaps={lastGaps.map((g) => g * factor.x)}
-          onApply={(l, st, g) => void applyAxes(l, st, g)}
-          onRemove={removeAxes}
-          onClose={() => {
-            setAxesDialog(false);
-            setScaleFrame(null);
-          }}
-        />
-      )}
-      {paletteOpen && (
-        <PaletteDialog
-          palette={palette}
-          loading={paletteBusy}
-          error={paletteError}
-          onClose={() => setPaletteOpen(false)}
-        />
-      )}
-      {settingsOpen && (
-        <ImageSettings
-          brightness={brightness}
-          contrast={contrast}
-          onChange={(bv, cv) => {
-            setBrightness(bv);
-            setContrast(cv);
-          }}
-          onClose={() => setSettingsOpen(false)}
-        />
-      )}
       <input
         ref={photoInput}
         type="file"
         hidden
         accept=".jpg,.jpeg,.png,.bmp,.webp,image/*"
         onChange={(e) => {
-          // Une seule photo par clé, placée automatiquement comme au scan (tête à gauche, dents en haut).
+          // Une seule photo par clé, placée automatiquement (tête à gauche, pointe à droite, dents en haut).
           const f = e.target.files?.[0];
           e.target.value = '';
           if (f) void openPhoto(f);
-        }}
-      />
-      <input
-        ref={cameraInput}
-        type="file"
-        hidden
-        accept="image/*"
-        capture="environment"
-        onChange={(e) => {
-          const f = e.target.files?.[0];
-          e.target.value = '';
-          if (f) void openPhoto(f);
-        }}
-      />
-      <input
-        ref={sessionInput}
-        type="file"
-        hidden
-        accept=".mbsession"
-        onChange={(e) => {
-          const f = e.target.files?.[0];
-          e.target.value = '';
-          if (f) void loadSession(f);
         }}
       />
     </Box>
@@ -1910,10 +1112,3 @@ interface FaceSnap {
   markerMm?: Array<number | null>;
 }
 
-interface DrawerItem {
-  label: string;
-  onClick: () => unknown;
-  icon?: ReactNode;
-  checked?: boolean;
-  hint?: string;
-}
