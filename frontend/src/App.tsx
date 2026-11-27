@@ -864,8 +864,6 @@ export default function App() {
       }
     });
 
-  };
-
   const exportBlank = () =>
     image &&
     withBusy(async () => {
