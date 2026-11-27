@@ -3,6 +3,7 @@ import { ImageStoreService } from '../image-store.service';
 import { blankSignature } from './blank-signature';
 import { KeyKind, normalizeProfile } from './reference-model';
 import { references } from './reference-store';
+import { learning } from '../apprentissage/learning-store';
 
 const text = (v: unknown, max = 40) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
 /** Nombre fini dans [lo, hi], sinon null. */
@@ -39,13 +40,31 @@ export class ReferencesController {
     void references.load();
   }
 
-  /** Signature de forme de la clé de la photo (null si la clé n'est pas détectée). */
+  /** Signatures déjà calculées (photo « id:version ») : la reconnaissance suivante répond sans recalcul. */
+  private readonly sigCache = new Map<string, ReturnType<typeof blankSignature>>();
+
+  /** Signature de forme de la clé de la photo (null si la clé n'est pas détectée), mise en cache par version. */
   private async signatureOf(imageId: string) {
     try {
       await this.store.ready(imageId);
-      return blankSignature(this.store.segmentation(imageId), this.store.gray(imageId));
+      const k = `${imageId}:${this.store.get(imageId).version}`;
+      if (!this.sigCache.has(k)) {
+        this.sigCache.set(k, blankSignature(this.store.segmentation(imageId), this.store.gray(imageId)));
+        if (this.sigCache.size > 50) this.sigCache.delete(this.sigCache.keys().next().value as string);
+      }
+      return this.sigCache.get(k) ?? null;
     } catch {
       return null;
+    }
+  }
+
+  /** Lot 7 : signature cran (outil « à cran ») et forme du bout (outil 5), calculées avec le placement. */
+  private cranBout(imageId: string): { cran: number[] | null; bout: number[] | null } {
+    try {
+      const e = this.store.autoEnds(imageId);
+      return { cran: e.cran?.features ?? null, bout: e.bout ?? null };
+    } catch {
+      return { cran: null, bout: null };
     }
   }
 
@@ -82,12 +101,17 @@ export class ReferencesController {
   /** Reconnaissance de l'ébauche : body = mesures du scan (+ texte lu ou saisi, facultatif). */
   @Post(':imageId/match')
   async match(@Param('imageId', ParseUUIDPipe) imageId: string, @Body() b: Mesures & { texte?: unknown }) {
+    const t0 = performance.now();
     const m = this.mesures(b);
     const ratio = m.longueurPx && m.largeurPx ? m.largeurPx / m.longueurPx : null;
-    return references.match(
-      { signature: await this.signatureOf(imageId), ratio, profil: m.profil, cleType: m.cleType, longueurMm: m.longueurMm, largeurMm: m.largeurMm, creux: m.creuxDetectes },
+    const res = await references.match(
+      { signature: await this.signatureOf(imageId), ratio, profil: m.profil, cleType: m.cleType, longueurMm: m.longueurMm, largeurMm: m.largeurMm, creux: m.creuxDetectes, ...this.cranBout(imageId) },
       text(b?.texte, 120),
     );
+    const ms = Math.round(performance.now() - t0);
+    const top = res.matches[0];
+    void learning.annotate(imageId, { reference: { meilleure: top?.libelle ?? null, score: top?.score ?? null, reconnue: !!res.recognized, ms } });
+    return { ...res, ms };
   }
 
   /** Enregistre la clé sous sa référence : body { reference, marque?, longueurMm?, largeurMm?, creux?, + mesures du scan }. */
@@ -115,6 +139,7 @@ export class ReferencesController {
       largeurPx: m.largeurPx,
       signature: await this.signatureOf(imageId),
       profil: m.profil,
+      ...this.cranBout(imageId),
     });
   }
 

@@ -9,7 +9,12 @@ import { dirname, join } from 'node:path';
 import { learning, PgClient } from '../apprentissage/learning-store';
 import { BlankSignature } from './blank-signature';
 import { CATALOGUE_EBAUCHES, CATALOGUE_SOURCE } from './ebauches-catalogue';
-import { KeyKind, RefInfo, RefMatch, RefQuery, RefSample, rankReferences, readReference, refKey } from './reference-model';
+import { KeyKind, RefInfo, RefMatch, RefQuery, RefSample, criteriaDistances, criteriaVector, rankReferences, readReference, refKey } from './reference-model';
+import { perceptrons } from '../apprentissage/perceptrons';
+
+/** Perceptron « reference/correspondance » : probabilité que la référence soit la bonne (null tant qu'il n'a rien appris). */
+const refScorer = (crit: Array<number | null>) =>
+  perceptrons.updates('reference', 'correspondance') ? perceptrons.predict('reference', 'correspondance', criteriaVector(crit)) : null;
 
 export interface NewReference {
   libelle: string;
@@ -30,6 +35,9 @@ export interface NewReference {
   largeurPx: number | null;
   signature: BlankSignature | null;
   profil: number[] | null;
+  /** Signature cran (outil « à cran ») et forme du bout (outil 5) de la clé scannée. */
+  cran: number[] | null;
+  bout: number[] | null;
 }
 
 interface FileDb {
@@ -117,7 +125,7 @@ class ReferenceStore {
     if (this.cache) return this.cache;
     if (this.pg) {
       const refs = await this.pg.query('SELECT reference, libelle, marque, longueur_mm, largeur_mm, creux, echantillons FROM references_cles ORDER BY libelle');
-      const smp = await this.pg.query('SELECT reference, signature, ratio, profil, cle_type, longueur_mm, largeur_mm FROM reference_profils');
+      const smp = await this.pg.query('SELECT reference, signature, ratio, profil, cle_type, longueur_mm, largeur_mm, cran_bout FROM reference_profils');
       this.cache = {
         refs: refs.rows.map((r) => ({
           reference: String(r.reference), libelle: String(r.libelle), marque: (r.marque as string) ?? null,
@@ -126,6 +134,7 @@ class ReferenceStore {
         samples: smp.rows.map((r) => ({
           reference: String(r.reference), signature: (r.signature as BlankSignature) ?? null, ratio: num(r.ratio),
           profil: (r.profil as number[]) ?? null, cleType: (r.cle_type as KeyKind) ?? null, longueurMm: num(r.longueur_mm), largeurMm: num(r.largeur_mm), creux: null,
+          cran: ((r.cran_bout as { cran?: number[] } | null)?.cran) ?? null, bout: ((r.cran_bout as { bout?: number[] } | null)?.bout) ?? null,
         })),
       };
     } else {
@@ -152,7 +161,7 @@ class ReferenceStore {
   /** Références les plus ressemblantes à la clé (les 5 premières). */
   async match(q: RefQuery, texte?: string | null): Promise<{ matches: RefMatch[]; recognized: RefMatch | null; minScore: number }> {
     const { refs, samples } = await this.data();
-    const matches = rankReferences(q, samples, refs, texte).slice(0, 5);
+    const matches = rankReferences(q, samples, refs, texte, refScorer).slice(0, 5);
     const top = matches[0] ?? null;
     return { matches, recognized: top && top.score >= REFERENCE_MIN_SCORE ? top : null, minScore: REFERENCE_MIN_SCORE };
   }
@@ -171,7 +180,30 @@ class ReferenceStore {
     const key = refKey(libelle);
     const ratio = n.longueurPx && n.largeurPx && n.longueurPx > 0 ? Math.round((n.largeurPx / n.longueurPx) * 10000) / 10000 : null;
     const lMm = n.longueurMm ?? n.longueurMesureMm, wMm = n.largeurMm ?? n.largeurMesureMm;
-    const sample: RefSample = { reference: key, signature: n.signature, ratio, profil: n.profil, cleType: n.cleType, longueurMm: lMm, largeurMm: wMm, creux: n.creux };
+    const sample: RefSample = { reference: key, signature: n.signature, ratio, profil: n.profil, cleType: n.cleType, longueurMm: lMm, largeurMm: wMm, creux: n.creux, cran: n.cran, bout: n.bout };
+    // Référence confirmée → apprentissage du perceptron « reference/correspondance » : distances à la bonne référence
+    // (cible 1) et aux trois meilleures autres (cible 0), avant d'ajouter ce profil à la base.
+    {
+      const { samples } = await this.data();
+      const q: RefQuery = {
+        signature: n.signature, ratio, profil: n.profil, cleType: n.cleType, longueurMm: n.longueurMesureMm, largeurMm: n.largeurMesureMm,
+        creux: n.creuxDetectes, cran: n.cran, bout: n.bout,
+      };
+      const best = new Map<string, Array<number | null>>();
+      for (const s of samples) {
+        const crit = criteriaDistances(q, s);
+        const known = best.get(s.reference);
+        const sum = (c: Array<number | null>) => c.reduce<number>((a, x) => a + (x ?? 2.5), 0);
+        if (!known || sum(crit) < sum(known)) best.set(s.reference, crit);
+      }
+      const good = best.get(key);
+      if (good) {
+        perceptrons.train('reference', 'correspondance', criteriaVector(good), 1, 'reference', n.photoId);
+        effets.push('poids de reconnaissance ajustés (référence confirmée)');
+      }
+      const others = [...best.entries()].filter(([r]) => r !== key).sort((a, b) => a[1].reduce<number>((s, x) => s + (x ?? 2.5), 0) - b[1].reduce<number>((s, x) => s + (x ?? 2.5), 0)).slice(0, 3);
+      for (const [, crit] of others) perceptrons.train('reference', 'correspondance', criteriaVector(crit), 0, 'reference', n.photoId);
+    }
     let echantillons = 1;
     let saved = false;
     this.saving = this.saving.then(async () => {
@@ -188,9 +220,10 @@ class ReferenceStore {
         );
         echantillons = Number(rows[0]?.echantillons) || 1;
         await this.pg.query(
-          `INSERT INTO reference_profils (reference, photo_id, cle_type, longueur_px, largeur_px, ratio, longueur_mm, largeur_mm, creux_detectes, signature, profil)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-          [key, n.photoId, n.cleType, n.longueurPx, n.largeurPx, ratio, lMm, wMm, n.creuxDetectes, n.signature ? JSON.stringify(n.signature) : null, n.profil ? JSON.stringify(n.profil) : null],
+          `INSERT INTO reference_profils (reference, photo_id, cle_type, longueur_px, largeur_px, ratio, longueur_mm, largeur_mm, creux_detectes, signature, profil, cran_bout)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+          [key, n.photoId, n.cleType, n.longueurPx, n.largeurPx, ratio, lMm, wMm, n.creuxDetectes, n.signature ? JSON.stringify(n.signature) : null, n.profil ? JSON.stringify(n.profil) : null,
+            n.cran || n.bout ? JSON.stringify({ cran: n.cran, bout: n.bout }) : null],
         );
       } else {
         const f = this.file!;

@@ -235,7 +235,9 @@ CREATE TABLE IF NOT EXISTS reference_profils (
   signature jsonb,
   profil jsonb
 );
-CREATE INDEX IF NOT EXISTS reference_profils_ref ON reference_profils (reference);`;
+CREATE INDEX IF NOT EXISTS reference_profils_ref ON reference_profils (reference);
+-- Lot 7 : signature cran (outil « à cran ») + forme du bout (outil 5) de chaque profil.
+ALTER TABLE reference_profils ADD COLUMN IF NOT EXISTS cran_bout jsonb;`;
 
 /**
  * Tables de journal purgées quand la base est pleine (les plus anciennes lignes d'abord). La table « ponderations »
