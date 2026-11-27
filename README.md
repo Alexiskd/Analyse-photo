@@ -797,3 +797,39 @@ moins entraînée. `GET /api/learning/base` rend la taille de la base et le dét
   4 s) pour les lectures et les calculs sur une photo déjà envoyée, avec un message d'attente.
 - **Affichage** : la visionneuse ne dessine plus rien quand sa zone fait 0 px (erreur `drawImage` / `InvalidStateError`) ;
   une erreur d'affichage imprévue est montrée en clair. L'appel `/analyze` (rapport texte retiré) n'est plus fait.
+
+### Échelle estimée : profondeur des repères en mm sans échelle saisie
+
+Tant qu'aucune échelle n'est saisie, la colonne des repères affiche une **profondeur estimée** (« ≈ 6,4 », en italique),
+avec son incertitude. Dès qu'une distance réelle X ou Y est saisie dans « Échelle clé », la mesure exacte la remplace.
+
+- **Enregistrement** : chaque échelle saisie (`POST /api/learning/:imageId/echelle`) est gardée dans la table
+  `echelles_saisies` (une ligne par photo : cotes réelles en mm, mêmes cotes en px — le zoom —, type ébauche / clé
+  taillée, nombre de profils, taille de la photo). Une cote invraisemblable (X hors 12–80 mm, Y hors 3–25 mm) n'est pas
+  apprise. Les échelles déjà saisies dans les anciens scans sont reprises une fois. La table n'est jamais purgée et
+  fait partie de la sauvegarde des réglages.
+- **Pondération** (`mesure/echelle-estimee.ts`) : la cote réelle attendue d'une nouvelle clé est la moyenne pondérée des
+  cotes saisies ; une clé compte d'autant plus qu'elle a les mêmes proportions (largeur ÷ longueur), le même type et le
+  même nombre de profils. Des cotes typiques (28,5 mm × 9,5 mm) servent de départ et comptent pour une demi-saisie.
+- **Perceptrons** `echelle-estimee/longueur` et `echelle-estimee/hauteur` (entrées « zoom » : type, double profil,
+  proportions, longueur ÷ diagonale de la photo, taille de la photo, longueur en px) : ils apprennent à chaque saisie
+  l'écart entre la cote réelle et la moyenne pondérée, et corrigent l'estimation après 3 apprentissages.
+- **Conversion** : mm/px = cote estimée ÷ même cote en px sur la photo ; X et Y sont réunis en une seule échelle.
+  `GET /api/learning/echelle-estimee` rend l'échelle, les cotes estimées, l'incertitude (± %) et le nombre d'échelles
+  ressemblantes qui ont compté.
+
+### Code ébauche : reconnaître une ébauche quel que soit le point de vue
+
+`references/code-ebauche.ts` calcule une empreinte de la silhouette de la clé (34 valeurs) et un code lisible
+(« EB-BF855-5C ») faits pour ne pas changer avec la prise de vue :
+
+- silhouette seule (ni couleur, ni reflet, ni texte) : scanner, téléphone, fond clair ou sombre ;
+- repère de la clé et rapports de longueurs prises dans le même sens : rotation, taille, photo de biais ;
+- largeurs et écarts absolus : recto ou verso ; tête « redressée » avant mesure quand le biais la fait pencher ;
+- lame ramenée à sa hauteur d'origine : une clé taillée a le code de son ébauche.
+
+Mesuré sur des silhouettes de synthèse et sur 4 photos réelles retournées, réduites ou écrasées de 18 % : la même
+ébauche s'écarte de 0,00 à 0,04, deux ébauches différentes de 0,04 à 0,12 (deux têtes rondes voisines restent proches).
+Le code est un critère de plus de la reconnaissance des références (`reference-model.ts`, critère « code », enregistré
+avec chaque clé rangée sous sa référence). L'outil marquage le joint à sa réponse et, quand aucune référence n'est
+lisible sur la clé, cherche l'ébauche par sa forme dans les références de cleservia.

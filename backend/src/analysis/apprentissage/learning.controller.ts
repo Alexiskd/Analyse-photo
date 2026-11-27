@@ -1,6 +1,7 @@
 import { BadRequestException, Body, Controller, Get, Header, NotFoundException, Param, ParseUUIDPipe, Post, Query, StreamableFile } from '@nestjs/common';
 import { imageMime, learning, Placement, ScanForm, Verdict } from './learning-store';
 import { perceptrons } from './perceptrons';
+import type { EchelleQuery } from '../mesure/echelle-estimee';
 
 const ECARTS = ['petit', 'moyen', 'grand'] as const;
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
@@ -38,6 +39,24 @@ function cleanMesures(v: unknown): Record<string, unknown> | null {
   };
   const out = round(v, 0) as Record<string, unknown>;
   return JSON.stringify(out).length <= 65536 ? out : null;
+}
+
+/** Mesures d'une clé pour l'échelle estimée (nombres bornés, type connu) ; null sans longueur en px. */
+function echelleQuery(b: Record<string, unknown> | undefined): EchelleQuery | null {
+  const n = (v: unknown, min: number, max: number) => {
+    const x = Number(v);
+    return v !== undefined && v !== null && v !== '' && Number.isFinite(x) && x >= min && x <= max ? x : null;
+  };
+  const longueurPx = n(b?.longueurPx, 1, 100000);
+  if (!longueurPx) return null;
+  return {
+    longueurPx,
+    largeurPx: n(b?.largeurPx, 1, 100000),
+    cleType: b?.cleType === 'taillee' || b?.cleType === 'ebauche' ? b.cleType : null,
+    nbProfils: n(b?.nbProfils, 1, 2),
+    photoW: n(b?.photoW, 1, 100000),
+    photoH: n(b?.photoH, 1, 100000),
+  };
 }
 
 /** Base cleservia : réglages ajustés par les avis et questionnaires de l'utilisateur sur le détourage. */
@@ -230,6 +249,30 @@ export class LearningController {
       commentaire: typeof r.commentaire === 'string' ? r.commentaire.slice(0, 1000) : undefined,
     };
     return learning.form(imageId, form);
+  }
+
+  /**
+   * Échelle estimée d'une clé sans échelle saisie : ?longueurPx (butée → pointe), largeurPx (côté plat → dent la plus
+   * haute), cleType, nbProfils, photoW, photoH → mm/px estimé, cotes estimées, incertitude et nombre d'échelles saisies
+   * qui ont compté.
+   */
+  @Get('echelle-estimee')
+  async echelleEstimee(@Query() q: Record<string, string>) {
+    const query = echelleQuery(q);
+    if (!query) throw new BadRequestException('longueurPx attendu.');
+    return { estimation: await learning.echelleEstimee(query) };
+  }
+
+  /**
+   * Échelle saisie par l'utilisateur : body { axe: 'x' | 'y', mm, longueurPx, largeurPx, cleType, nbProfils, photoW,
+   * photoH }. Enregistrée et apprise (pondération + perceptron de l'axe) ; rend la nouvelle estimation.
+   */
+  @Post(':imageId/echelle')
+  async echelleSaisie(@Param('imageId', ParseUUIDPipe) imageId: string, @Body() b: Record<string, unknown>) {
+    const query = echelleQuery(b);
+    const mm = Number(b?.mm);
+    if (!query || (b?.axe !== 'x' && b?.axe !== 'y') || !Number.isFinite(mm) || mm <= 0) throw new BadRequestException('axe (x ou y), mm et longueurPx attendus.');
+    return learning.echelleSaisie(imageId, b.axe, Math.round(mm * 1000) / 1000, query);
   }
 
   /** Clé taillée ou ébauche (au moins 2 creux ?) : body = statistiques du profil dense ; type enregistré avec la photo. */

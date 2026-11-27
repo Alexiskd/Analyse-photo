@@ -8,6 +8,8 @@
  * - profil de l'ébauche : hauteur du bord des dents de la butée à la pointe, 32 points, divisée par la hauteur
  *   nominale (comparé seulement entre ébauches : sur une clé taillée, il porte la taille) ;
  * - dimensions en mm (longueur butée → pointe, largeur plat → dent) quand une échelle est connue ;
+ * - code ébauche (code-ebauche.ts) : empreinte de la silhouette qui ne change pas avec le point de vue (rotation,
+ *   taille, recto / verso, photo de biais, clé taillée ou non) ;
  * - nombre de creux : chaque référence a un nombre de creux précis (positions de taille), comparé au nombre de creux
  *   détectés sur une clé taillée (une ébauche n'a pas de creux : critère ignoré).
  *
@@ -18,14 +20,16 @@
  * confusions de lecture (O/0, I/1, S/5, B/8, Z/2, G/6) et une faute de frappe par tranche de 5 caractères.
  */
 import { BlankSignature, signatureDistance } from './blank-signature';
+import { distanceCode } from './code-ebauche';
 
-export const REF_FEATURES = ['signature', 'proportions', 'profil', 'dimensions', 'creux', 'cran', 'bout'] as const;
-export const REF_PRIOR = [1, 1, 0.6, 1, 1, 0.8, 0.8];
+export const REF_FEATURES = ['signature', 'proportions', 'profil', 'dimensions', 'creux', 'cran', 'bout', 'code'] as const;
+export const REF_PRIOR = [1, 1, 0.6, 1, 1, 0.8, 0.8, 1.5];
 /**
  * Écart ramené à 1 pour chaque critère : 0,15 de signature, 5 % de proportions, 0,05 de profil, 3 % de dimensions,
- * 1 creux ; cran et bout (lots 4 et 5) sont déjà normalisés (1 = écart typique).
+ * 1 creux ; cran et bout (lots 4 et 5) sont déjà normalisés (1 = écart typique) ; 0,04 de code ébauche (deux prises de vue
+ * de la même ébauche s'écartent de 0,01 à 0,03, deux ébauches différentes de 0,04 à 0,10).
  */
-const SCALES = [0.15, 0.05, 0.05, 0.03, 1, 1, 1];
+const SCALES = [0.15, 0.05, 0.05, 0.03, 1, 1, 1, 0.04];
 const MAX_D = 5;
 export const PROFILE_POINTS = 32;
 
@@ -45,6 +49,8 @@ export interface RefSample {
   cran?: number[] | null;
   /** Forme du bout (outil 5 : effilement, largeur du bout, symétrie, longueur effilée…). */
   bout?: number[] | null;
+  /** Code ébauche (code-ebauche.ts) : empreinte de la silhouette, stable quand le point de vue change. */
+  code?: number[] | null;
 }
 
 export interface RefQuery {
@@ -59,6 +65,7 @@ export interface RefQuery {
   creux: number | null;
   cran?: number[] | null;
   bout?: number[] | null;
+  code?: number[] | null;
 }
 
 export interface RefInfo {
@@ -169,7 +176,7 @@ export function criteriaDistances(q: RefQuery, s: RefSample, cheap = false): Arr
   if (finite(q.largeurMm) && finite(s.largeurMm) && s.largeurMm > 0) dims.push(rel(q.largeurMm, s.largeurMm));
   const dim = dims.length ? dims.reduce((a, b) => a + b, 0) / dims.length : NaN;
   const creux = q.cleType === 'taillee' && finite(q.creux) && finite(s.creux) ? Math.abs(q.creux - s.creux) : NaN;
-  return [sig, prop, prof, dim, creux, cranDistance(q.cran, s.cran), boutDistance(q.bout, s.bout)].map((d, i) => (Number.isFinite(d) ? clip(d, i) : null));
+  return [sig, prop, prof, dim, creux, cranDistance(q.cran, s.cran), boutDistance(q.bout, s.bout), distanceCode(q.code, s.code)].map((d, i) => (Number.isFinite(d) ? clip(d, i) : null));
 }
 
 /** Entrées du perceptron « reference/correspondance » : distances par critère ramenées à 0 → 1 (absent = 0,5). */

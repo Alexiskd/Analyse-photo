@@ -259,7 +259,7 @@ export default function App() {
         if (cancelled) return;
         setMarquage(m);
         const lu = [m.marque?.nom, m.reference?.texte].filter(Boolean).join(' · ');
-        step('marquage', lu ? 'ok' : 'saute', lu || 'rien de lisible');
+        step('marquage', lu || m.code ? 'ok' : 'saute', lu || m.code || 'rien de lisible');
       })
       // Le marquage est facultatif : son échec ne bloque rien et n'ouvre pas d'erreur.
       .catch(() => !cancelled && step('marquage', 'saute', 'lecture impossible'));
@@ -387,7 +387,51 @@ export default function App() {
     const mmPerPxY = axis === 'y' ? k : isMm ? (axes.mmPerPxY ?? axes.mmPerPx) : k;
     setAxes({ ...axes, unit: 'mm', mmPerPx, mmPerPxY, keyLengthMm: Math.round(axes.frame.lengthPx * mmPerPx * 1000) / 1000, stepMm: 1, pose: null, fromMarkers: undefined });
     setRefScale({ imageId: image.id, libelle: 'distances saisies (repères)' });
+    // Échelle saisie : enregistrée et apprise (pondération + perceptron de l'axe) pour estimer les prochaines clés.
+    const em = echelleMesures();
+    if (em) api.echelleSaisie(image, axis, mm, em).then((r) => setEchEst({ imageId: image.id, e: r.estimation })).catch(() => undefined);
   };
+  /** Mesures de la clé pour l'échelle estimée : cotes en px (le zoom), type, nombre de profils, taille de la photo. */
+  const echelleMesures = (): api.EchelleMesures | null => {
+    const m = refMesures();
+    if (!image || !m?.longueurPx) return null;
+    return { longueurPx: m.longueurPx, largeurPx: m.largeurPx, cleType: m.cleType, nbProfils: dense?.nbProfils ?? null, photoW: image.width, photoH: image.height };
+  };
+  // Échelle estimée (sans échelle saisie) : demandée dès que la clé est mesurée et son type connu.
+  const [echEst, setEchEst] = useState<{ imageId: string; e: api.EchelleEstimee | null } | null>(null);
+  useEffect(() => {
+    const em = echelleMesures();
+    if (!image || !em) return;
+    let cancelled = false;
+    const id = image.id;
+    api
+      .echelleEstimee(em)
+      .then((r) => !cancelled && setEchEst({ imageId: id, e: r.estimation }))
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [image?.id, !!dense, keyKind?.kind, dense?.nbProfils, axes?.frame.lengthPx]); // eslint-disable-line react-hooks/exhaustive-deps
+  const estimation = image && echEst?.imageId === image.id ? echEst.e : null;
+  /**
+   * Profondeur ESTIMÉE de chaque repère en mm tant qu'aucune échelle n'est saisie : même mesure que la profondeur
+   * exacte (du côté plat au fond du creux, en px sur la photo) × l'échelle estimée.
+   */
+  const estDepths = useMemo(() => {
+    if (!axes || axes.unit !== 'px' || !estimation || !dense?.lines.length) return null;
+    const gp = teethAndFlatGuides(axes.frame, dense.lines, null)[1];
+    if (!gp) return null;
+    const n = yDir(axes.frame);
+    const y = (p: Point) => (p[0] - axes.frame.origin[0]) * n[0] + (p[1] - axes.frame.origin[1]) * n[1];
+    const flatPx = Math.abs(y(gp.seg[0]));
+    const key = (p: Point) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`;
+    const fromServer = new Map<string, number>();
+    for (const c of dense.creux) if (typeof c.hauteurDosPx === 'number') fromServer.set(key(c.bottom), c.hauteurDosPx);
+    return annotations.map((a) => {
+      const px = fromServer.get(key(a[1])) ?? Math.max(0, Math.max(y(a[0]), y(a[1])) - flatPx);
+      return Math.round(px * estimation.mmPerPx * 10) / 10;
+    });
+  }, [axes, dense, annotations, estimation]);
   // Reconnaissance de l'ébauche dès le premier profil dense de chaque photo : la référence reconnue pose les échelles.
   const refMatched = useRef(new Set<string>());
   useEffect(() => {
@@ -1000,16 +1044,23 @@ export default function App() {
       scaleSource={scaleSource}
       axes={mmAxes}
       depths={markerDepths}
+      estimated={estDepths}
+      estimate={estimation}
       measured={refMesures()}
       onRealDim={setRealDim}
       bords={dense?.bords}
     />
   );
-  const marquageLine = marquage && (marquage.marque || marquage.reference) && (
+  const marquageLine = marquage && (marquage.marque || marquage.reference || marquage.code) && (
     <div className="border-b border-slate-200 px-4 py-2.5 text-sm">
-      <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Marquage gravé</div>
-      <div className="font-bold text-slate-900">{[marquage.marque?.nom, marquage.reference?.texte].filter(Boolean).join(' · ')}</div>
+      <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{marquage.parCode ? 'Ébauche reconnue par sa forme' : 'Marquage gravé'}</div>
+      {(marquage.marque || marquage.reference) && <div className="font-bold text-slate-900">{[marquage.marque?.nom, marquage.reference?.texte].filter(Boolean).join(' · ')}</div>}
       <div className="text-xs text-slate-500">{marquage.message}</div>
+      {marquage.code && (
+        <div className="mt-1 text-xs text-slate-600" title="Empreinte de la silhouette : la même ébauche garde ce code (ou un code voisin) quand la photo est tournée, prise de biais, au verso, ou que la clé est taillée.">
+          Code ébauche : <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono font-semibold text-slate-900">{marquage.code}</span>
+        </div>
+      )}
       {marquage.equivalents && (
         <div className="mt-1 flex flex-wrap gap-1">
           {Object.entries(marquage.equivalents).map(([f, refs]) => (

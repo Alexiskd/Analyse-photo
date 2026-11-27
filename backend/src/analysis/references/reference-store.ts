@@ -38,6 +38,8 @@ export interface NewReference {
   /** Signature cran (outil « à cran ») et forme du bout (outil 5) de la clé scannée. */
   cran: number[] | null;
   bout: number[] | null;
+  /** Code ébauche de la clé scannée (empreinte stable quand le point de vue change). */
+  code?: number[] | null;
 }
 
 interface FileDb {
@@ -135,6 +137,7 @@ class ReferenceStore {
           reference: String(r.reference), signature: (r.signature as BlankSignature) ?? null, ratio: num(r.ratio),
           profil: (r.profil as number[]) ?? null, cleType: (r.cle_type as KeyKind) ?? null, longueurMm: num(r.longueur_mm), largeurMm: num(r.largeur_mm), creux: null,
           cran: ((r.cran_bout as { cran?: number[] } | null)?.cran) ?? null, bout: ((r.cran_bout as { bout?: number[] } | null)?.bout) ?? null,
+          code: ((r.cran_bout as { code?: number[] } | null)?.code) ?? null,
         })),
       };
     } else {
@@ -197,14 +200,14 @@ class ReferenceStore {
     const key = refKey(libelle);
     const ratio = n.longueurPx && n.largeurPx && n.longueurPx > 0 ? Math.round((n.largeurPx / n.longueurPx) * 10000) / 10000 : null;
     const lMm = n.longueurMm ?? n.longueurMesureMm, wMm = n.largeurMm ?? n.largeurMesureMm;
-    const sample: RefSample = { reference: key, signature: n.signature, ratio, profil: n.profil, cleType: n.cleType, longueurMm: lMm, largeurMm: wMm, creux: n.creux, cran: n.cran, bout: n.bout };
+    const sample: RefSample = { reference: key, signature: n.signature, ratio, profil: n.profil, cleType: n.cleType, longueurMm: lMm, largeurMm: wMm, creux: n.creux, cran: n.cran, bout: n.bout, code: n.code ?? null };
     // Référence confirmée → apprentissage du perceptron « reference/correspondance » : distances à la bonne référence
     // (cible 1) et aux trois meilleures autres (cible 0), avant d'ajouter ce profil à la base.
     {
       const { samples } = await this.data();
       const q: RefQuery = {
         signature: n.signature, ratio, profil: n.profil, cleType: n.cleType, longueurMm: n.longueurMesureMm, largeurMm: n.largeurMesureMm,
-        creux: n.creuxDetectes, cran: n.cran, bout: n.bout,
+        creux: n.creuxDetectes, cran: n.cran, bout: n.bout, code: n.code ?? null,
       };
       const best = new Map<string, Array<number | null>>();
       for (const s of samples) {
@@ -241,7 +244,7 @@ class ReferenceStore {
           `INSERT INTO reference_profils (reference, photo_id, cle_type, longueur_px, largeur_px, ratio, longueur_mm, largeur_mm, creux_detectes, signature, profil, cran_bout)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
           [key, n.photoId, n.cleType, n.longueurPx, n.largeurPx, ratio, lMm, wMm, n.creuxDetectes, n.signature ? JSON.stringify(n.signature) : null, n.profil ? JSON.stringify(n.profil) : null,
-            n.cran || n.bout ? JSON.stringify({ cran: n.cran, bout: n.bout }) : null],
+            n.cran || n.bout || n.code ? JSON.stringify({ cran: n.cran, bout: n.bout, code: n.code ?? null }) : null],
         );
       } else {
         const f = this.file!;

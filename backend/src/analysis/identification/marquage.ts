@@ -20,7 +20,7 @@ export interface MarquageResult {
   /** Fabricant de l'ébauche (copie) s'il est lu ou déduit de la forme de la référence. */
   fabricant: string | null;
   /** Référence gravée, ajustée sur les données connues. */
-  reference: { texte: string; lu: string; score: number; source: 'equivalence' | 'catalogue' | 'motif' } | null;
+  reference: { texte: string; lu: string; score: number; source: 'equivalence' | 'catalogue' | 'motif' | 'code' } | null;
   /** Marque de serrure d'après l'équivalence de la référence. */
   serrure: string | null;
   /** Références équivalentes chez les autres fabricants. */
@@ -30,6 +30,10 @@ export interface MarquageResult {
   /** Confiance globale 0 → 1. */
   confiance: number;
   message: string;
+  /** Code ébauche de la clé (empreinte de sa silhouette, stable quand le point de vue change), ex. « EB-7C4A2-91 ». */
+  code?: string | null;
+  /** Ébauche reconnue par sa forme (code ébauche) dans les références de cleservia, quand aucune référence n'est lue. */
+  parCode?: { reference: string; marque: string | null; score: number } | null;
 }
 
 /** Distance d'édition (Levenshtein). */
@@ -193,4 +197,23 @@ export function reconnaitreMarquage(mots: MotLu[]): MarquageResult {
       ? `Marquage lu (${lus.slice(0, 4).join(' ')}) mais ni marque ni référence connue.`
       : 'Aucun marquage lisible sur la clé.';
   return { marque, fabricant, reference: ref, serrure, equivalents: refEq?.refs ?? null, lus, confiance, message };
+}
+
+/**
+ * Aucune référence lue sur la clé : l'ébauche reconnue par sa forme (code ébauche comparé aux références enregistrées
+ * dans cleservia) complète le résultat. Une marque lue sur la clé est gardée ; sinon celle de la référence est prise.
+ */
+export function completerParCode(res: MarquageResult, r: { libelle: string; marque: string | null; score: number }): MarquageResult {
+  if (res.reference) return res;
+  const score = Math.round(Math.min(1, Math.max(0, r.score / 100)) * 100) / 100;
+  const connue = r.marque ? marquePour({ text: normalize(r.marque), confidence: 100, parts: 1 }) : null;
+  const marque = res.marque ?? (r.marque ? { nom: connue?.m.nom ?? r.marque.trim().toUpperCase(), type: connue?.m.type ?? ('serrure' as const), lu: '', score } : null);
+  return {
+    ...res,
+    marque,
+    reference: { texte: r.libelle, lu: '', score, source: 'code' },
+    confiance: Math.max(res.confiance, Math.round(score * 0.8 * 100) / 100),
+    parCode: { reference: r.libelle, marque: r.marque, score: r.score },
+    message: `Aucune référence lisible : ébauche reconnue par sa forme${res.code ? ` (code ${res.code})` : ''} — ${[marque?.nom, r.libelle].filter(Boolean).join(' · ')}, ressemblance ${Math.round(r.score)} %.`,
+  };
 }
