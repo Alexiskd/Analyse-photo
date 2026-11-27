@@ -11,6 +11,7 @@ import { SHADOW_OPTIONS, ShadowOptions } from '../detourage/shadow-cut';
 import { Descripteurs, perceptrons } from './perceptrons';
 import { typeFromStats, typeRule } from '../mesure/type-cle';
 import { PROFONDEUR_OUTILS } from '../mesure/sous-outils';
+import { DonneesCorrigees, DonneesMesurees, corrigerDonnees, fusionnerReponses } from './correction';
 import { EchelleEstimee, EchelleQuery, EchelleSaisie, coteAttendue, estimerEchelle, plausible, zoomFeatures } from '../mesure/echelle-estimee';
 
 export type Verdict = 'ok' | 'ombre' | 'rogne';
@@ -121,6 +122,8 @@ export interface PhotoRecord {
   /** Photo du scan réduite (JPEG), en Postgres seulement. */
   image?: Buffer;
   feedback?: Verdict;
+  /** Données corrigées par le formulaire rempli. */
+  corrige?: DonneesCorrigees;
 }
 
 interface Model {
@@ -150,6 +153,8 @@ CREATE TABLE IF NOT EXISTS photos (
   feedback text
 );
 ALTER TABLE photos ADD COLUMN IF NOT EXISTS cle_type text;
+-- Données corrigées par le formulaire rempli (mesure d'origine + valeurs corrigées + liste des corrections).
+ALTER TABLE photos ADD COLUMN IF NOT EXISTS corrige jsonb;
 ALTER TABLE photos ADD COLUMN IF NOT EXISTS creux integer;
 CREATE TABLE IF NOT EXISTS scan_feedback (
   id bigserial PRIMARY KEY,
@@ -309,6 +314,34 @@ export interface ScanDepths {
   nbProfils?: 1 | 2 | null;
   creux?: number | null;
   profondeursMm: Array<number | null>;
+  /** Données corrigées par le formulaire rempli (null si aucun questionnaire). */
+  corrige?: Pick<DonneesCorrigees, 'cleType' | 'creux' | 'nbProfils' | 'marque' | 'profondeursMm' | 'corrections' | 'placements' | 'date' | 'questionnaires'> | null;
+}
+
+/** Profondeurs en mm d'un placement : celles des repères (affichées sur la photo) si enregistrées, sinon celles des creux. */
+function profondeursDe(m: Record<string, unknown> | null): Array<number | null> {
+  const fin = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v * 100) / 100 : null);
+  const creux = Array.isArray(m?.creux) ? (m!.creux as Array<Record<string, unknown>>) : [];
+  const mm = Array.isArray(m?.profondeursReperesMm) && (m!.profondeursReperesMm as unknown[]).some((v) => fin(v) !== null)
+    ? (m!.profondeursReperesMm as unknown[]).map(fin)
+    : creux.map((c) => fin(c.profondeurMm));
+  return mm.every((v) => v === null) ? [] : mm;
+}
+
+/** Mesures d'un scan telles que l'app les a enregistrées (photo + placement), avant toute correction. */
+export function mesuresDuScan(cleType: unknown, creux: unknown, rendu: Record<string, unknown> | null, mesures: Record<string, unknown> | null): DonneesMesurees {
+  const profil = (rendu?.profil as Record<string, unknown> | undefined) ?? {};
+  const marquage = (rendu?.marquage as Record<string, unknown> | undefined) ?? {};
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  return {
+    cleType: typeof cleType === 'string' ? cleType : typeof rendu?.cleType === 'string' ? (rendu.cleType as string) : null,
+    creux: num(profil.creux) ?? num(creux) ?? num(rendu?.creux),
+    nbProfils: num(profil.nbProfils),
+    marque: typeof marquage.marque === 'string' ? marquage.marque : null,
+    reference: typeof marquage.reference === 'string' ? marquage.reference : null,
+    mmPerPx: num(mesures?.mmPerPx),
+    profondeursMm: profondeursDe(mesures),
+  };
 }
 
 export interface Placement {
@@ -372,7 +405,9 @@ class LearningStore {
       })
       .then(() => this.restoreBackup())
       // Entretien du stockage après le chargement complet (schémas de cleservia et des perceptrons en place).
-      .then(() => void this.prune());
+      .then(() => void this.prune())
+      // Scans déjà questionnés sans données corrigées : repris en arrière-plan (le chargement n'attend pas).
+      .then(() => void this.reprendreCorrections());
     return this.loading;
   }
 
@@ -693,7 +728,60 @@ class LearningStore {
       }
     }).catch((e: Error) => console.warn(`[cleservia] questionnaire non enregistré : ${e.message}`));
     await this.saving;
-    return { effets, ...this.info() };
+    // Données corrigées du scan (mesures reprises avec toutes les réponses reçues pour cette photo), en base.
+    const corrige = await this.corrigerScan(id).catch((e: Error) => {
+      console.warn(`[cleservia] données corrigées non enregistrées : ${e.message}`);
+      return null;
+    });
+    if (corrige) effets.push(corrige.corrections.length ? `données corrigées enregistrées — ${corrige.corrections.join(' ; ')}` : 'données du scan confirmées par le formulaire (aucune valeur à corriger)');
+    return { effets, corrige, ...this.info() };
+  }
+
+  /**
+   * Calcule et enregistre les données corrigées d'un scan : ses mesures (photo + placement) reprises avec les réponses
+   * de tous ses questionnaires (la plus récente l'emporte). null si le scan ou ses questionnaires sont introuvables.
+   */
+  async corrigerScan(id: string): Promise<DonneesCorrigees | null> {
+    await this.load();
+    if (this.pg) {
+      const [ph, pl, fb] = await Promise.all([
+        this.pg.query('SELECT cle_type, creux, rendu FROM photos WHERE id = $1', [id]),
+        this.pg.query('SELECT mesures FROM placements WHERE photo_id = $1', [id]),
+        this.pg.query('SELECT reponses, created_at FROM scan_feedback WHERE photo_id = $1 ORDER BY created_at', [id]),
+      ]);
+      if (!ph.rows[0] || !fb.rows.length) return null;
+      const mesure = mesuresDuScan(ph.rows[0].cle_type, ph.rows[0].creux, (ph.rows[0].rendu as Record<string, unknown>) ?? null, (pl.rows[0]?.mesures as Record<string, unknown>) ?? null);
+      const dernier = fb.rows[fb.rows.length - 1].created_at;
+      const c = corrigerDonnees(mesure, fusionnerReponses(fb.rows.map((r) => (r.reponses as ScanForm) ?? {})), fb.rows.length, new Date(dernier as string).toISOString());
+      await this.pg.query('UPDATE photos SET corrige = $2::jsonb WHERE id = $1', [id, JSON.stringify(c)]);
+      return c;
+    }
+    const p = this.file?.photos.find((x) => x.id === id);
+    const forms = this.forms.filter((f) => f.photoId === id);
+    if (!p || !forms.length) return null;
+    const mesure = mesuresDuScan(null, null, p.rendu ?? null, this.placementsFile.find((x) => x.photoId === id)?.mesures ?? null);
+    p.corrige = corrigerDonnees(mesure, fusionnerReponses(forms.map((f) => f.reponses)), forms.length, forms[forms.length - 1].createdAt);
+    await this.saveFile();
+    return p.corrige;
+  }
+
+  /**
+   * Première mise en service : les scans qui ont déjà un questionnaire mais pas encore de données corrigées sont
+   * repris (500 au plus par démarrage, les plus récents d'abord).
+   */
+  private async reprendreCorrections() {
+    if (!this.pg) return;
+    try {
+      const { rows } = await this.pg.query(
+        `SELECT p.id FROM photos p WHERE p.corrige IS NULL AND EXISTS (SELECT 1 FROM scan_feedback f WHERE f.photo_id = p.id)
+          ORDER BY p.created_at DESC LIMIT 500`,
+      );
+      let n = 0;
+      for (const r of rows) if (await this.corrigerScan(String(r.id)).catch(() => null)) n++;
+      if (n) console.log(`[cleservia] données corrigées : ${n} scans déjà questionnés repris.`);
+    } catch (e) {
+      console.warn(`[cleservia] reprise des données corrigées impossible : ${(e as Error).message}`);
+    }
   }
 
   /**
@@ -1099,13 +1187,7 @@ class LearningStore {
   async depths(limit = 500): Promise<ScanDepths[]> {
     await this.load();
     const n = Math.max(1, Math.min(2000, Math.round(limit) || 500));
-    const out = (id: string, createdAt: string, rendu: Record<string, unknown>, cleType: unknown, m: Record<string, unknown> | null): ScanDepths => {
-      const creux = Array.isArray(m?.creux) ? (m!.creux as Array<Record<string, unknown>>) : [];
-      const fin = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v * 100) / 100 : null);
-      // Profondeurs des repères (celles affichées sur la photo) si enregistrées, sinon celles des creux du profil.
-      const mm = Array.isArray(m?.profondeursReperesMm) && (m!.profondeursReperesMm as unknown[]).some((v) => fin(v) !== null)
-        ? (m!.profondeursReperesMm as unknown[]).map(fin)
-        : creux.map((c) => fin(c.profondeurMm));
+    const out = (id: string, createdAt: string, rendu: Record<string, unknown>, cleType: unknown, m: Record<string, unknown> | null, c?: DonneesCorrigees | null): ScanDepths => {
       return {
         id,
         createdAt,
@@ -1115,19 +1197,22 @@ class LearningStore {
         // Nombre de profils (bords à dent) noté par le profil dense : 1 (haut) ou 2 (double profil) ; null si non noté.
         nbProfils: ((rendu.profil as Record<string, unknown> | undefined)?.nbProfils as 1 | 2 | undefined) ?? null,
         creux: typeof (rendu.profil as Record<string, unknown> | undefined)?.creux === 'number' ? ((rendu.profil as Record<string, unknown>).creux as number) : typeof rendu.creux === 'number' ? (rendu.creux as number) : null,
-        profondeursMm: mm.every((v) => v === null) ? [] : mm,
+        profondeursMm: profondeursDe(m),
+        corrige: c && Array.isArray(c.corrections)
+          ? { cleType: c.cleType, creux: c.creux, nbProfils: c.nbProfils, marque: c.marque, profondeursMm: c.profondeursMm ?? [], corrections: c.corrections, placements: c.placements ?? [], date: c.date, questionnaires: c.questionnaires }
+          : null,
       };
     };
     if (this.pg) {
       const { rows } = await this.pg.query(
-        `SELECT p.id, p.created_at, p.rendu, p.cle_type, pl.mesures FROM photos p LEFT JOIN placements pl ON pl.photo_id = p.id
+        `SELECT p.id, p.created_at, p.rendu, p.cle_type, p.corrige, pl.mesures FROM photos p LEFT JOIN placements pl ON pl.photo_id = p.id
          ORDER BY p.created_at DESC LIMIT $1`,
         [n],
       );
-      return rows.map((r) => out(String(r.id), new Date(r.created_at as string).toISOString(), (r.rendu as Record<string, unknown>) ?? {}, r.cle_type, (r.mesures as Record<string, unknown>) ?? null));
+      return rows.map((r) => out(String(r.id), new Date(r.created_at as string).toISOString(), (r.rendu as Record<string, unknown>) ?? {}, r.cle_type, (r.mesures as Record<string, unknown>) ?? null, (r.corrige as DonneesCorrigees) ?? null));
     }
     const pl = new Map(this.placementsFile.map((x) => [x.photoId, x.mesures ?? null]));
-    return [...(this.file?.photos ?? [])].reverse().slice(0, n).map((p) => out(p.id, p.createdAt, p.rendu ?? {}, null, pl.get(p.id) ?? null));
+    return [...(this.file?.photos ?? [])].reverse().slice(0, n).map((p) => out(p.id, p.createdAt, p.rendu ?? {}, null, pl.get(p.id) ?? null, p.corrige ?? null));
   }
 
   /**
@@ -1139,7 +1224,7 @@ class LearningStore {
     if (this.pg) {
       const [ph, pl, fb] = await Promise.all([
         this.pg.query(
-          `SELECT id, created_at, width, height, params, rendu, feedback, cle_type, creux,
+          `SELECT id, created_at, width, height, params, rendu, feedback, cle_type, creux, corrige,
                   octet_length(image) AS image_octets, octet_length(original) AS original_octets, length(thumbnail) AS vignette_caracteres
              FROM photos WHERE id = $1`,
           [id],

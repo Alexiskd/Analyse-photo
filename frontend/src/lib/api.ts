@@ -282,6 +282,18 @@ export interface ScanDepths {
   nbProfils?: 1 | 2 | null;
   creux?: number | null;
   profondeursMm: Array<number | null>;
+  /** Données corrigées par le formulaire rempli (null si aucun questionnaire) : valeurs corrigées et liste des corrections. */
+  corrige?: {
+    cleType: string | null;
+    creux: number | null;
+    nbProfils: number | null;
+    marque: string | null;
+    profondeursMm: Array<number | null>;
+    corrections: string[];
+    placements: string[];
+    date: string;
+    questionnaires: number;
+  } | null;
 }
 /** Profondeurs en mm de tous les scans enregistrés dans cleservia (plus récents d'abord). */
 export const scanDepths = (limit = 500) => request<ScanDepths[]>(`/api/learning/profondeurs?limit=${limit}`);

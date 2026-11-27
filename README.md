@@ -833,3 +833,20 @@ Mesuré sur des silhouettes de synthèse et sur 4 photos réelles retournées, r
 Le code est un critère de plus de la reconnaissance des références (`reference-model.ts`, critère « code », enregistré
 avec chaque clé rangée sous sa référence). L'outil marquage le joint à sa réponse et, quand aucune référence n'est
 lisible sur la clé, cherche l'ébauche par sa forme dans les références de cleservia.
+
+### Données corrigées par le formulaire
+
+Chaque questionnaire rempli corrige les données du scan **en base** : colonne `corrige` (jsonb) de la table `photos`,
+calculée par `apprentissage/correction.ts`.
+
+- **Valeurs remplacées** : type de clé, nombre de creux (0 pour une ébauche déclarée), double profil, marque,
+  profondeurs réelles saisies en mm ; l'avis « échelle trop grande / trop petite » (1, 3 ou 5 %) corrige l'échelle
+  mm/px et les profondeurs mesurées qui n'ont pas de valeur réelle saisie.
+- **Trace** : la mesure d'origine est gardée à côté (`mesure`), avec la liste lisible des corrections
+  (« creux : 4 → 5 »), les valeurs confirmées, l'origine de chaque profondeur (saisie, échelle corrigée, mesure) et les
+  placements signalés faux sans valeur de remplacement (butée, pointe, axe, orientation, repères).
+- **Plusieurs questionnaires** sur le même scan : la réponse la plus récente à chaque question l'emporte.
+- **Reprise** : au démarrage, les scans déjà questionnés qui n'ont pas encore de données corrigées sont repris
+  (500 au plus par démarrage).
+- **Affichage** : le rapport des scans et l'export CSV utilisent les valeurs corrigées, avec l'étiquette « Corrigé par
+  le formulaire » (ou « Confirmé ») et le détail des corrections ; « Tout afficher » montre la colonne complète.

@@ -11,13 +11,30 @@ const date = (iso: string) => {
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' });
 };
 
-/** CSV pour Excel : séparateur « ; », virgule décimale, une colonne par creux. */
-function toCsv(rows: api.ScanDepths[]): string {
+/**
+ * Valeurs à afficher pour un scan : celles corrigées par le formulaire rempli quand il y en a (la mesure d'origine
+ * reste dans « Tout afficher »), sinon celles mesurées.
+ */
+function effectif(r: api.ScanDepths) {
+  const c = r.corrige;
+  return {
+    cleType: c?.cleType ?? r.cleType,
+    creux: c ? c.creux : (r.creux ?? null),
+    nbProfils: c?.nbProfils ?? r.nbProfils ?? null,
+    profondeursMm: c?.profondeursMm.length ? c.profondeursMm : r.profondeursMm,
+    corrige: !!c && c.corrections.length > 0,
+    confirme: !!c && !c.corrections.length,
+  };
+}
+
+/** CSV pour Excel : séparateur « ; », virgule décimale, une colonne par creux ; valeurs corrigées par le formulaire. */
+function toCsv(all: api.ScanDepths[]): string {
+  const rows = all.map((r) => ({ ...r, ...effectif(r), corrections: r.corrige?.corrections.join(' | ') ?? '' }));
   const max = rows.reduce((m, r) => Math.max(m, r.profondeursMm.length), 0);
   const cell = (v: string | null) => (v === null ? '' : /[;"\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
   const num = (v: number | null | undefined) => (typeof v === 'number' ? v.toFixed(2).replace('.', ',') : '');
-  const head = ['date', 'reference', 'fichier', 'type', ...Array.from({ length: max }, (_, i) => `creux ${i + 1} (mm)`)].join(';');
-  const lines = rows.map((r) => [r.createdAt, cell(r.reference), cell(r.fichier), cell(r.cleType), ...Array.from({ length: max }, (_, i) => num(r.profondeursMm[i]))].join(';'));
+  const head = ['date', 'reference', 'fichier', 'type', 'corrections du formulaire', ...Array.from({ length: max }, (_, i) => `creux ${i + 1} (mm)`)].join(';');
+  const lines = rows.map((r) => [r.createdAt, cell(r.reference), cell(r.fichier), cell(r.cleType), cell(r.corrections), ...Array.from({ length: max }, (_, i) => num(r.profondeursMm[i]))].join(';'));
   return '﻿' + [head, ...lines].join('\r\n');
 }
 
@@ -54,11 +71,13 @@ export function DepthsDialog({ onClose }: { onClose: () => void }) {
   };
   useEffect(load, []);
 
-  const withMm = rows?.filter((r) => r.profondeursMm.length) ?? [];
+  const withMm = rows?.filter((r) => effectif(r).profondeursMm.length) ?? [];
   const shown = all ? (rows ?? []) : withMm;
-  const nCut = rows?.filter((r) => r.cleType === 'taillee').length ?? 0;
-  const nBlank = rows?.filter((r) => r.cleType === 'ebauche').length ?? 0;
-  const nDouble = rows?.filter((r) => r.nbProfils === 2).length ?? 0;
+  // Compteurs sur les valeurs corrigées par le formulaire quand il y en a.
+  const nCut = rows?.filter((r) => effectif(r).cleType === 'taillee').length ?? 0;
+  const nBlank = rows?.filter((r) => effectif(r).cleType === 'ebauche').length ?? 0;
+  const nDouble = rows?.filter((r) => effectif(r).nbProfils === 2).length ?? 0;
+  const nCorr = rows?.filter((r) => r.corrige).length ?? 0;
   const st = counts?.stockage;
 
   return (
@@ -97,6 +116,11 @@ export function DepthsDialog({ onClose }: { onClose: () => void }) {
                 {TABLES[t] ?? t} : <b className="text-slate-900">{n}</b>
               </span>
             ))}
+            {nCorr > 0 && (
+              <span className="rounded-full bg-violet-50 px-2.5 py-1 text-[11px] text-violet-900 ring-1 ring-violet-200">
+                Scans repris avec le formulaire : <b>{nCorr}</b>
+              </span>
+            )}
           </div>
         )}
         {counts?.tailleMo !== undefined && (
@@ -146,30 +170,45 @@ export function DepthsDialog({ onClose }: { onClose: () => void }) {
         )}
         {rows && !shown.length && <p className="p-4 text-center text-sm text-slate-500">Aucun scan avec des profondeurs en mm pour l’instant (échelle posée par la référence de la clé).</p>}
         <ul className="m-0 flex list-none flex-col gap-2 p-0">
-          {shown.map((r) => (
+          {shown.map((r) => {
+            const e = effectif(r);
+            return (
             <li key={r.id} className="rounded-2xl bg-white p-3 shadow-sm ring-1 ring-slate-200">
               <button onClick={() => toggle(r.id)} className="float-right ml-2 rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-200">
                 {open === r.id ? 'Masquer' : 'Tout afficher'}
               </button>
               <div className="flex flex-wrap items-baseline gap-x-2 text-sm">
                 <b className="text-slate-900">{r.reference ?? 'Référence inconnue'}</b>
-                {r.cleType && (
-                  <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${r.cleType === 'taillee' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'}`}>
-                    {r.cleType === 'taillee' ? 'Clé taillée' : 'Ébauche'}
+                {e.cleType && (
+                  <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${e.cleType === 'taillee' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'}`}>
+                    {e.cleType === 'taillee' ? 'Clé taillée' : 'Ébauche'}
                   </span>
                 )}
-                {r.nbProfils && (
-                  <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${r.nbProfils === 2 ? 'bg-sky-100 text-sky-900' : 'bg-slate-100 text-slate-700'}`}>
-                    {r.nbProfils === 2 ? '2 profils' : '1 profil'}
+                {e.nbProfils && (
+                  <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${e.nbProfils === 2 ? 'bg-sky-100 text-sky-900' : 'bg-slate-100 text-slate-700'}`}>
+                    {e.nbProfils === 2 ? '2 profils' : '1 profil'}
                   </span>
                 )}
-                {typeof r.creux === 'number' && <span className="text-xs text-slate-500">{r.creux} creux</span>}
+                {typeof e.creux === 'number' && <span className="text-xs text-slate-500">{e.creux} creux</span>}
+                {e.corrige && <span className="rounded-full bg-violet-100 px-2 py-0.5 text-[11px] font-bold text-violet-900">Corrigé par le formulaire</span>}
+                {e.confirme && <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 ring-1 ring-emerald-200">Confirmé par le formulaire</span>}
                 <span className="text-xs text-slate-500">{date(r.createdAt)}</span>
                 {r.fichier && <span className="truncate text-xs text-slate-400">{r.fichier}</span>}
               </div>
-              {r.profondeursMm.length ? (
+              {r.corrige && (r.corrige.corrections.length > 0 || r.corrige.placements.length > 0) && (
+                // Ce que le formulaire a corrigé (valeurs remplacées) et les placements signalés faux.
+                <ul className="m-0 mt-1.5 list-none space-y-0.5 rounded-xl bg-violet-50 p-2 text-xs text-violet-950 ring-1 ring-violet-100">
+                  {r.corrige.corrections.map((c) => (
+                    <li key={c}>✎ {c}</li>
+                  ))}
+                  {r.corrige.placements.map((c) => (
+                    <li key={c} className="text-violet-800/80">• à corriger : {c}</li>
+                  ))}
+                </ul>
+              )}
+              {e.profondeursMm.length ? (
                 <div className="mt-1.5 flex flex-wrap gap-1.5">
-                  {r.profondeursMm.map((v, i) => (
+                  {e.profondeursMm.map((v, i) => (
                     <span key={i} className="rounded-full bg-slate-100 px-2.5 py-1 text-[13px] font-medium text-slate-800">
                       {i + 1} : {mm(v)} mm
                     </span>
@@ -180,7 +219,8 @@ export function DepthsDialog({ onClose }: { onClose: () => void }) {
               )}
               {open === r.id && <ScanDetailView id={r.id} detail={details[r.id]} />}
             </li>
-          ))}
+            );
+          })}
         </ul>
       </DialogContent>
     </Dialog>
