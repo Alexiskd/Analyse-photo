@@ -260,7 +260,14 @@ export interface Guide {
  * Les hauteurs sont lues sur le profil dense de la photo (lissé par médiane glissante pour écarter un pixel isolé),
  * elles s'adaptent donc à n'importe quelle image. `mmPerPxY` donne les hauteurs en mm ; sinon elles restent en px.
  */
-export function teethAndFlatGuides(f: KeyFrame, lines: { x: number; base: Point; heightPx: number }[], mmPerPxY?: number | null, double = false): Guide[] {
+export function teethAndFlatGuides(
+  f: KeyFrame,
+  lines: { x: number; base: Point; heightPx: number }[],
+  mmPerPxY?: number | null,
+  double = false,
+  /** Lignes des deux bords calculées par le serveur (dix sous-outils, point isolé écarté) ; sinon maximum / minimum. */
+  niveaux?: { haut: number; bas: number } | null,
+): Guide[] {
   if (lines.length < 3) return [];
   const lu = Math.hypot(f.u[0], f.u[1]) || 1;
   const u: Point = [f.u[0] / lu, f.u[1] / lu];
@@ -276,8 +283,8 @@ export function teethAndFlatGuides(f: KeyFrame, lines: { x: number; base: Point;
   // Dent la plus haute : cherchée hors de la zone du cran (6 % après la butée, où la retombée de l'épaulement est plus
   // haute que les dents) et hors du biseau de la pointe (3 % avant la pointe).
   const i0 = Math.min(heights.length - 1, Math.ceil(heights.length * 0.06)), i1 = Math.max(i0 + 1, Math.floor(heights.length * 0.97));
-  const top = Math.max(...heights.slice(i0, i1));
-  const flat = Math.min(...bases);
+  const top = niveaux ? niveaux.haut : Math.max(...heights.slice(i0, i1));
+  const flat = niveaux ? niveaux.bas : Math.min(...bases);
   const x0 = lines[0].x, x1 = lines[lines.length - 1].x;
   const at = (x: number, y: number): Point => [f.origin[0] + x * u[0] + y * n[0], f.origin[1] + x * u[1] + y * n[1]];
   const fmt = (y: number) => (mmPerPxY && mmPerPxY > 0 ? `${(Math.round(y * mmPerPxY * 100) / 100).toFixed(2)} mm` : `${Math.round(y)} px`);

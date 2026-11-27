@@ -637,6 +637,8 @@ class LearningStore {
       // Horizontalité (dos de la lame) : pointe trop haute → rotation horaire (+), trop basse → antihoraire (−).
       const tilt = r.orientation === 'pointe-haute' ? 1 : r.orientation === 'pointe-basse' ? -1 : 0;
       t('alignement', 'fiabilite', cle, tilt ? 0 : 1);
+      // Outil « horizontale » : le dos était la bonne référence si la clé est jugée horizontale avec lui, ou penchée sans lui.
+      if (r.orientation === 'ok' || tilt) t('horizontale', 'dos-fiable', d.horiz10, (r.orientation === 'ok') === (d.horizSource !== 'consensus') ? 1 : 0);
       if (cle && tilt) t('alignement', 'correction', cle, perceptrons.predict('alignement', 'correction', cle) + tilt * ALIGN_STEP * m(r.orientationEcart));
       // Cible = correction réellement nécessaire : correction appliquée XOR erreur signalée.
       t('orientation', 'miroir', cle, !!r.miroirApplique !== (r.orientation === 'miroir') ? 1 : 0);

@@ -57,6 +57,37 @@ export function DenseProfileCard({ dense }: { dense: DenseProfile }) {
           </TableBody>
         </Table>
       )}
+      {(dense.dents?.length ?? 0) > 0 && (
+        // Outil « dents » : hauteur de chaque dent, de son sommet à la ligne du bord opposé.
+        <>
+          <Typography variant="subtitle2" sx={{ mt: 1.5, mb: 0.5 }}>
+            Hauteur des dents
+          </Typography>
+          <Table size="small" sx={{ '& td, & th': { py: 0.25, px: 1, fontSize: 12 } }}>
+            <TableHead>
+              <TableRow>
+                <TableCell>Dent</TableCell>
+                <TableCell>Bord</TableCell>
+                <TableCell align="right">Position X</TableCell>
+                <TableCell align="right">Hauteur</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {dense.dents!.map((t) => (
+                <TableRow key={`${t.bord}-${t.index}`}>
+                  <TableCell>D{t.index}</TableCell>
+                  <TableCell>{t.bord === 'bas' ? 'Bas' : 'Haut'}</TableCell>
+                  <TableCell align="right">{mm && t.xMm !== null ? `${fr(t.xMm, 2)} mm` : `${fr(t.xPx, 0)} px`}</TableCell>
+                  <TableCell align="right">{mm && t.hauteurMm !== null ? `${fr(t.hauteurMm, 3)} mm` : `${fr(t.hauteurPx, 1)} px`}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+            Hauteur mesurée du sommet de la dent jusqu’à la ligne du bord opposé ({dense.doubleProfil ? 'dent la plus haute de l’autre bord' : 'côté plat'}).
+          </Typography>
+        </>
+      )}
       <Typography variant="caption" color="text.secondary">
         {dense.message}
       </Typography>

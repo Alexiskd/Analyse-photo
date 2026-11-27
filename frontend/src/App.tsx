@@ -324,7 +324,7 @@ export default function App() {
     if (!axes || !dense?.lines.length) return null;
     const f = axes.frame;
     const n = yDir(f);
-    const g = teethAndFlatGuides(f, dense.lines, null);
+    const g = teethAndFlatGuides(f, dense.lines, null, false, dense.niveaux);
     const hOf = (p?: Point) => (p ? (p[0] - f.origin[0]) * n[0] + (p[1] - f.origin[1]) * n[1] : null);
     const ht = hOf(g[0]?.seg[0]), hp = hOf(g[1]?.seg[0]);
     const hs = dense.lines.map((l) => l.heightPx).filter((h) => h > 0).sort((x, y) => x - y);
@@ -350,7 +350,7 @@ export default function App() {
    */
   const markerDepths = useMemo(() => {
     if (!axes || axes.unit === 'px' || !dense?.lines.length) return null;
-    const gp = teethAndFlatGuides(axes.frame, dense.lines, null)[1];
+    const gp = teethAndFlatGuides(axes.frame, dense.lines, null, false, dense.niveaux)[1];
     if (!gp) return null;
     const n = yDir(axes.frame);
     // Côté plat de la clé (repère vert « Côté plat ») : hauteur Y du plat, point de départ de la profondeur.
@@ -419,7 +419,7 @@ export default function App() {
    */
   const estDepths = useMemo(() => {
     if (!axes || axes.unit !== 'px' || !estimation || !dense?.lines.length) return null;
-    const gp = teethAndFlatGuides(axes.frame, dense.lines, null)[1];
+    const gp = teethAndFlatGuides(axes.frame, dense.lines, null, false, dense.niveaux)[1];
     if (!gp) return null;
     const n = yDir(axes.frame);
     const y = (p: Point) => (p[0] - axes.frame.origin[0]) * n[0] + (p[1] - axes.frame.origin[1]) * n[1];
@@ -492,7 +492,7 @@ export default function App() {
     const lu = Math.hypot(f.u[0], f.u[1]) || 1;
     const u: Point = [f.u[0] / lu, f.u[1] / lu];
     const n = yDir(f);
-    const g = teethAndFlatGuides(f, dense.lines, null);
+    const g = teethAndFlatGuides(f, dense.lines, null, false, dense.niveaux);
     const hOf = (p?: Point) => (p ? (p[0] - f.origin[0]) * n[0] + (p[1] - f.origin[1]) * n[1] : null);
     const t = window.setTimeout(() => {
       api
@@ -519,6 +519,8 @@ export default function App() {
             cleType: keyKind?.kind ?? null,
             stats: dense.stats,
             creux: dense.creux.map((c) => ({ n: c.index, xPx: c.xBottomPx, profondeurPx: c.depthPx, largeurPx: c.widthPx, xMm: c.xMm, profondeurMm: c.depthMm, largeurMm: c.widthMm })),
+            // Outil « dents » : hauteur de chaque dent des deux bords, jusqu'à la ligne du bord opposé.
+            dents: (dense.dents ?? []).map((d) => ({ bord: d.bord, n: d.index, xPx: d.xPx, hauteurPx: d.hauteurPx, xMm: d.xMm, hauteurMm: d.hauteurMm })),
             // Profondeur des repères (dent la plus haute → bas du repère), celle affichée sur la photo.
             profondeursReperesMm: markerDepthsRef.current,
           },
@@ -531,7 +533,7 @@ export default function App() {
   // Lot 11 : objets passés à la visionneuse mémorisés : un rendu sans changement ne redessine rien.
   const viewButee = useMemo(() => (axes ? buteeMarker(axes.frame, axes.mmPerPx, axes.buteeHeightPx ?? buteeFromDense) : null), [axes, buteeFromDense]);
   const viewGuides = useMemo(
-    () => (axes && dense && !showOriginal ? teethAndFlatGuides(axes.frame, dense.lines, axes.unit === 'px' ? null : axes.mmPerPxY ?? axes.mmPerPx, !!dense.doubleProfil) : null),
+    () => (axes && dense && !showOriginal ? teethAndFlatGuides(axes.frame, dense.lines, axes.unit === 'px' ? null : axes.mmPerPxY ?? axes.mmPerPx, !!dense.doubleProfil, dense.niveaux) : null),
     [axes, dense, showOriginal],
   );
   const viewPlace = useMemo(() => (image ? placeOf(image) : null), [image]);
