@@ -846,14 +846,15 @@ export class ImageStoreService {
     const seg = this.segmentation(image.id);
     const f = keyFrame(seg);
     const scorer = (x: number[]) => (perceptrons.updates('cran', 'est-cran') ? perceptrons.predict('cran', 'est-cran', x) : null);
-    let res = f ? autoKeyEnds(seg, { frame: f, scorer }) : null;
+    const scorerSousOutils = (x: number[]) => (perceptrons.updates('cran', 'sous-outils') ? perceptrons.predict('cran', 'sous-outils', x) : null);
+    let res = f ? autoKeyEnds(seg, { frame: f, scorer, scorerSousOutils }) : null;
     let affine = false;
     if (f && res) {
       const xOf = (p: Point) => (p[0] - f.origin[0]) * f.u[0] + (p[1] - f.origin[1]) * f.u[1];
       const xb = xOf(res.butee), xt = xOf(res.tip), L = Math.abs(xt - xb);
       const al = L > 30 ? bottomAlign(seg, f, Math.min(xb, xt) + 0.08 * L, Math.max(xb, xt) - 0.06 * L) : null;
       if (al) {
-        const again = autoKeyEnds(seg, { frame: { ...f, u: al.u, n: al.n }, scorer });
+        const again = autoKeyEnds(seg, { frame: { ...f, u: al.u, n: al.n }, scorer, scorerSousOutils });
         if (again) {
           res = again;
           affine = true;
@@ -883,12 +884,12 @@ export class ImageStoreService {
       }
     }
     image.ends = { version: image.version, res };
-    if (res?.cran) perceptrons.remember(image.id, { marche: res.cran.features });
+    if (res?.cran) perceptrons.remember(image.id, { marche: res.cran.features, ...(res.cran.sousOutils ? { cran10: res.cran.sousOutils } : {}) });
     if (res?.bout) perceptrons.remember(image.id, { bout: res.bout });
     if (res) {
       const count = (k: string) => (res!.marches ?? []).filter((m) => m.kind === k).length;
       void learning.annotate(image.id, {
-        butee: { score: res.cran?.score ?? null, confiance: res.confidence, epaulement: res.shoulderFound, alignee: affine, crans: count('cran'), dents: count('dent'), creux: count('creux') },
+        butee: { score: res.cran?.score ?? null, confiance: res.confidence, epaulement: res.shoulderFound, alignee: affine, sousOutils: res.cran?.sousOutils ?? null, affinage: res.cran?.affinage ?? null, crans: count('cran'), dents: count('dent'), creux: count('creux') },
         pointe: { bout: res.bout ?? null, raffinePx: Math.round(raffinePx * 100) / 100, nettete: Math.round(nettete) },
       });
     }
