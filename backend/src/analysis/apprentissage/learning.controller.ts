@@ -50,6 +50,25 @@ export class LearningController {
     return perceptrons.list();
   }
 
+  /** Lot 13 : seuils du contrôle qualité fait dans le navigateur (appris par cleservia). */
+  @Get('seuils-photo')
+  async seuilsPhoto() {
+    await learning.load();
+    return learning.seuilsPhoto();
+  }
+
+  /** Lot 13 : mesure de qualité faite dans le navigateur sur l'aperçu, enregistrée avec la photo. */
+  @Post(':imageId/qualite')
+  async qualite(@Param('imageId', ParseUUIDPipe) imageId: string, @Body() b: Record<string, unknown>) {
+    const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v * 1000) / 1000 : null);
+    const q = {
+      nettete: n(b?.nettete), sombre: n(b?.sombre), reflets: n(b?.reflets), luminosite: n(b?.luminosite), anisotropie: n(b?.anisotropie),
+      floue: b?.floue === true, bougee: b?.bougee === true, tropSombre: b?.tropSombre === true, tropReflets: b?.tropReflets === true, ms: n(b?.ms),
+    };
+    await learning.annotate(imageId, { qualiteNavigateur: q });
+    return { ok: true };
+  }
+
   @Get()
   async info() {
     await learning.load();

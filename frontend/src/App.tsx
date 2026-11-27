@@ -53,6 +53,7 @@ import * as api from './lib/api';
 import { alignFrameToDisplay, alongY, teethAndFlatGuides, bottomOnXAxis, buteeHeightPx, buteeMarker, dist, extendAlongY, fitPlaced, markersFromGaps, originAt, parallelToY, placeOf, toHeadBottom, yDir } from './lib/geometry';
 import { buildReport, buildSession, download, readSession, renderAnnotated } from './lib/files';
 import { type PreparedPhoto, preparePhoto } from './lib/photo';
+import { type QualitePhoto, SEUILS_DEFAUT, type SeuilsPhoto, assessPhoto } from './lib/quality';
 import { composeCutout } from './lib/cutout';
 import { depthMm } from './lib/depth';
 import { adjustImage } from './lib/adjust';
@@ -117,6 +118,12 @@ export default function App() {
   const placed = useRef(new Map<string, Awaited<ReturnType<typeof api.placementInit>>>());
   // Début du chargement de la photo (mesure du temps d'affichage de la clé détourée).
   const openedAt = useRef(0);
+  // Lot 13 : seuils du contrôle qualité (appris dans cleservia), chargés une fois au démarrage.
+  const seuils = useRef<SeuilsPhoto>(SEUILS_DEFAUT);
+  useEffect(() => {
+    api.seuilsPhoto().then((s) => (seuils.current = { nettete: s.nettete, sombre: s.sombre, reflets: s.reflets, bouge: s.bouge })).catch(() => undefined);
+  }, []);
+  const qualite = useRef<QualitePhoto | null>(null);
   const [calib, setCalib] = useState<Calibration>(EMPTY_CALIBRATION);
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   /** Écart réel saisi par l'utilisateur entre chaque repère et le précédent (le premier : la butée), en mm ; null = non saisi. */
@@ -647,6 +654,8 @@ export default function App() {
       if (preloaded.current.size > 4) preloaded.current.delete(preloaded.current.keys().next().value as string);
     }
     const img: LoadedImage = { ...uploaded, fileName: file.name };
+    // Lot 13 : mesure de qualité de l'aperçu enregistrée avec la photo (cleservia ajuste les seuils avec les avis).
+    if (qualite.current) void api.sendQualite(img, qualite.current).catch(() => undefined);
     // Détourage affiché sans attendre le placement : masque demandé et composé sur l'aperçu en parallèle.
     if (p.preview) {
       const k = `${img.id}:${img.version}`;
@@ -731,7 +740,14 @@ export default function App() {
         setImage(null);
         setPreview(prepared.preview);
         viewStore.set(fitPlaced({ width: prepared.width, height: prepared.height }, canvasSize.current.w, canvasSize.current.h));
-        setInfo(`${file.name} — aperçu affiché, détourage en cours…`);
+        // Lot 13 : contrôle qualité sur l'aperçu, avant l'envoi (quelques ms) ; conseils de reprise si besoin.
+        const q = assessPhoto(prepared.preview, seuils.current);
+        qualite.current = q;
+        setInfo(
+          q && !q.ok
+            ? `${file.name} — à reprendre de préférence : ${q.conseils.join(' ; ')}. Analyse lancée quand même…`
+            : `${file.name} — aperçu affiché (photo nette et bien éclairée), détourage en cours…`,
+        );
       }
       try {
         const a = await uploadAligned(file, prepared);

@@ -218,6 +218,11 @@ export interface PerceptronInfo {
 }
 export const modelStats = () => request<ModelStats>('/api/learning/stats');
 
+/** Lot 13 : seuils du contrôle qualité du navigateur (appris par cleservia). */
+export const seuilsPhoto = () => request<{ nettete: number; sombre: number; reflets: number; bouge: number; updates: number }>('/api/learning/seuils-photo');
+/** Lot 13 : mesure de qualité faite sur l'aperçu, enregistrée avec la photo dans cleservia. */
+export const sendQualite = (img: ImageInfo, q: object) => request<{ ok: boolean }>(`/api/learning/${img.id}/qualite`, json(q));
+
 /** Scan enregistré dans cleservia (journal des derniers scans). */
 export interface ScanRecord {
   id: string;

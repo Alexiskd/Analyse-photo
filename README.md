@@ -643,3 +643,13 @@ validés (lot 10) et leur score, profondeur max et écart-type rapportés à la 
 trouvés par l'outil « à cran », score du cran de butée. Règle : taillée à partir de 2 creux validés au score moyen
 ≥ 0,45 ; le perceptron `type/taillee` (entrées = signature) décide dès 5 questionnaires « Type réel de la clé ».
 La pastille s'affiche dès le profil reçu ; la route `kind` réutilise la même signature (cleservia).
+
+### Outil 13 — contrôle qualité de la photo (v2)
+
+Dans le navigateur, dès l'aperçu et avant l'envoi (`frontend/src/lib/quality.ts`, copie de 320 px, quelques ms) :
+netteté (variance du laplacien), zones sombres, reflets, luminosité et **bougé** (anisotropie des gradients).
+Conseils de reprise affichés (bougé, flou, trop sombre, reflets) sans bloquer l'analyse. La mesure est enregistrée
+avec la photo (`POST /api/learning/:id/qualite` → `photos.rendu.qualiteNavigateur`) ; les seuils
+(`GET /api/learning/seuils-photo`, `shadow_model` « seuils_photo », historique dans `ponderations`) sont ajustés quand
+l'avis « Netteté » / « Éclairage » du questionnaire contredit le contrôle. Les perceptrons `photo/nettete` et
+`photo/eclairage` (côté serveur) continuent d'apprendre des mêmes avis.
