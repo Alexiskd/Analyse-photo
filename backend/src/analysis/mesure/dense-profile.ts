@@ -7,6 +7,7 @@
 import { Point } from '../analysis.types';
 import { Segmentation, keyFrame, refineEdge, refineEdgeBehind } from './segmentation';
 import { Gray } from './vision';
+import { creuxFeatures, creuxRule } from './creux-check';
 
 export interface DenseRequest {
   /** Origine des axes (cran de butée, sur l'axe X), axe X (u) et axe Y (n), longueur cran → pointe (px). */
@@ -26,6 +27,8 @@ export interface DenseRequest {
    * lame, un pied de repère trouvé SOUS cette droite (ombre, halo) y est ramené : le dos est rectiligne.
    */
   dosT?: number | null;
+  /** Lot 10 : perceptron « creux/fiabilite » (entrées « creux ») ; null tant qu'il n'a rien appris. */
+  creuxScorer?: (features: number[]) => number | null;
 }
 
 export interface DenseLine {
@@ -50,6 +53,9 @@ export interface Creux {
   widthPx: number;
   /** Surface retirée (px²) : entre la hauteur nominale et le profil, sur la largeur du creux. */
   areaPx2: number;
+  /** Lot 10 : caractéristiques « creux » et score de validation (0 → 1). */
+  features?: number[];
+  score?: number;
   xMm: number | null;
   depthMm: number | null;
   widthMm: number | null;
@@ -78,6 +84,8 @@ export interface DenseProfile {
   stepPx: number;
   lines: DenseLine[];
   creux: Creux[];
+  /** Lot 10 : creux candidats écartés par le contrôle (score < 0,35). */
+  ecartes?: Creux[];
   stats: DenseStats;
   message: string;
 }
@@ -166,9 +174,17 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
   const mmX = req.mmPerPx && req.mmPerPx > 0 ? req.mmPerPx : null;
   const mmY = req.mmPerPxY && req.mmPerPxY > 0 ? req.mmPerPxY : mmX;
 
-  const creux: Creux[] = findCreux(sm, useTo, nominal, thr, step, bladeH, req.creuxSensitivity ?? 1).map((c, k) => {
+  const candidates: Creux[] = findCreux(sm, useTo, nominal, thr, step, bladeH, req.creuxSensitivity ?? 1).map((c, k) => {
     const line = lines[c.bottom];
-    const width = lines[c.end].x - lines[c.start].x + step;
+    // Lot 10 : bornes au sous-pixel (passage du profil au niveau des trois quarts de la proéminence, interpolé).
+    const level = sm[c.bottom] + 0.75 * c.prom;
+    const cross = (a: number, b: number) => {
+      const va = sm[a], vb = sm[b];
+      return vb !== va ? Math.max(0, Math.min(1, (level - va) / (vb - va))) : 0.5;
+    };
+    const xs = c.start > 0 ? lines[c.start].x - cross(c.start, c.start - 1) * step : lines[c.start].x;
+    const xe = c.end < sm.length - 1 ? lines[c.end].x + cross(c.end, c.end + 1) * step : lines[c.end].x;
+    const width = Math.max(step, xe - xs);
     // Lot 9 : fond du creux au sous-pixel (sommet de la parabole par les trois hauteurs autour du minimum).
     const i = c.bottom;
     let xb = line.x, hb = sm[i];
@@ -181,21 +197,35 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
       }
     }
     const depth = Math.max(c.depth, nominal - hb);
+    const half = (a: number, b: number) => Math.max(1e-6, Math.abs(b - a));
+    const features = creuxFeatures(
+      { depth, width, prom: c.prom, leftSlope: (level - hb) / half(xs, xb), rightSlope: (level - hb) / half(xb, xe), x: xb },
+      bladeH,
+      L,
+    );
+    const rule = creuxRule(features);
+    const p = req.creuxScorer?.(features) ?? null;
+    const score = Math.round((p === null ? rule : 0.5 * rule + 0.5 * p) * 1000) / 1000;
     const bottomPt: Point = [r2(req.origin[0] + xb * u[0] + hb * n[0]), r2(req.origin[1] + xb * u[1] + hb * n[1])];
     return {
       index: k + 1,
-      xStartPx: lines[c.start].x,
+      xStartPx: r2(xs),
       xBottomPx: r2(xb),
-      xEndPx: lines[c.end].x,
+      xEndPx: r2(xe),
       bottom: bottomPt,
       depthPx: r2(depth),
       widthPx: r2(width),
       areaPx2: r2(c.area),
+      features,
+      score,
       xMm: mmX ? r3(xb * mmX) : null,
       depthMm: mmY ? r3(depth * mmY) : null,
       widthMm: mmX ? r3(width * mmX) : null,
     };
   });
+  // Lot 10 : contrôle « creux ou pas » ; les candidats écartés sont rendus à part et renumérotés.
+  const creux = candidates.filter((c) => (c.score ?? 1) >= 0.35).map((c, k) => ({ ...c, index: k + 1 }));
+  const ecartes = candidates.filter((c) => (c.score ?? 1) < 0.35);
 
   const unit: 'mm' | 'px' = mmX ? 'mm' : 'px';
   const kx = mmX ?? 1, ky = mmY ?? 1;
@@ -227,7 +257,7 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
     ? `${lines.length} repères du cran de butée à la pointe ; ${creux.length} creux, profondeur moyenne ${stats.depthMean}${u1} ` +
       `(min ${stats.depthMin}, max ${stats.depthMax}, écart-type ${stats.depthStd}), espacement moyen ${stats.spacingMean}${u1}.`
     : `${lines.length} repères du cran de butée à la pointe ; aucun creux détecté (lame non taillée, ou contour des entailles non visible).`;
-  return { stepPx: step, lines, creux, stats, message };
+  return { stepPx: step, lines, creux, ecartes, stats, message };
 }
 
 /**
