@@ -93,6 +93,16 @@ export function segment(alpha: Uint8Array, width: number, height: number): Segme
   return fromMask(mask, small.width, small.height, scale);
 }
 
+/**
+ * Segmentation directement depuis le masque de travail de la gomme (même taille de travail que segment()) :
+ * évite l'aller-retour agrandissement → réduction du masque (plus rapide, contour non lissé deux fois).
+ */
+export function segmentWork(mask: Uint8Array, w: number, h: number, scale: number): Segmentation {
+  const m = new Uint8Array(mask.length);
+  for (let i = 0; i < m.length; i++) m[i] = mask[i] ? 1 : 0;
+  return fromMask(m, w, h, scale);
+}
+
 /** Objets du masque (taille de travail) : composantes assez grandes, axe principal, dos de la lame. */
 function fromMask(mask: Uint8Array, w: number, h: number, scale: number): Segmentation {
   const n = w * h;

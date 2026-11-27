@@ -2,7 +2,7 @@ import { BadRequestException, Injectable, NotFoundException, UnprocessableEntity
 import { randomUUID } from 'node:crypto';
 import sharp from 'sharp';
 import { Gray, glareAndDark, laplacianVariance, rgbToGray } from './mesure/vision';
-import { Segmentation, alphaMask, keyFrame, segment } from './mesure/segmentation';
+import { Segmentation, alphaMask, keyFrame, segment, segmentWork } from './mesure/segmentation';
 import { alignKey } from './mesure/align';
 import { encryptJwt } from '../security/jwe';
 import { randomQuadratic } from '../security/quadratic';
@@ -13,6 +13,7 @@ import { Palette, colorPalette } from './mesure/palette';
 import { removeBackgroundDetailed, rotateMask } from './detourage/background-removal';
 import { learning } from './apprentissage/learning-store';
 import { Descripteurs, cleDescriptor, perceptrons, photoDescriptor } from './apprentissage/perceptrons';
+import { displayAlpha } from './detourage/display-mask';
 import { GlobalStats } from './analysis.logic';
 import { ImageInfo, Point } from './analysis.types';
 
@@ -54,6 +55,9 @@ interface StoredImage {
   factorsToken: string;
   /** Encodages déjà faits pour la version courante (affichage JPEG, détourage PNG) : renvoyés sans réencoder. */
   encoded?: { version: number; jpeg?: Buffer; cutout?: Buffer; mask?: Buffer };
+  /** Masque de travail de la gomme (version courante) et durées du détourage (ms). */
+  work?: { mask: Uint8Array; width: number; height: number; scale: number };
+  detourageMs?: Record<string, number>;
   /** Descripteurs des perceptrons (photo, clé) de la version courante. */
   descr?: { version: number; d: Descripteurs; withKey: boolean };
 }
@@ -137,8 +141,23 @@ export class ImageStoreService {
       .load()
       // Seuils d'ombre ajustés par les perceptrons du détourage (descripteur de la photo).
       .then(() => removeBackgroundDetailed(rgb, width, height, learning.shadowOptions(this.photoDescr(image))))
-      .then(async ({ alpha, shadow, thumbnail }) => {
-        if (image.rgb === rgb) image.alpha = alpha;
+      .then(async ({ alpha, shadow, thumbnail, work, ms }) => {
+        if (image.rgb === rgb) {
+          image.alpha = alpha;
+          image.work = work;
+          image.detourageMs = ms;
+          // Préparation des étapes suivantes (segmentation, masque d'affichage, descripteurs, butée / pointe) avant
+          // la fin de « pending » : les requêtes qui attendent le détourage répondent ensuite sans recalcul.
+          const tp = performance.now();
+          try {
+            this.segmentation(image.id);
+            await this.mask(image.id);
+            this.descriptors(image.id);
+          } catch {
+            /* la requête suivante renverra l'erreur */
+          }
+          ms.preparation = Math.round(performance.now() - tp);
+        }
         // Scan rechargé depuis cleservia : déjà enregistré et appris, on ne refait que le détourage.
         if (!record) return;
         // Photo du scan gardée dans cleservia, réduite à 1200 px (≈ 100 Ko) pour tenir dans la base.
@@ -154,7 +173,8 @@ export class ImageStoreService {
           width,
           height,
           params: { version: image.version, options: learning.shadowOptions(this.photoDescr(image)), features: shadow.features, columns: shadow.columns },
-          rendu: { sides: shadow.sides, removedPx: shadow.removedPx },
+          // Rendu + mesures du détourage pour l'affinage (durées, surface de la clé, objets retirés).
+          rendu: { sides: shadow.sides, removedPx: shadow.removedPx, detourage: this.detourageStats(image, ms) },
           thumbnail,
           image: photo,
         });
@@ -231,6 +251,8 @@ export class ImageStoreService {
       height: image.height,
       version: image.version,
       background: image.alpha ? 'removed-ai' : image.pending ? 'pending' : 'error',
+      // Durées du détourage (ms) : gomme, bord, ombre, masque, préparation des étapes suivantes.
+      detourageMs: image.detourageMs ?? null,
       backgroundError: image.bgError,
       factorsToken: image.factorsToken,
     };
@@ -302,15 +324,34 @@ export class ImageStoreService {
     const enc = this.encodedOf(image);
     if (!enc.mask) {
       const version = image.version;
-      const a = Buffer.from(alphaMask(seg));
+      const a = Buffer.from(displayAlpha(seg, keyFrame(seg)?.componentId ?? null));
+      // Compression rapide (niveau 1) : le masque reste petit (fond uni) et part sans attendre.
       const png = await sharp(Buffer.alloc(a.length, 255), { raw: { width: seg.width, height: seg.height, channels: 1 } })
         .joinChannel(a, { raw: { width: seg.width, height: seg.height, channels: 1 } })
-        .png({ compressionLevel: 9, palette: false })
+        .png({ compressionLevel: 1, adaptiveFiltering: false, palette: false })
         .toBuffer();
       if (image.version === version) this.encodedOf(image).mask = png;
       return { png, width: seg.width, height: seg.height };
     }
     return { png: enc.mask, width: seg.width, height: seg.height };
+  }
+
+  /** Mesures du détourage enregistrées dans cleservia : durées, surface de la clé, objets retirés autour d'elle. */
+  private detourageStats(image: StoredImage, ms: Record<string, number>) {
+    try {
+      const seg = this.segmentation(image.id);
+      const f = keyFrame(seg);
+      const key = seg.components.find((c) => c.id === f?.componentId);
+      const total = seg.width * seg.height || 1;
+      return {
+        ms,
+        surfaceClePct: key ? Math.round((key.area / total) * 10000) / 100 : null,
+        objetsRetires: Math.max(0, seg.components.length - 1),
+        ombre: seg.shadow ? { presente: seg.shadow.present, retiree: seg.shadow.removed } : null,
+      };
+    } catch {
+      return { ms };
+    }
   }
 
   /** Détourage de la clé (calculé une fois par photo). */
@@ -324,7 +365,8 @@ export class ImageStoreService {
           : `Détourage impossible : ${image.bgError ?? 'aucun masque'}`,
       );
     }
-    image.seg ??= segment(alpha, image.width, image.height);
+    // Masque de travail de la gomme : segmentation directe (pas d'agrandissement puis réduction du masque).
+    image.seg ??= image.work ? segmentWork(image.work.mask, image.work.width, image.work.height, image.work.scale) : segment(alpha, image.width, image.height);
     return image.seg;
   }
 
@@ -482,7 +524,7 @@ export class ImageStoreService {
     if (!frame) throw new UnprocessableEntityException('Alignement impossible : aucune clé détectée sur la photo.');
     const res = alignKey(image.rgb, image.width, image.height, frame, image.alpha);
     Object.assign(image, { rgb: res.rgb, width: res.width, height: res.height, alpha: res.alpha, version: image.version + 1 });
-    image.gray = image.stats = image.seg = image.palette = undefined;
+    image.gray = image.stats = image.seg = image.palette = image.work = undefined;
     void this.persistScan(image);
     return { image: this.info(image), angleDeg: res.angleDeg };
   }
@@ -510,7 +552,7 @@ export class ImageStoreService {
       height,
       version: image.version + 1,
     });
-    image.gray = image.stats = image.seg = image.palette = undefined;
+    image.gray = image.stats = image.seg = image.palette = image.work = undefined;
     void this.persistScan(image);
     return this.info(image);
   }
@@ -533,7 +575,7 @@ export class ImageStoreService {
     }
     const alpha = image.alpha ? rotateMask(image.alpha, w, h, clockwise) : undefined;
     Object.assign(image, { rgb: out, width: h, height: w, version: image.version + 1, alpha });
-    image.gray = image.stats = image.seg = image.palette = undefined;
+    image.gray = image.stats = image.seg = image.palette = image.work = undefined;
     void this.persistScan(image);
     return this.info(image);
   }

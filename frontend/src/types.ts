@@ -10,6 +10,8 @@ export interface ImageInfo {
   background?: 'removed-ai' | 'pending' | 'error';
   /** Message d'erreur du détourage. */
   backgroundError?: string;
+  /** Durées du détourage côté serveur (ms) : gomme, bord, ombre, masque, préparation, total. */
+  detourageMs?: Record<string, number> | null;
   /** Jeton JWT chiffré (JWE) des clés de la photo : équation du second degré dont les racines sont les facteurs X / Y. */
   factorsToken?: string;
 }

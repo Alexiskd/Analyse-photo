@@ -69,6 +69,10 @@ export const maskUrl = (img: ImageInfo) => `/api/images/${img.id}/mask?v=${img.v
 
 export const keyFrame = (img: ImageInfo) => request<KeyFrame>(`/api/images/${img.id}/key-frame?v=${img.version}`);
 
+/** Étape 3 en un seul appel : repère de la clé + cran de butée / pointe automatiques (null si introuvables). */
+export const placementInit = (img: ImageInfo) =>
+  request<{ frame: KeyFrame; ends: Awaited<ReturnType<typeof autoKeyEnds>> | null; detourageMs: Record<string, number> | null }>(`/api/images/${img.id}/placement?v=${img.version}`);
+
 /** Ébauche de la clé : dimensions, contour, repère. Sans mmPerPx, le serveur cherche la pièce de 2 €. */
 export const blank = (img: ImageInfo, mmPerPx?: number | null) =>
   request<Blank>(`/api/images/${img.id}/blank?v=${img.version}${mmPerPx ? `&mmPerPx=${mmPerPx}` : ''}`);

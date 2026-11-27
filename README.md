@@ -545,3 +545,12 @@ qui s'ouvrent sous chaque erreur signalée (ampleur petit / moyen / grand, zones
 L'ampleur multiplie le pas d'apprentissage des perceptrons (× 0,5 / × 1 / × 2) ; « légèrement floue » donne une cible
 intermédiaire (0,4). Fond, prise de vue, réversible, marque, profondeur et position des creux, note globale et zones du
 détourage sont enregistrés dans `scan_feedback.reponses` pour les prochains réglages.
+
+### Outil 2 — détourage (v2)
+
+- Segmentation construite directement sur le masque de travail de la gomme (plus d'agrandissement puis réduction).
+- Préparation des étapes suivantes avant la fin du détourage : segmentation, masque d'affichage, descripteurs des
+  perceptrons, cran de butée / pointe ; `GET /api/images/:id/placement` rend repère + butée / pointe en un appel.
+- Masque d'affichage : seule la clé est gardée (autres objets retirés), bord adouci sur 1 px, PNG compressé vite.
+- Le navigateur compose la clé détourée sur l'aperçu pendant le placement ; durées (ms) affichées et enregistrées
+  dans cleservia (`photos.rendu.detourage` : durées, surface de la clé, objets retirés, ombre).
