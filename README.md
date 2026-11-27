@@ -681,3 +681,12 @@ plus de cotes, de marque, de profondeurs ni de commentaire saisis), les fenêtre
 d'ébauches » et « Apprendre l'ébauche… » (saisie de référence) sont retirées du menu. Toutes les mesures sont en **px
 par défaut** : une référence reconnue est seulement proposée, l'échelle en mm se saisit uniquement dans la composante
 **Repères** sous la visionneuse (distance réelle X butée → pointe, Y plat → dent).
+
+### Interface épurée (Tailwind + MUI)
+
+Seuls six éléments restent affichés : **Importer** (photo), **Formulaire** (questionnaire cleservia), **Repères
+profondeur** (profil dense + profondeur de chaque creux), **Échelle clé** (distances réelles X / Y, seule saisie), **Rapport
+des scans** (tous les scans en base : nombre de clés taillées / ébauches, profondeurs, export CSV) et le **type de la clé**
+(pastille « Clé taillée · n creux » ou « Ébauche » dans l'en-tête et sur la photo). Menu latéral, barre d'outils, scanner
+caméra, sessions, exports, palette, vue 3D, réglages et ajustements manuels sont retirés de l'interface. Chargement :
+voile et anneau animé au-dessus de la photo.
