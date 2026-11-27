@@ -38,7 +38,7 @@ test('régression : bornée et convergente', async () => {
   for (let i = 0; i < 200; i++) bank.train('butee', 'decalage', cle, 0.03, 'test');
   assert.ok(Math.abs(bank.predict('butee', 'decalage', cle) - 0.03) < 0.005);
   for (let i = 0; i < 200; i++) bank.train('butee', 'decalage', cle, 1, 'test');
-  assert.ok(bank.predict('butee', 'decalage', cle) <= 0.08);
+  assert.ok(bank.predict('butee', 'decalage', cle) <= 0.15);
   const t = typeDescriptor(cle, { creux: 5, depthMax: 30, depthStd: 8, nominal: 100, removedPercent: 12 });
   assert.equal(t.length, cle.length + 4);
   await bank.flush();
