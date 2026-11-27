@@ -237,7 +237,10 @@ CREATE TABLE IF NOT EXISTS reference_profils (
 );
 CREATE INDEX IF NOT EXISTS reference_profils_ref ON reference_profils (reference);
 -- Lot 7 : signature cran (outil « à cran ») + forme du bout (outil 5) de chaque profil.
-ALTER TABLE reference_profils ADD COLUMN IF NOT EXISTS cran_bout jsonb;`;
+ALTER TABLE reference_profils ADD COLUMN IF NOT EXISTS cran_bout jsonb;
+-- Lot 8 : facteur d'échelle appris par référence (avis « Échelle en mm » du questionnaire).
+ALTER TABLE references_cles ADD COLUMN IF NOT EXISTS facteur_echelle real NOT NULL DEFAULT 1;
+ALTER TABLE references_cles ADD COLUMN IF NOT EXISTS avis_echelle integer NOT NULL DEFAULT 0;`;
 
 /**
  * Tables de journal purgées quand la base est pleine (les plus anciennes lignes d'abord). La table « ponderations »
@@ -534,6 +537,21 @@ class LearningStore {
       effets.push(r.ombre === 'ombre' ? 'retrait d’ombre plus franc' : 'retrait d’ombre plus prudent');
     }
     effets.push(...this.trainPerceptrons(id, await perceptrons.descripteurs(id), r));
+    // Lot 8 : facteur d'échelle de la référence utilisée pour ce scan (rendu.echelle.cle), corrigé par l'avis.
+    if (this.pg && (r.echelle === 'trop-grande' || r.echelle === 'trop-petite')) {
+      const pct = r.echelleEcart ? Number(r.echelleEcart) : 3;
+      const k = r.echelle === 'trop-petite' ? 1 + pct / 100 : 1 / (1 + pct / 100);
+      try {
+        const { rows } = await this.pg.query(
+          `UPDATE references_cles SET facteur_echelle = LEAST(1.3, GREATEST(0.77, facteur_echelle * $2)), avis_echelle = avis_echelle + 1, updated_at = now()
+           WHERE reference = (SELECT rendu->'echelle'->>'cle' FROM photos WHERE id = $1) RETURNING libelle, facteur_echelle`,
+          [id, k],
+        );
+        if (rows[0]) effets.push(`facteur d'échelle de ${rows[0].libelle} → ${Number(rows[0].facteur_echelle).toFixed(4)}`);
+      } catch (e) {
+        console.warn(`[cleservia] facteur d'échelle non mis à jour : ${(e as Error).message}`);
+      }
+    }
     if (!effets.length) effets.push('réponses enregistrées (aucun réglage à corriger)');
     const createdAt = new Date().toISOString();
     this.saving = this.saving.then(async () => {

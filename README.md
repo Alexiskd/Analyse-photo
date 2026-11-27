@@ -595,3 +595,12 @@ Distance pondérée × (1,5 − p) avec p = perceptron `reference/correspondance
 (cible 1 pour la bonne, 0 pour les trois meilleures autres). Pré-filtre sans signature au-delà de 80 profils
 (40 références gardées), signature de la photo mise en cache par version ; durée (ms) rendue et enregistrée dans
 `photos.rendu.reference`.
+
+### Outil 8 — échelle en mm (v2)
+
+Calculée côté serveur dans `GET /api/images/:id/placement` → `echelle` (`mesure/echelle.ts`) : référence reconnue
+(signature, proportions, cran, bout), puis deux cotes — butée → pointe sur l'axe X, plat → dent mesurée
+perpendiculairement à la lame (dos médian → 95e centile des dents). Écart X / Y signalé (cohérent sous 4 %).
+Facteur final = facteur appris de la référence (`references_cles.facteur_echelle`, corrigé par l'avis « Échelle en
+mm » et son écart en %) × perceptron `echelle/correction`. Le navigateur pose l'échelle en mm sans autre appel ;
+résultat enregistré dans `photos.rendu.echelle`.

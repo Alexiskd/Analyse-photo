@@ -1,6 +1,5 @@
 import { BadRequestException, Body, Controller, Delete, Get, NotFoundException, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
 import { ImageStoreService } from '../image-store.service';
-import { blankSignature } from './blank-signature';
 import { KeyKind, normalizeProfile } from './reference-model';
 import { references } from './reference-store';
 import { learning } from '../apprentissage/learning-store';
@@ -40,19 +39,12 @@ export class ReferencesController {
     void references.load();
   }
 
-  /** Signatures déjà calculées (photo « id:version ») : la reconnaissance suivante répond sans recalcul. */
-  private readonly sigCache = new Map<string, ReturnType<typeof blankSignature>>();
-
   /** Signature de forme de la clé de la photo (null si la clé n'est pas détectée), mise en cache par version. */
   private async signatureOf(imageId: string) {
     try {
       await this.store.ready(imageId);
-      const k = `${imageId}:${this.store.get(imageId).version}`;
-      if (!this.sigCache.has(k)) {
-        this.sigCache.set(k, blankSignature(this.store.segmentation(imageId), this.store.gray(imageId)));
-        if (this.sigCache.size > 50) this.sigCache.delete(this.sigCache.keys().next().value as string);
-      }
-      return this.sigCache.get(k) ?? null;
+      // Même signature que celle du placement (lot 8), calculée une fois par version de la photo.
+      return this.store.signatureOf(imageId);
     } catch {
       return null;
     }

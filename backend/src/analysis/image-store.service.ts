@@ -17,6 +17,10 @@ import { displayAlpha } from './detourage/display-mask';
 import { BottomAlign, bottomAlign, displayPlacement } from './mesure/bottom-align';
 import { refineTip } from './mesure/pointe';
 import { AxeX, axeX } from './mesure/axe-x';
+import { Echelle, bladeWidthPx, echelle } from './mesure/echelle';
+import { BlankSignature, blankSignature } from './references/blank-signature';
+import { references } from './references/reference-store';
+import { refKey } from './references/reference-model';
 import { GlobalStats } from './analysis.logic';
 import { ImageInfo, Point } from './analysis.types';
 
@@ -63,6 +67,9 @@ interface StoredImage {
   detourageMs?: Record<string, number>;
   /** Cran de butée et pointe affinés (repère aligné sur le dos de la lame) de la version courante. */
   ends?: { version: number; res: KeyEnds | null; al?: BottomAlign | null; axe?: AxeX | null };
+  /** Signature de forme (référence) et échelle de la version courante. */
+  sig?: { version: number; s: BlankSignature | null };
+  echelle?: { version: number; e: (Echelle & { score: number }) | null };
   /** Descripteurs des perceptrons (photo, clé) de la version courante. */
   descr?: { version: number; d: Descripteurs; withKey: boolean };
 }
@@ -486,6 +493,60 @@ export class ImageStoreService {
   axisOffset(id: string): number {
     const axe = this.axeOf(id);
     return axe ? axe.apprisPx : 0;
+  }
+
+  /** Signature de forme de la clé (reconnaissance de la référence), une fois par version. */
+  signatureOf(id: string): BlankSignature | null {
+    const image = this.get(id);
+    if (image.sig?.version !== image.version) {
+      let s: BlankSignature | null = null;
+      try {
+        s = blankSignature(this.segmentation(id), this.gray(id));
+      } catch {
+        s = null;
+      }
+      image.sig = { version: image.version, s };
+    }
+    return image.sig.s;
+  }
+
+  /**
+   * Lot 8 — échelle en mm calculée avec le placement : référence reconnue (signature, proportions, cran, bout), puis
+   * deux cotes (butée → pointe sur l'axe X, plat → dent perpendiculairement à la lame) ; écart X / Y signalé ;
+   * facteur appris de la référence × perceptron « echelle/correction ». null si aucune référence n'est reconnue.
+   */
+  async echelleOf(id: string): Promise<(Echelle & { score: number }) | null> {
+    const image = this.get(id);
+    if (image.echelle?.version === image.version) return image.echelle.e;
+    const version = image.version;
+    const axe = this.axeOf(id);
+    const f = keyFrame(this.segmentation(id));
+    let out: (Echelle & { score: number }) | null = null;
+    if (axe && f) {
+      const W = bladeWidthPx(this.segmentation(id), f.componentId, axe.origin, axe.u, axe.n, axe.lengthPx);
+      const e = image.ends?.res;
+      const m = await references.match({
+        signature: this.signatureOf(id),
+        ratio: Number.isFinite(W) && axe.lengthPx > 0 ? W / axe.lengthPx : null,
+        profil: null,
+        cleType: null,
+        longueurMm: null,
+        largeurMm: null,
+        creux: null,
+        cran: e?.cran?.features ?? null,
+        bout: e?.bout ?? null,
+      });
+      const r = m.recognized;
+      if (r && (r.longueurMm || r.largeurMm)) {
+        const cle = this.descriptors(id).cle;
+        const corr = cle && perceptrons.updates('echelle', 'correction') ? perceptrons.predict('echelle', 'correction', cle) : 0;
+        const ech = echelle({ libelle: r.libelle, longueurMm: r.longueurMm, largeurMm: r.largeurMm, facteur: await references.facteurEchelle(r.reference) }, axe.lengthPx, W, corr);
+        if (ech) out = { ...ech, score: r.score };
+      }
+      if (out) void learning.annotate(id, { echelle: { ...out, cle: refKey(out.reference) } });
+    }
+    if (image.version === version) image.echelle = { version, e: out };
+    return out;
   }
 
   /**
