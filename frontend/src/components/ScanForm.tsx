@@ -20,6 +20,12 @@ export interface ScanAnswers {
   pointe?: 'ok' | 'mal';
   reperes?: 'ok' | 'faux' | 'manquants';
   qualite?: 'bonne' | 'floue' | 'sombre' | 'reflets';
+  orientation?: 'ok' | 'miroir' | 'retournee';
+  axe?: 'ok' | 'trop-haut' | 'trop-bas';
+  echelle?: 'ok' | 'trop-grande' | 'trop-petite';
+  /** Corrections d'orientation appliquées par les perceptrons (ajoutées par l'app à l'envoi). */
+  miroirApplique?: boolean;
+  retourneeApplique?: boolean;
   priorites?: string[];
   commentaire?: string;
   reference?: ScanReference;
@@ -247,13 +253,22 @@ export function ScanForm({ detected, onSubmit, onClose, mobile, onLayout, refere
           <Q n={8} title="Repères des creux">
             <Choices value={a.reperes} options={[['ok', 'Bien placés'], ['faux', 'Certains faux'], ['manquants', 'Il en manque']]} onChange={set('reperes')} />
           </Q>
-          <Q n={9} title="Qualité de la photo">
+          <Q n={9} title="Orientation de la clé" hint="Attendu : tête à gauche, dents en haut.">
+            <Choices value={a.orientation} options={[['ok', 'Bonne'], ['miroir', 'En miroir (tête à droite)'], ['retournee', 'Retournée (dents en bas)']]} onChange={set('orientation')} />
+          </Q>
+          <Q n={10} title="Axe X (bas de la tête)">
+            <Choices value={a.axe} options={[['ok', 'Bien collé'], ['trop-haut', 'Trop haut (dans la clé)'], ['trop-bas', 'Trop bas (sous la clé)']]} onChange={set('axe')} />
+          </Q>
+          <Q n={11} title="Échelle en mm" hint="Comparez une cote connue (butée → pointe) à la mesure affichée.">
+            <Choices value={a.echelle} options={[['ok', 'Juste'], ['trop-grande', 'Mesures trop grandes'], ['trop-petite', 'Mesures trop petites']]} onChange={set('echelle')} />
+          </Q>
+          <Q n={12} title="Qualité de la photo">
             <Choices value={a.qualite} options={[['bonne', 'Bonne'], ['floue', 'Floue'], ['sombre', 'Sombre'], ['reflets', 'Reflets']]} onChange={set('qualite')} />
           </Q>
-          <Q n={10} title="À optimiser en priorité" hint="Plusieurs choix possibles.">
+          <Q n={13} title="À optimiser en priorité" hint="Plusieurs choix possibles.">
             <Choices value={a.priorites} options={PRIORITES} onChange={togglePrio} />
           </Q>
-          <Q n={11} title="Ce que vous observez">
+          <Q n={14} title="Ce que vous observez">
             <TextField
               fullWidth
               multiline

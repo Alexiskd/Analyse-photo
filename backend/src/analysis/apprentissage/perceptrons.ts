@@ -53,6 +53,12 @@ export const OUTILS: PerceptronDef[] = [
   { outil: 'creux', nom: 'fiabilite', role: 'classe', entree: 'cle', lr: 0.3, description: 'Probabilité que les repères de creux automatiques soient justes.' },
   { outil: 'type', nom: 'taillee', role: 'classe', entree: 'type', lr: 0.3, description: 'Probabilité que la clé soit taillée (sinon ébauche), après 5 questionnaires.' },
   { outil: 'reperes', nom: 'accroche', role: 'classe', entree: 'cle', lr: 0.3, description: 'Probabilité que l’accrochage des repères au contour soit juste.' },
+  { outil: 'orientation', nom: 'miroir', role: 'classe', entree: 'cle', lr: 0.3, description: 'Probabilité que la clé soit affichée en miroir (tête à droite) : l’affichage est inversé.' },
+  { outil: 'orientation', nom: 'retournee', role: 'classe', entree: 'cle', lr: 0.3, description: 'Probabilité que la clé soit affichée retournée (dents en bas) : l’affichage est retourné.' },
+  { outil: 'axe', nom: 'decalage', role: 'regression', entree: 'cle', min: -0.25, max: 0.25, lr: 0.4, description: 'Décalage de l’axe X le long de Y (fraction de la largeur de la clé, + vers les dents).' },
+  { outil: 'axe', nom: 'fiabilite', role: 'classe', entree: 'cle', lr: 0.3, description: 'Probabilité que l’axe X soit bien collé au bas de la tête.' },
+  { outil: 'echelle', nom: 'correction', role: 'regression', entree: 'cle', min: -0.2, max: 0.2, lr: 0.4, description: 'Log du facteur appliqué à l’échelle mm/px posée par la référence (> 0 : mesures plus grandes).' },
+  { outil: 'echelle', nom: 'fiabilite', role: 'classe', entree: 'cle', lr: 0.3, description: 'Probabilité que l’échelle en mm de la référence soit juste.' },
   { outil: 'photo', nom: 'nettete', role: 'classe', entree: 'photo', lr: 0.3, description: 'Probabilité que la photo soit nette (questionnaire « qualité »).' },
   { outil: 'photo', nom: 'eclairage', role: 'classe', entree: 'photo', lr: 0.3, description: 'Probabilité d’un éclairage correct (ni sombre, ni reflets).' },
 ];

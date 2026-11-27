@@ -173,7 +173,8 @@ export class AnalysisController {
     if (!pt(origin) || !pt(u) || !pt(n)) throw new BadRequestException('origin, u, n ([x, y]) attendus.');
     const offset = bottomTangent(this.store.segmentation(id), origin, u, n);
     if (offset === null) throw new UnprocessableEntityException('Aucune clé détectée sur la photo.');
-    return { offset: Math.round(offset * 100) / 100 };
+    // Axe X affiné par le perceptron « axe/decalage » (questionnaire « Axe X »).
+    return { offset: Math.round((offset + this.store.axisOffset(id)) * 100) / 100 };
   }
 
   @Get(':id')

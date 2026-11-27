@@ -383,6 +383,17 @@ export class ImageStoreService {
     return d;
   }
 
+  /**
+   * Décalage de l'axe X (px, le long de Y) appris par le perceptron « axe/decalage » : fraction de la largeur de la clé.
+   * 0 tant qu'il n'a rien appris.
+   */
+  axisOffset(id: string): number {
+    const cle = this.descriptors(id).cle;
+    if (!cle || !perceptrons.updates('axe', 'decalage')) return 0;
+    const f = keyFrame(this.segmentation(id));
+    return f ? perceptrons.predict('axe', 'decalage', cle) * (f.yMax - f.yMin) : 0;
+  }
+
   /** Profil dense : un repère par pas du cran de butée à la pointe, creux et statistiques. */
   dense(id: string, req: DenseRequest): DenseProfile & { perceptrons?: { creuxFiabilite: number | null } } {
     // Sensibilité des creux : questionnaires (cleservia) × perceptron « creux/sensibilite » de la photo.
@@ -398,7 +409,9 @@ export class ImageStoreService {
    * de la butée (questionnaires + « butee/decalage »), décalage de la pointe (« pointe/decalage »), confiance pondérée
    * par « butee/fiabilite », fiabilité de la pointe (« pointe/fiabilite »).
    */
-  autoEnds(id: string): KeyEnds & { perceptrons?: { buteeFiabilite: number | null; pointeFiabilite: number | null } } {
+  autoEnds(id: string): KeyEnds & {
+    perceptrons?: { buteeFiabilite: number | null; pointeFiabilite: number | null; miroir: number | null; retournee: number | null; echelle: number | null };
+  } {
     const res = autoKeyEnds(this.segmentation(id));
     if (!res) throw new UnprocessableEntityException('Cran de butée et pointe introuvables : aucune clé détectée sur la photo.');
     const cle = this.descriptors(id).cle;
@@ -408,10 +421,14 @@ export class ImageStoreService {
     const tipOff = cle ? perceptrons.predict('pointe', 'decalage', cle) : 0;
     if (off) res.butee = [res.butee[0] + off * dx, res.butee[1] + off * dy];
     if (tipOff) res.tip = [res.tip[0] + tipOff * dx, res.tip[1] + tipOff * dy];
-    const p = (outil: string) => (cle && perceptrons.updates(outil, 'fiabilite') ? Math.round(perceptrons.predict(outil, 'fiabilite', cle) * 1000) / 1000 : null);
+    const p = (outil: string, nom = 'fiabilite') => (cle && perceptrons.updates(outil, nom) ? Math.round(perceptrons.predict(outil, nom, cle) * 1000) / 1000 : null);
     const bf = p('butee'), pf = p('pointe');
     if (bf !== null) res.confidence = Math.round(((res.confidence + bf) / 2) * 1000) / 1000;
-    return { ...res, perceptrons: { buteeFiabilite: bf, pointeFiabilite: pf } };
+    // Orientation (miroir, retournée) et facteur d'échelle (log) : appliqués par l'app à l'affichage et à l'échelle en mm.
+    return {
+      ...res,
+      perceptrons: { buteeFiabilite: bf, pointeFiabilite: pf, miroir: p('orientation', 'miroir'), retournee: p('orientation', 'retournee'), echelle: p('echelle', 'correction') },
+    };
   }
 
   /** Échelle cran de butée (ou tête) → pointe, accrochée au détourage. */

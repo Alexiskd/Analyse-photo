@@ -231,6 +231,8 @@ export const autoKeyEnds = (img: ImageInfo) =>
     tip: Point;
     shoulderFound: boolean;
     confidence: number;
+    /** Sorties des perceptrons (null tant qu'ils n'ont rien appris). */
+    perceptrons?: { buteeFiabilite: number | null; pointeFiabilite: number | null; miroir: number | null; retournee: number | null; echelle: number | null };
   }>(`/api/images/${img.id}/key-ends?v=${img.version}`);
 
 export const scaleEnds = (id: string, head: Point, tip: Point, start: 'tete' | 'butee' = 'butee') =>
