@@ -83,6 +83,8 @@ export const placementInit = (img: ImageInfo) =>
       correctionRad: number;
       alignement: { correctionDeg: number; residuPx: number; points: number } | null;
     } | null;
+    /** Outil 6 : axe X prêt à l'emploi (dos de la lame, bas de la tête, cran de butée → pointe), px de la photo. */
+    axe: (KeyFrame & { teteOffsetPx: number; dosOffsetPx: number; apprisPx: number }) | null;
     detourageMs: Record<string, number> | null;
   }>(`/api/images/${img.id}/placement?v=${img.version}`);
 

@@ -21,6 +21,10 @@ export interface BottomAlign {
   residuPx: number;
   /** Points du bord gardés pour l'ajustement. */
   points: number;
+  /** Un point de la droite du dos (milieu de la portion ajustée), pixels de la photo. */
+  point: Point;
+  /** Points attendus (colonnes de la portion) : part gardée = points ÷ attendus. */
+  attendus: number;
 }
 
 /**
@@ -80,7 +84,9 @@ export function bottomAlign(seg: Segmentation, f: KeyFrame, fromX?: number, toX?
   // Perpendiculaire du côté des dents (même côté que n).
   let n: Point = [-u[1], u[0]];
   if (n[0] * nx + n[1] * ny < 0) n = [-n[0], -n[1]];
-  return { u, n, correctionDeg: Math.round((Math.atan(b) * 180) / Math.PI * 1000) / 1000, residuPx: Math.round(resid * 100) / 100, points: xs.length };
+  const xm = (x0 + x1) / 2, ym = a + b * xm;
+  const point: Point = [ox + xm * ux + ym * nx, oy + xm * uy + ym * ny];
+  return { u, n, correctionDeg: Math.round((Math.atan(b) * 180) / Math.PI * 1000) / 1000, residuPx: Math.round(resid * 100) / 100, points: xs.length, point, attendus: nb };
 }
 
 /**

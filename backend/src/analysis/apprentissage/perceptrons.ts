@@ -17,9 +17,10 @@ import { dirname, join } from 'node:path';
 import type { PgClient } from './learning-store';
 import { MARCHE_FEATURES } from '../mesure/cran';
 import { BOUT_FEATURES } from '../mesure/pointe';
+import { DOS_FEATURES } from '../mesure/axe-x';
 
 export type Role = 'classe' | 'regression';
-export type Entree = 'photo' | 'cle' | 'type' | 'marche' | 'bout';
+export type Entree = 'photo' | 'cle' | 'type' | 'marche' | 'bout' | 'dos';
 
 export interface PerceptronDef {
   outil: string;
@@ -41,8 +42,8 @@ export const CLE_FEATURES = [...PHOTO_FEATURES, 'longueur / diagonale', 'largeur
 /** Entrées du type de clé : descripteur clé + profil des creux. */
 export const TYPE_FEATURES = [...CLE_FEATURES, 'creux / 10', 'profondeur max / nominale', 'écart-type profondeur / nominale', 'surface retirée %'];
 
-const N: Record<Entree, number> = { photo: PHOTO_FEATURES.length, cle: CLE_FEATURES.length, type: TYPE_FEATURES.length, marche: MARCHE_FEATURES.length, bout: BOUT_FEATURES.length };
-const LABELS: Record<Entree, string[]> = { photo: PHOTO_FEATURES, cle: CLE_FEATURES, type: TYPE_FEATURES, marche: MARCHE_FEATURES, bout: BOUT_FEATURES };
+const N: Record<Entree, number> = { photo: PHOTO_FEATURES.length, cle: CLE_FEATURES.length, type: TYPE_FEATURES.length, marche: MARCHE_FEATURES.length, bout: BOUT_FEATURES.length, dos: DOS_FEATURES.length };
+const LABELS: Record<Entree, string[]> = { photo: PHOTO_FEATURES, cle: CLE_FEATURES, type: TYPE_FEATURES, marche: MARCHE_FEATURES, bout: BOUT_FEATURES, dos: DOS_FEATURES };
 
 /** Un ou deux perceptrons par outil. */
 export const OUTILS: PerceptronDef[] = [
@@ -61,8 +62,8 @@ export const OUTILS: PerceptronDef[] = [
   { outil: 'orientation', nom: 'retournee', role: 'classe', entree: 'cle', lr: 0.3, description: 'Probabilité que la clé soit affichée retournée (dents en bas) : l’affichage est retourné.' },
   { outil: 'alignement', nom: 'correction', role: 'regression', entree: 'cle', min: -0.1, max: 0.1, lr: 0.4, description: 'Rotation ajoutée à l’alignement sur le dos de la lame (radians, + = sens horaire à l’écran).' },
   { outil: 'alignement', nom: 'fiabilite', role: 'classe', entree: 'cle', lr: 0.3, description: 'Probabilité que la clé soit bien horizontale, pointe à droite.' },
-  { outil: 'axe', nom: 'decalage', role: 'regression', entree: 'cle', min: -0.25, max: 0.25, lr: 0.4, description: 'Décalage de l’axe X le long de Y (fraction de la largeur de la clé, + vers les dents).' },
-  { outil: 'axe', nom: 'fiabilite', role: 'classe', entree: 'cle', lr: 0.3, description: 'Probabilité que l’axe X soit bien collé au bas de la tête.' },
+  { outil: 'axe', nom: 'decalage', role: 'regression', entree: 'dos', min: -0.25, max: 0.25, lr: 0.4, description: 'Décalage de l’axe X le long de Y (fraction de la largeur de la clé, + vers les dents).' },
+  { outil: 'axe', nom: 'fiabilite', role: 'classe', entree: 'dos', lr: 0.3, description: 'Probabilité que l’axe X soit bien collé au bas de la tête.' },
   { outil: 'echelle', nom: 'correction', role: 'regression', entree: 'cle', min: -0.2, max: 0.2, lr: 0.4, description: 'Log du facteur appliqué à l’échelle mm/px posée par la référence (> 0 : mesures plus grandes).' },
   { outil: 'echelle', nom: 'fiabilite', role: 'classe', entree: 'cle', lr: 0.3, description: 'Probabilité que l’échelle en mm de la référence soit juste.' },
   { outil: 'photo', nom: 'nettete', role: 'classe', entree: 'photo', lr: 0.3, description: 'Probabilité que la photo soit nette (questionnaire « qualité »).' },
@@ -83,6 +84,8 @@ export interface Descripteurs {
   marche?: number[];
   /** Forme du bout de la clé (outil 5 : pointe). */
   bout?: number[];
+  /** Droite du dos et bas de la tête (outil 6 : axe X). */
+  dos?: number[];
 }
 
 const sigmoid = (z: number) => 1 / (1 + Math.exp(-z));
