@@ -673,3 +673,11 @@ additif en log, écart réparti entre les outils. Termes nuls (profondeur inchan
 - Recalibrage v5 au démarrage : sensibilité et décalage recalculés sur toute la table des questionnaires.
 - « Certaines photos ont déjà un fond détouré » : canal alpha (PNG / WebP transparents, 3 % à 97 % transparents)
   utilisé directement comme détourage, sans gomme ; le navigateur garde la transparence (PNG).
+
+### Aucune saisie de texte, tout en px par défaut
+
+L'utilisateur ne tape plus rien : le questionnaire n'a plus de champs de texte (référence choisie parmi les propositions,
+plus de cotes, de marque, de profondeurs ni de commentaire saisis), les fenêtres « Identifier la clé » et « Catalogues
+d'ébauches » et « Apprendre l'ébauche… » (saisie de référence) sont retirées du menu. Toutes les mesures sont en **px
+par défaut** : une référence reconnue est seulement proposée, l'échelle en mm se saisit uniquement dans la composante
+**Repères** sous la visionneuse (distance réelle X butée → pointe, Y plat → dent).

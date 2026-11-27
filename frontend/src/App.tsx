@@ -364,22 +364,6 @@ export default function App() {
   // Reconnaissance de l'ébauche dans la base des références dès que le questionnaire s'ouvre (pré-remplit la fiche).
   const [refSuggest, setRefSuggest] = useState<{ matches: api.RefMatch[]; recognized: api.RefMatch | null } | null>(null);
   /**
-   * Échelles posées par les cotes de la référence : X = longueur butée → pointe (mm) ÷ longueur mesurée (px),
-   * Y = largeur plat → dent (mm) ÷ largeur mesurée (px), sinon l'échelle X. Le profil dense est alors recalculé en mm.
-   */
-  const [refScale, setRefScale] = useState<{ imageId: string; libelle: string } | null>(null);
-  const applyRefScale = (f: { libelle: string; longueurMm: number | null; largeurMm: number | null }) => {
-    const m = refMesures();
-    if (!image || !axes || !f.longueurMm || !m?.longueurPx) return false;
-    // Échelle affinée par le perceptron « echelle/correction » (questionnaire « Échelle en mm »).
-    const k = Math.exp(hints.current.get(image.id)?.echelle ?? 0);
-    const mmPerPx = (f.longueurMm / m.longueurPx) * k;
-    const mmPerPxY = (f.largeurMm && m.largeurPx ? f.largeurMm / m.largeurPx : f.longueurMm / m.longueurPx) * k;
-    setAxes({ ...axes, unit: 'mm', mmPerPx, mmPerPxY, keyLengthMm: f.longueurMm, stepMm: 1, pose: null, fromMarkers: undefined });
-    setRefScale({ imageId: image.id, libelle: f.libelle });
-    return true;
-  };
-  /**
    * Profondeur de chaque repère de creux en mm : hauteur du côté plat de la clé jusqu'au point le plus bas du creux
    * (le long de Y), et non plus depuis la dent la plus haute. Conversion px → mm enregistrée selon l'échelle
    * donnée par l'utilisateur, résultat arrondi au dixième de mm. null sans échelle en mm.
@@ -407,20 +391,6 @@ export default function App() {
   }, [axes, dense, annotations]);
   const markerDepthsRef = useRef<Array<number | null> | null>(null);
   markerDepthsRef.current = markerDepths;
-  /**
-   * Cotes saisies dans le questionnaire : X = longueur butée → pointe ÷ longueur mesurée (px), Y = largeur plat → dent
-   * ÷ largeur mesurée (px). Une seule cote : elle fixe les deux axes. Les profondeurs des repères passent en mm.
-   */
-  const calibrateFromForm = (d: { libelle: string; longueurMm: number | null; largeurMm: number | null }) => {
-    const m = refMesures();
-    if (!image || !axes || !m) return setInfo('Calibrage impossible : la clé (butée, pointe, profil) n’est pas encore détectée.');
-    const x = d.longueurMm && m.longueurPx ? d.longueurMm / m.longueurPx : null;
-    const y = d.largeurMm && m.largeurPx ? d.largeurMm / m.largeurPx : null;
-    const mmPerPx = x ?? y;
-    if (!mmPerPx) return;
-    setAxes({ ...axes, unit: 'mm', mmPerPx, mmPerPxY: y ?? mmPerPx, keyLengthMm: Math.round(axes.frame.lengthPx * mmPerPx * 100) / 100, stepMm: 1, pose: null, fromMarkers: undefined });
-    setRefScale({ imageId: image.id, libelle: d.libelle || 'cotes du questionnaire' });
-  };
   /**
    * Distance réelle saisie dans le résultat des repères : X = butée → pointe, Y = côté plat → dent la plus haute.
    * Seule l'échelle de l'axe saisi change (mm/px) ; aucun point n'est déplacé. L'autre axe garde son échelle
@@ -451,7 +421,7 @@ export default function App() {
       .then((r) => {
         if (image?.id !== id) return;
         setRefSuggest(r);
-        if (r.recognized && axes?.unit !== 'mm') applyRefScale(r.recognized);
+        // Tout reste en px par défaut : la référence reconnue est seulement proposée (échelle saisie dans les repères).
       })
       .catch(() => undefined);
   }, [image?.id, !!dense]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -483,7 +453,7 @@ export default function App() {
         // Cotes saisies (ou celles de la fiche reconnue) : échelles X et Y posées, profondeurs des creux en mm.
         const fiche = refSuggest?.matches.find((x) => x.libelle.toUpperCase() === r.libelle.toUpperCase());
         const cotes = { libelle: r.libelle, longueurMm: a.reference.longueurMm ?? fiche?.longueurMm ?? null, largeurMm: a.reference.largeurMm ?? fiche?.largeurMm ?? null };
-        if (applyRefScale(cotes)) msgs.push('Échelles posées avec les cotes de la référence.');
+        void cotes; // px par défaut : l'échelle se saisit uniquement dans les repères, sous la visionneuse.
       } catch (e) {
         msgs.push(`Référence non enregistrée : ${errorText(e)}.`);
       }
@@ -894,21 +864,6 @@ export default function App() {
       }
     });
 
-  /** Ajoute la signature de cette clé à la base locale, sous la référence saisie. */
-  const learnThisBlank = () => {
-    if (!image) return;
-    const reference = window.prompt('Référence de l’ébauche (ex. AB12) :', lastRef.reference ?? '')?.trim();
-    if (!reference) return;
-    const brand = window.prompt('Marque (facultatif) :', lastRef.brand ?? '')?.trim() || undefined;
-    return withBusy(async () => {
-      try {
-        const r = await api.learnBlank(image, reference, brand, faces ? face : 'recto');
-        setLastRef({ reference, brand });
-        setInfo(`Ébauche ${r.reference} apprise (${r.samples} signature${r.samples > 1 ? 's' : ''}).`);
-      } catch (e) {
-        setInfo(errorText(e));
-      }
-    });
   };
 
   const exportBlank = () =>
@@ -1238,22 +1193,14 @@ export default function App() {
       setAnnotationStart(null);
       setScaleFrame(null);
       const ech = pl.echelle;
-      if (ech) {
-        // Lot 8 : échelle en mm posée avec le placement (référence reconnue, deux cotes).
-        setAxes({ frame: f, keyLengthMm: Math.round(f.lengthPx * ech.mmPerPx * 100) / 100, stepMm: 1, mmPerPx: ech.mmPerPx, mmPerPxY: ech.mmPerPxY, unit: 'mm', pose: null });
-        setRefScale({ imageId: img.id, libelle: ech.reference });
-        setLastRef((p) => ({ ...p, reference: ech.reference }));
-      } else {
-        setAxes({ frame: f, keyLengthMm: Math.round(f.lengthPx), stepMm: 10, mmPerPx: 1, unit: 'px', pose: null });
-      }
+      // Tout en px par défaut ; une référence reconnue est seulement signalée (l'échelle se saisit dans les repères).
+      setAxes({ frame: f, keyLengthMm: Math.round(f.lengthPx), stepMm: 10, mmPerPx: 1, unit: 'px', pose: null });
+      if (ech) setLastRef((p) => ({ ...p, reference: ech.reference }));
       const r = pl.ends;
       setInfo(
         `Cran de butée et pointe placés automatiquement : ${f.lengthPx.toFixed(1)} px, axe X parallèle au dos de la lame et collé au bas de la tête` +
           (r?.shoulderFound ? `, confiance ${Math.round(r.confidence * 100)} %.` : ' — épaulement peu net : vérifiez ou utilisez « X,Y » manuel.') +
-          (ech
-            ? ` Échelle ${ech.reference} (${ech.score} %) : ${(ech.mmPerPx * 1000).toFixed(2)} µm/px` +
-              (ech.ecartPct === null ? ' (une seule cote).' : ech.coherente ? `, cotes cohérentes (écart ${ech.ecartPct} %).` : ` — écart X / Y de ${ech.ecartPct} % : vérifiez la référence ou la prise de vue.`)
-            : ''),
+          (ech ? ` Référence proposée : ${ech.reference} (${ech.score} %) — mesures en px ; saisissez l'échelle dans les repères pour passer en mm.` : ''),
       );
       return;
     }
@@ -1437,15 +1384,12 @@ export default function App() {
         { label: 'Journal des derniers scans (cleservia)', icon: <HistoryIcon />, onClick: () => setScanLogOpen(true) },
         { label: 'Profondeurs des creux (mm), tous les scans', icon: <HistoryIcon />, onClick: () => setDepthsOpen(true), hint: 'Export CSV' },
         { label: 'Appareil photo du téléphone', icon: <CameraAltIcon />, onClick: () => cameraInput.current?.click() },
-        { label: 'Identifier la clé (recto / verso)', icon: <KeyIcon />, onClick: () => setIdentifyOpen(true) },
-        { label: 'Catalogues d’ébauches (Silca, JMA…)', icon: <KeyIcon />, onClick: () => setCatalogOpen(true), hint: 'Extension navigateur, OCR, proxy' },
         { label: 'Sauver session', icon: <SaveAltIcon />, onClick: saveSession, hint: 'Ctrl+S' },
         { label: 'Ouvrir session', icon: <FolderOpenIcon />, onClick: () => sessionInput.current?.click() },
         { label: 'Exporter clé détourée (PNG)', icon: <ContentCutIcon />, onClick: exportCutout },
         { label: 'Récupérer l’ébauche (JSON : dimensions, contour)', icon: <KeyIcon />, onClick: exportBlank },
         { label: 'Ébauche détourée recadrée (PNG)', icon: <KeyIcon />, onClick: exportBlankPng },
         { label: 'Reconnaître l’ébauche (base locale)', icon: <KeyIcon />, onClick: recognizeBlank },
-        { label: 'Apprendre l’ébauche de cette clé…', icon: <KeyIcon />, onClick: learnThisBlank },
       ],
     },
     {
@@ -1771,7 +1715,6 @@ export default function App() {
           detected={{ kind: keyKind.kind, creux: keyKind.creux, profondeurs: dense?.creux.map((c) => c.profondeurReelleMm ?? c.hauteurDosMm ?? null) }}
           onSubmit={submitScanForm}
           references={refSuggest}
-          onDims={calibrateFromForm}
           onClose={() => {
             setFormOpen(false);
             window.setTimeout(() => fit(), 80);
@@ -1833,7 +1776,7 @@ export default function App() {
           </SwipeableDrawer>
         </>
       )}
-      {!mobile && formOpen && keyKind && <ScanForm key={image?.id} mobile={false} detected={{ kind: keyKind.kind, creux: keyKind.creux, profondeurs: dense?.creux.map((c) => c.profondeurReelleMm ?? c.hauteurDosMm ?? null) }} onSubmit={submitScanForm} references={refSuggest} onDims={calibrateFromForm} onClose={() => setFormOpen(false)} />}
+      {!mobile && formOpen && keyKind && <ScanForm key={image?.id} mobile={false} detected={{ kind: keyKind.kind, creux: keyKind.creux, profondeurs: dense?.creux.map((c) => c.profondeurReelleMm ?? c.hauteurDosMm ?? null) }} onSubmit={submitScanForm} references={refSuggest} onClose={() => setFormOpen(false)} />}
       {dashboardOpen && <ModelDashboard onClose={() => setDashboardOpen(false)} />}
       {scanLogOpen && <ScanLog onClose={() => setScanLogOpen(false)} />}
       {depthsOpen && <DepthsDialog onClose={() => setDepthsOpen(false)} />}
