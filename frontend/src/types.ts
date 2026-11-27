@@ -335,6 +335,9 @@ export interface DenseProfile {
   doubleProfil?: boolean;
   /** Noms des deux bords parallèles : « Côté dent » / « Côté plat », ou « Bord à dent 1 » / « Bord à dent 2 ». */
   bords?: [string, string];
+  /** Nombre de profils (bords à dent) : 1 = haut seulement, 2 = haut et bas ; les repères en dépendent. */
+  nbProfils?: 1 | 2;
+  profils?: Array<'haut' | 'bas'>;
   /** Outil « double profil » : probabilité d'un second bord à dent et source de la décision. */
   doubleProba?: number;
   doubleSource?: 'regle' | 'perceptron';
