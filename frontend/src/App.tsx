@@ -207,6 +207,21 @@ export default function App() {
   // profil dense au cran ; il est donc aligné avec l'axe Y de l'échelle et avec le premier repère du profil.
   // Clé taillée ou ébauche (au moins 2 creux ?) : affichée sur la photo, enregistrée dans cleservia.
   const [keyKind, setKeyKind] = useState<KeyKindInfo | null>(null);
+  // Marque et référence gravées : lues une fois la clé reconnue (OCR côté serveur, gardé par version).
+  const [marquage, setMarquage] = useState<api.Marquage | null>(null);
+  const kindKnown = !!keyKind;
+  useEffect(() => {
+    setMarquage(null);
+    if (!image || !kindKnown) return;
+    let cancelled = false;
+    api
+      .marquage(image)
+      .then((m) => !cancelled && setMarquage(m))
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [image?.id, image?.version, kindKnown]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!image || !dense) return setKeyKind(null);
     // Lot 12 : type décidé par le serveur avec le profil (signature + perceptron), affiché sans attendre.
@@ -932,9 +947,28 @@ export default function App() {
       bords={dense?.bords}
     />
   );
+  const marquageLine = marquage && (marquage.marque || marquage.reference) && (
+    <div className="border-b border-slate-200 px-4 py-2.5 text-sm">
+      <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Marquage gravé</div>
+      <div className="font-bold text-slate-900">{[marquage.marque?.nom, marquage.reference?.texte].filter(Boolean).join(' · ')}</div>
+      <div className="text-xs text-slate-500">{marquage.message}</div>
+      {marquage.equivalents && (
+        <div className="mt-1 flex flex-wrap gap-1">
+          {Object.entries(marquage.equivalents).map(([f, refs]) => (
+            <span key={f} className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-700">
+              {f} {refs.join(' / ')}
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
   const panelBody =
     panel === 'echelle' ? (
-      measure('echelle')
+      <>
+        {marquageLine}
+        {measure('echelle')}
+      </>
     ) : (
       <>
         {dense && <DenseProfileCard dense={dense} />}
@@ -952,6 +986,11 @@ export default function App() {
           <h1 className="m-0 truncate text-base font-bold tracking-wide sm:text-lg">Analyse Photo clé plate</h1>
           <p className="m-0 truncate text-[11px] text-sky-100/80">Profondeur des creux à l’échelle réelle</p>
         </div>
+        {marquage && (marquage.marque || marquage.reference) && (
+          <span title={marquage.message} className="hidden shrink-0 rounded-full bg-white/15 px-3 py-1 text-xs font-bold text-white ring-1 ring-white/30 sm:inline">
+            {[marquage.marque?.nom, marquage.reference?.texte].filter(Boolean).join(' · ')}
+          </span>
+        )}
         {keyKind && (
           <span
             className={`shrink-0 rounded-full px-3 py-1 text-xs font-bold shadow ring-1 ${kindCut ? 'bg-emerald-500 text-white ring-emerald-300/60' : 'bg-amber-400 text-amber-950 ring-amber-200/70'}`}

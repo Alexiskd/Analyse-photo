@@ -705,3 +705,12 @@ Le rapport des scans affiche le nombre de lignes de chaque table (`GET /api/lear
 un bouton **Tout afficher** qui charge `GET /api/learning/scans/:id` : photo enregistrée, ligne `photos` (paramètres,
 rendu, type, creux, taille des images), ligne `placements` (butée, pointe, axes, mesures complètes) et chaque
 questionnaire `scan_feedback`, champ par champ (objets et listes dépliés).
+
+### Marque et référence gravées (outil « marquage »)
+
+Une fois la clé reconnue, `GET /api/images/:id/marquage` lit le marquage gravé (OCR local tesseract.js, 4 orientations)
+et le compare au petit JSON `GET /api/marquage/donnees` (`identification/marques-references.ts`) : ~80 marques
+(serrures vendues en France, fabricants d'ébauches), 27 équivalences publiées (Silca / JMA / Errebi / Keyline / Ilco…)
+et les 85 ébauches plates du catalogue. La lecture est ajustée : confusions O/0, I/1/L, S/5, B/8, Z/2, G/6, une lettre
+près, mots coupés recollés. Résultat (marque, référence, serrure, équivalents) affiché dans l'en-tête et dans
+« Échelle clé », et noté dans cleservia.
