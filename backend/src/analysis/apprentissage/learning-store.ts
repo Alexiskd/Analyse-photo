@@ -284,8 +284,17 @@ export interface Placement {
 
 const MAX_FILE_PHOTOS = 500;
 
+/** Lot 13 : seuils du contrôle qualité fait dans le navigateur [netteté, sombre, reflets, bougé]. */
+export const SEUILS_PHOTO_PRIOR = [60, 0.35, 0.04, 2.2];
+const SEUILS_BORNES: Array<[number, number]> = [[10, 400], [0.1, 0.8], [0.005, 0.2], [1.3, 5]];
+const clampSeuils = (w: number[]) => SEUILS_PHOTO_PRIOR.map((d, i) => {
+  const v = Number(w[i]);
+  return Number.isFinite(v) ? Math.max(SEUILS_BORNES[i][0], Math.min(SEUILS_BORNES[i][1], Math.round(v * 1000) / 1000)) : d;
+});
+
 class LearningStore {
   private reglages: Model = { weights: [...REGLAGES_PRIOR], updates: 0 };
+  private seuilsPhotoModel: Model = { weights: [...SEUILS_PHOTO_PRIOR], updates: 0 };
   /** Mises à jour déjà écrites dans l'historique « ponderations », par modèle. */
   private logged: Record<string, number> = {};
   private writes = 0;
@@ -320,6 +329,8 @@ class LearningStore {
       await this.pg.query(SCHEMA);
       const reg = await this.pg.query('SELECT weights, updates FROM shadow_model WHERE name = $1', ['reglages']);
       if (reg.rows[0]) this.reglages = sanitizeReglages({ weights: reg.rows[0].weights as number[], updates: Number(reg.rows[0].updates) });
+      const sp = await this.pg.query('SELECT weights, updates FROM shadow_model WHERE name = $1', ['seuils_photo']);
+      if (sp.rows[0]) this.seuilsPhotoModel = { weights: clampSeuils(sp.rows[0].weights as number[]), updates: Number(sp.rows[0].updates) || 0 };
       this.backend = 'postgres';
       const stored = reg.rows[0] ? (reg.rows[0].weights as number[]) : null;
       if (stored && !(Number(stored[3]) >= 3)) await this.recalibrateV3();
@@ -555,6 +566,7 @@ class LearningStore {
       effets.push(r.ombre === 'ombre' ? 'retrait d’ombre plus franc' : 'retrait d’ombre plus prudent');
     }
     effets.push(...this.trainPerceptrons(id, await perceptrons.descripteurs(id), r));
+    effets.push(...(await this.adjustSeuils(id, r).catch(() => [] as string[])));
     // Lot 8 : facteur d'échelle de la référence utilisée pour ce scan (rendu.echelle.cle), corrigé par l'avis.
     if (this.pg && (r.echelle === 'trop-grande' || r.echelle === 'trop-petite')) {
       const pct = r.echelleEcart ? Number(r.echelleEcart) : 3;
@@ -622,6 +634,53 @@ class LearningStore {
     }).catch((e: Error) => console.warn(`[cleservia] type de clé non enregistré : ${e.message}`));
     await this.saving;
     return { kind, creux: Math.round(k.creux), probaTaillee: p === null ? null : Math.round(p * 1000) / 1000 };
+  }
+
+  /** Lot 13 : seuils du contrôle qualité du navigateur (appris par les avis « Netteté » / « Éclairage »). */
+  seuilsPhoto() {
+    const [nettete, sombre, reflets, bouge] = this.seuilsPhotoModel.weights;
+    return { nettete, sombre, reflets, bouge, updates: this.seuilsPhotoModel.updates };
+  }
+
+  /**
+   * Lot 13 : ajuste les seuils quand l'avis contredit le contrôle du navigateur fait sur cette photo
+   * (rendu.qualiteNavigateur) : le seuil passe juste de l'autre côté de la valeur mesurée.
+   */
+  private async adjustSeuils(id: string, r: ScanForm): Promise<string[]> {
+    if (!this.pg || (!r.nettete && !r.eclairage)) return [];
+    const { rows } = await this.pg.query(`SELECT rendu->'qualiteNavigateur' AS q FROM photos WHERE id = $1`, [id]);
+    const q = rows[0]?.q as { nettete?: number; sombre?: number; reflets?: number; anisotropie?: number; floue?: boolean; bougee?: boolean; tropSombre?: boolean; tropReflets?: boolean } | null;
+    if (!q) return [];
+    const w = [...this.seuilsPhotoModel.weights];
+    const out: string[] = [];
+    const set = (i: number, v: number, label: string) => {
+      const before = w[i];
+      w[i] = v;
+      out.push(`seuil ${label} ${before} → ${clampSeuils(w)[i]}`);
+    };
+    if (typeof q.nettete === 'number') {
+      if ((r.nettete === 'floue' || r.nettete === 'legere') && !q.floue) set(0, Math.max(w[0], q.nettete * 1.05), 'de netteté');
+      if (r.nettete === 'nette' && q.floue) set(0, Math.min(w[0], q.nettete * 0.95), 'de netteté');
+      if (r.nettete === 'nette' && q.bougee && typeof q.anisotropie === 'number') set(3, Math.max(w[3], q.anisotropie * 1.05), 'de bougé');
+    }
+    if (typeof q.sombre === 'number') {
+      if (r.eclairage === 'sombre' && !q.tropSombre) set(1, Math.min(w[1], q.sombre * 0.95), 'de zones sombres');
+      if (r.eclairage === 'bon' && q.tropSombre) set(1, Math.max(w[1], q.sombre * 1.05), 'de zones sombres');
+    }
+    if (typeof q.reflets === 'number') {
+      if ((r.eclairage === 'reflets' || r.eclairage === 'surexpose') && !q.tropReflets) set(2, Math.min(w[2], q.reflets * 0.95), 'de reflets');
+      if (r.eclairage === 'bon' && q.tropReflets) set(2, Math.max(w[2], q.reflets * 1.05), 'de reflets');
+    }
+    if (!out.length) return [];
+    this.seuilsPhotoModel = { weights: clampSeuils(w), updates: this.seuilsPhotoModel.updates + 1 };
+    const m = this.seuilsPhotoModel;
+    await this.pg.query(
+      `INSERT INTO shadow_model (name, weights, updates, updated_at) VALUES ('seuils_photo', $1, $2, now())
+       ON CONFLICT (name) DO UPDATE SET weights = $1, updates = $2, updated_at = now()`,
+      [JSON.stringify(m.weights), m.updates],
+    );
+    await this.pg.query('INSERT INTO ponderations (modele, poids, updates, source, photo_id) VALUES ($1, $2, $3, $4, $5)', ['seuils_photo', JSON.stringify(m.weights), m.updates, 'questionnaire', id]);
+    return out;
   }
 
   /** Infos ajoutées au rendu d'une photo dans cleservia (ex. orientation calculée) ; sans effet hors Postgres. */
