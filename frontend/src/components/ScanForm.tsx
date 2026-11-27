@@ -10,15 +10,34 @@ export interface ScanReference {
   creux: number | null;
 }
 
+type Ecart = 'petit' | 'moyen' | 'grand';
+
 export interface ScanAnswers {
   cleTypeReel?: 'taillee' | 'ebauche' | 'inconnu';
   creuxReel?: number | null;
   creuxDetectes?: number | null;
-  detourage?: 'ok' | 'mauvais';
+  marque?: string;
+  reversible?: 'oui' | 'non';
+  detourage?: 'ok' | 'fond' | 'rogne' | 'flou';
+  detourageZones?: string[];
   ombre?: 'ok' | 'ombre' | 'rogne' | 'sans';
+  ombreIntensite?: Ecart;
   butee?: 'ok' | 'trop-tete' | 'trop-pointe';
-  pointe?: 'ok' | 'mal';
-  reperes?: 'ok' | 'faux' | 'manquants';
+  buteeEcart?: Ecart;
+  pointe?: 'ok' | 'courte' | 'longue';
+  pointeEcart?: Ecart;
+  axeEcart?: Ecart;
+  axeIncline?: 'oui' | 'non';
+  reperes?: 'ok' | 'faux' | 'manquants' | 'trop';
+  profondeurs?: 'justes' | 'trop-profondes' | 'pas-assez';
+  positionCreux?: 'ok' | 'vers-tete' | 'vers-pointe';
+  echelleEcart?: '1' | '3' | '5';
+  nettete?: 'nette' | 'legere' | 'floue';
+  eclairage?: 'bon' | 'sombre' | 'surexpose' | 'reflets';
+  fond?: 'clair' | 'fonce' | 'motif' | 'encombre';
+  prise?: 'face' | 'inclinee';
+  note?: number | null;
+  /** Déduite de netteté + éclairage à l'envoi (colonne « qualite » de cleservia). */
   qualite?: 'bonne' | 'floue' | 'sombre' | 'reflets';
   orientation?: 'ok' | 'miroir' | 'retournee';
   axe?: 'ok' | 'trop-haut' | 'trop-bas';
@@ -56,8 +75,38 @@ const PRIORITES: Opt<string> = [
   ['creux', 'Creux'],
   ['type', 'Taillée / ébauche'],
   ['orientation', 'Orientation'],
+  ['axe', 'Axe X'],
+  ['echelle', 'Échelle mm'],
+  ['reperes', 'Repères'],
+  ['photo', 'Qualité photo'],
   ['vitesse', 'Vitesse'],
 ];
+
+const ECARTS: Opt<Ecart> = [['petit', 'Petit écart'], ['moyen', 'Moyen'], ['grand', 'Grand écart']];
+const ZONES: Opt<string> = [['tete', 'Tête'], ['lame', 'Lame'], ['pointe', 'Pointe'], ['dents', 'Dents']];
+
+/** Bloc thématique du questionnaire (titre + questions). */
+function Bloc({ title, sub, children }: { title: string; sub?: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="px-1 pt-1">
+        <div className="text-[11px] font-bold uppercase tracking-wide text-sky-700">{title}</div>
+        {sub && <div className="text-[11px] text-slate-500">{sub}</div>}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/** Précision affichée sous une réponse « erreur » (ampleur, zones…). */
+function Detail({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="mt-2 rounded-xl bg-slate-50 p-2 ring-1 ring-slate-200">
+      <div className="mb-1 text-[11px] font-medium text-slate-500">{label}</div>
+      {children}
+    </div>
+  );
+}
 
 /** Pastilles à choix unique (ou multiple) façon mobile. */
 function Choices<T extends string>({ value, options, onChange }: { value?: T | T[]; options: Opt<T>; onChange: (v: T) => void }) {
@@ -113,7 +162,12 @@ export function ScanForm({ detected, onSubmit, onClose, mobile, onLayout, refere
   const [a, setA] = useState<ScanAnswers>({ cleTypeReel: detected.kind, creuxReel: detected.creux, creuxDetectes: detected.creux, priorites: [] });
   const [sending, setSending] = useState(false);
   const set = <K extends keyof ScanAnswers>(k: K) => (v: ScanAnswers[K]) => setA((p) => ({ ...p, [k]: p[k] === v ? undefined : v }));
-  const togglePrio = (v: string) => setA((p) => ({ ...p, priorites: p.priorites?.includes(v) ? p.priorites.filter((x) => x !== v) : [...(p.priorites ?? []), v] }));
+  const toggle = (k: 'priorites' | 'detourageZones') => (v: string) =>
+    setA((p) => ({ ...p, [k]: p[k]?.includes(v) ? p[k]!.filter((x) => x !== v) : [...(p[k] ?? []), v] }));
+  const togglePrio = toggle('priorites');
+  // Avancement : questions principales renseignées.
+  const MAIN: Array<keyof ScanAnswers> = ['cleTypeReel', 'detourage', 'ombre', 'orientation', 'butee', 'pointe', 'axe', 'reperes', 'profondeurs', 'echelle', 'nettete', 'eclairage', 'note'];
+  const done = MAIN.filter((k) => a[k] !== undefined && a[k] !== null).length;
   const creux = a.creuxReel ?? 0;
   // Fiche de la référence (texte saisi) ; pré-remplie par l'ébauche reconnue tant que l'utilisateur n'a rien tapé.
   const [ref, setRef] = useState({ libelle: '', longueurMm: '', largeurMm: '', creux: '' });
@@ -141,8 +195,12 @@ export function ScanForm({ detected, onSubmit, onClose, mobile, onLayout, refere
     try {
       const libelle = ref.libelle.trim();
       const c = Number(ref.creux);
+      // Colonne « qualite » (tableau de bord) déduite de la netteté et de l'éclairage.
+      const qualite: ScanAnswers['qualite'] =
+        a.nettete === 'floue' || a.nettete === 'legere' ? 'floue' : a.eclairage === 'sombre' ? 'sombre' : a.eclairage === 'reflets' || a.eclairage === 'surexpose' ? 'reflets' : a.nettete || a.eclairage ? 'bonne' : undefined;
       await onSubmit({
         ...a,
+        qualite,
         reference: libelle
           ? { libelle, longueurMm: toNum(ref.longueurMm), largeurMm: toNum(ref.largeurMm), creux: ref.creux.trim() && Number.isInteger(c) && c >= 0 ? c : null }
           : undefined,
@@ -180,106 +238,201 @@ export function ScanForm({ detected, onSubmit, onClose, mobile, onLayout, refere
       </header>
       {!collapsed && (
       <div className="flex-1 overflow-y-auto overscroll-contain p-3">
-        <div className="flex flex-col gap-2.5">
-          <Q n={1} title="Type réel de la clé">
-            <Choices value={a.cleTypeReel} options={[['taillee', 'Clé taillée'], ['ebauche', 'Ébauche'], ['inconnu', 'Je ne sais pas']]} onChange={set('cleTypeReel')} />
-          </Q>
-          <Q n={2} title="Nombre réel de creux" hint="Sans compter le cran de butée.">
-            <div className="flex items-center gap-3">
-              <button type="button" onClick={() => setA((p) => ({ ...p, creuxReel: Math.max(0, creux - 1) }))} className="h-10 w-10 rounded-full bg-slate-100 text-xl font-bold text-slate-700 active:scale-95">
-                −
-              </button>
-              <span className="min-w-8 text-center text-2xl font-bold text-slate-900">{creux}</span>
-              <button type="button" onClick={() => setA((p) => ({ ...p, creuxReel: Math.min(20, creux + 1) }))} className="h-10 w-10 rounded-full bg-slate-100 text-xl font-bold text-slate-700 active:scale-95">
-                +
-              </button>
-              <span className="text-xs text-slate-500">détectés : {detected.creux}</span>
+        <div className="flex flex-col gap-3">
+          <div className="rounded-2xl bg-white p-3 ring-1 ring-slate-200">
+            <div className="flex items-center justify-between text-xs text-slate-600">
+              <span>Avancement</span>
+              <span className="font-semibold">{done} / {MAIN.length}</span>
             </div>
-          </Q>
-          <Q n={3} title="Référence de la clé" hint="Facultatif. Une référence = des cotes et un nombre de creux fixes ; la clé est ajoutée à la base des ébauches.">
-            {!!references?.matches.length && (
-              <div className="mb-2 flex flex-wrap gap-1.5">
-                {references.matches.slice(0, 3).map((m) => (
+            <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-100">
+              <div className="h-full bg-sky-500 transition-all" style={{ width: `${(done / MAIN.length) * 100}%` }} />
+            </div>
+            <p className="m-0 mt-1.5 text-[11px] text-slate-500">Chaque réponse entraîne les perceptrons de l’outil concerné dans cleservia.</p>
+          </div>
+
+          <Bloc title="1 · La clé" sub="Type, creux et référence">
+            <Q n={1} title="Type réel de la clé">
+              <Choices value={a.cleTypeReel} options={[['taillee', 'Clé taillée'], ['ebauche', 'Ébauche'], ['inconnu', 'Je ne sais pas']]} onChange={set('cleTypeReel')} />
+            </Q>
+            <Q n={2} title="Nombre réel de creux" hint="Sans compter le cran de butée.">
+              <div className="flex items-center gap-3">
+                <button type="button" onClick={() => setA((p) => ({ ...p, creuxReel: Math.max(0, creux - 1) }))} className="h-10 w-10 rounded-full bg-slate-100 text-xl font-bold text-slate-700 active:scale-95">
+                  −
+                </button>
+                <span className="min-w-8 text-center text-2xl font-bold text-slate-900">{creux}</span>
+                <button type="button" onClick={() => setA((p) => ({ ...p, creuxReel: Math.min(20, creux + 1) }))} className="h-10 w-10 rounded-full bg-slate-100 text-xl font-bold text-slate-700 active:scale-95">
+                  +
+                </button>
+                <span className="text-xs text-slate-500">détectés : {detected.creux}</span>
+              </div>
+            </Q>
+            <Q n={3} title="Clé réversible (dents des deux côtés) ?">
+              <Choices value={a.reversible} options={[['non', 'Non'], ['oui', 'Oui']]} onChange={set('reversible')} />
+            </Q>
+            <Q n={4} title="Référence et marque" hint="Facultatif. Une référence = des cotes et un nombre de creux fixes ; la clé est ajoutée à la base des ébauches.">
+              {!!references?.matches.length && (
+                <div className="mb-2 flex flex-wrap gap-1.5">
+                  {references.matches.slice(0, 3).map((m) => (
+                    <button
+                      key={m.reference}
+                      type="button"
+                      onClick={() => {
+                        setRefTouched(true);
+                        pick(m);
+                      }}
+                      className={`rounded-full px-3 py-1 text-[12px] font-medium ring-1 active:scale-95 ${
+                        ref.libelle === m.libelle ? 'bg-blue-700 text-white ring-blue-700' : 'bg-white text-slate-700 ring-slate-300'
+                      }`}
+                    >
+                      {m.libelle} · {m.score} %
+                    </button>
+                  ))}
+                </div>
+              )}
+              <div className="grid grid-cols-2 gap-2">
+                <TextField
+                  size="small"
+                  label="Référence"
+                  placeholder="Ex. AB12"
+                  value={ref.libelle}
+                  onChange={(e) => editRef('libelle')(e.target.value)}
+                  inputProps={{ maxLength: 40, autoCapitalize: 'characters' }}
+                  sx={{ bgcolor: 'white' }}
+                />
+                <TextField size="small" label="Marque" placeholder="Ex. Silca" value={a.marque ?? ''} onChange={(e) => setA((p) => ({ ...p, marque: e.target.value }))} inputProps={{ maxLength: 60 }} sx={{ bgcolor: 'white' }} />
+                <TextField size="small" label="Butée → pointe (mm)" inputMode="decimal" value={ref.longueurMm} onChange={(e) => editRef('longueurMm')(e.target.value)} sx={{ bgcolor: 'white' }} />
+                <TextField size="small" label="Plat → dent (mm)" inputMode="decimal" value={ref.largeurMm} onChange={(e) => editRef('largeurMm')(e.target.value)} sx={{ bgcolor: 'white' }} />
+                <TextField
+                  size="small"
+                  label="Creux de la référence"
+                  inputMode="numeric"
+                  value={ref.creux}
+                  onChange={(e) => editRef('creux')(e.target.value.replace(/\D/g, '').slice(0, 2))}
+                  sx={{ bgcolor: 'white', gridColumn: '1 / -1' }}
+                />
+              </div>
+            </Q>
+          </Bloc>
+
+          <Bloc title="2 · Détourage et ombre" sub="Perceptrons « détourage »">
+            <Q n={5} title="Détourage de la clé">
+              <Choices value={a.detourage} options={[['ok', 'Bon'], ['fond', 'Fond restant'], ['rogne', 'Clé rognée'], ['flou', 'Contour flou']]} onChange={set('detourage')} />
+              {a.detourage && a.detourage !== 'ok' && (
+                <Detail label="Zones concernées (plusieurs choix)">
+                  <Choices value={a.detourageZones} options={ZONES} onChange={toggle('detourageZones')} />
+                </Detail>
+              )}
+            </Q>
+            <Q n={6} title="Ombre sous la clé">
+              <Choices value={a.ombre} options={[['ok', 'Bien retirée'], ['ombre', 'Ombre restée'], ['rogne', 'Clé rognée'], ['sans', 'Pas d’ombre']]} onChange={set('ombre')} />
+              {(a.ombre === 'ombre' || a.ombre === 'ok') && (
+                <Detail label="Intensité de l’ombre sur la photo">
+                  <Choices value={a.ombreIntensite} options={[['petit', 'Faible'], ['moyen', 'Moyenne'], ['grand', 'Forte']]} onChange={set('ombreIntensite')} />
+                </Detail>
+              )}
+            </Q>
+          </Bloc>
+
+          <Bloc title="3 · Placement" sub="Perceptrons « orientation », « butée », « pointe », « axe »">
+            <Q n={7} title="Orientation de la clé" hint="Attendu : tête à gauche, dents en haut.">
+              <Choices value={a.orientation} options={[['ok', 'Bonne'], ['miroir', 'En miroir (tête à droite)'], ['retournee', 'Retournée (dents en bas)']]} onChange={set('orientation')} />
+            </Q>
+            <Q n={8} title="Repère « 0 · Butée »">
+              <Choices value={a.butee} options={[['ok', 'Bien placé'], ['trop-tete', 'Trop vers la tête'], ['trop-pointe', 'Trop vers la pointe']]} onChange={set('butee')} />
+              {a.butee && a.butee !== 'ok' && (
+                <Detail label="Écart (petit < 1 mm, grand > 3 mm)">
+                  <Choices value={a.buteeEcart} options={ECARTS} onChange={set('buteeEcart')} />
+                </Detail>
+              )}
+            </Q>
+            <Q n={9} title="Repère de la pointe">
+              <Choices value={a.pointe} options={[['ok', 'Bien placé'], ['courte', 'Trop court (avant la pointe)'], ['longue', 'Trop long (au-delà)']]} onChange={set('pointe')} />
+              {a.pointe && a.pointe !== 'ok' && (
+                <Detail label="Écart">
+                  <Choices value={a.pointeEcart} options={ECARTS} onChange={set('pointeEcart')} />
+                </Detail>
+              )}
+            </Q>
+            <Q n={10} title="Axe X (bas de la tête)">
+              <Choices value={a.axe} options={[['ok', 'Bien collé'], ['trop-haut', 'Trop haut (dans la clé)'], ['trop-bas', 'Trop bas (sous la clé)']]} onChange={set('axe')} />
+              {a.axe && a.axe !== 'ok' && (
+                <Detail label="Écart">
+                  <Choices value={a.axeEcart} options={ECARTS} onChange={set('axeEcart')} />
+                </Detail>
+              )}
+              <Detail label="L’axe est-il incliné par rapport à la clé ?">
+                <Choices value={a.axeIncline} options={[['non', 'Non, parallèle'], ['oui', 'Oui, incliné']]} onChange={set('axeIncline')} />
+              </Detail>
+            </Q>
+          </Bloc>
+
+          <Bloc title="4 · Creux et mesures" sub="Perceptrons « creux », « repères », « échelle »">
+            <Q n={11} title="Repères des creux">
+              <Choices value={a.reperes} options={[['ok', 'Bien placés'], ['faux', 'Certains faux'], ['manquants', 'Il en manque'], ['trop', 'Il y en a en trop']]} onChange={set('reperes')} />
+            </Q>
+            <Q n={12} title="Position des creux le long de la clé">
+              <Choices value={a.positionCreux} options={[['ok', 'Justes'], ['vers-tete', 'Décalés vers la tête'], ['vers-pointe', 'Décalés vers la pointe']]} onChange={set('positionCreux')} />
+            </Q>
+            <Q n={13} title="Profondeur des creux">
+              <Choices value={a.profondeurs} options={[['justes', 'Justes'], ['trop-profondes', 'Trop profondes'], ['pas-assez', 'Pas assez profondes']]} onChange={set('profondeurs')} />
+            </Q>
+            <Q n={14} title="Échelle en mm" hint="Comparez une cote connue (butée → pointe) à la mesure affichée.">
+              <Choices value={a.echelle} options={[['ok', 'Juste'], ['trop-grande', 'Mesures trop grandes'], ['trop-petite', 'Mesures trop petites']]} onChange={set('echelle')} />
+              {a.echelle && a.echelle !== 'ok' && (
+                <Detail label="Écart estimé">
+                  <Choices value={a.echelleEcart} options={[['1', '≈ 1 %'], ['3', '≈ 3 %'], ['5', '5 % et plus']]} onChange={set('echelleEcart')} />
+                </Detail>
+              )}
+            </Q>
+          </Bloc>
+
+          <Bloc title="5 · La photo" sub="Perceptrons « photo »">
+            <Q n={15} title="Netteté">
+              <Choices value={a.nettete} options={[['nette', 'Nette'], ['legere', 'Légèrement floue'], ['floue', 'Floue']]} onChange={set('nettete')} />
+            </Q>
+            <Q n={16} title="Éclairage">
+              <Choices value={a.eclairage} options={[['bon', 'Bon'], ['sombre', 'Sombre'], ['surexpose', 'Surexposé'], ['reflets', 'Reflets']]} onChange={set('eclairage')} />
+            </Q>
+            <Q n={17} title="Fond de la photo">
+              <Choices value={a.fond} options={[['clair', 'Uni clair'], ['fonce', 'Uni foncé'], ['motif', 'À motif'], ['encombre', 'Encombré']]} onChange={set('fond')} />
+            </Q>
+            <Q n={18} title="Prise de vue">
+              <Choices value={a.prise} options={[['face', 'De face (à plat)'], ['inclinee', 'Inclinée']]} onChange={set('prise')} />
+            </Q>
+          </Bloc>
+
+          <Bloc title="6 · Bilan">
+            <Q n={19} title="Note globale du scan">
+              <div className="flex gap-1.5">
+                {[1, 2, 3, 4, 5].map((v) => (
                   <button
-                    key={m.reference}
+                    key={v}
                     type="button"
-                    onClick={() => {
-                      setRefTouched(true);
-                      pick(m);
-                    }}
-                    className={`rounded-full px-3 py-1 text-[12px] font-medium ring-1 active:scale-95 ${
-                      ref.libelle === m.libelle ? 'bg-blue-700 text-white ring-blue-700' : 'bg-white text-slate-700 ring-slate-300'
-                    }`}
+                    onClick={() => setA((p) => ({ ...p, note: p.note === v ? null : v }))}
+                    className={`h-10 w-10 rounded-full text-base font-bold ring-1 active:scale-95 ${(a.note ?? 0) >= v ? 'bg-amber-400 text-white ring-amber-400' : 'bg-white text-slate-400 ring-slate-300'}`}
+                    aria-label={`${v} sur 5`}
                   >
-                    {m.libelle} · {m.score} %
+                    ★
                   </button>
                 ))}
               </div>
-            )}
-            <div className="grid grid-cols-2 gap-2">
+            </Q>
+            <Q n={20} title="À optimiser en priorité" hint="Plusieurs choix possibles.">
+              <Choices value={a.priorites} options={PRIORITES} onChange={togglePrio} />
+            </Q>
+            <Q n={21} title="Ce que vous observez">
               <TextField
+                fullWidth
+                multiline
+                minRows={2}
                 size="small"
-                label="Référence"
-                placeholder="Ex. AB12"
-                value={ref.libelle}
-                onChange={(e) => editRef('libelle')(e.target.value)}
-                inputProps={{ maxLength: 40, autoCapitalize: 'characters' }}
-                sx={{ bgcolor: 'white', gridColumn: '1 / -1' }}
+                placeholder="Ex. : la butée est sur l’épaulement de la tête…"
+                value={a.commentaire ?? ''}
+                onChange={(e) => setA((p) => ({ ...p, commentaire: e.target.value }))}
+                sx={{ bgcolor: 'white' }}
               />
-              <TextField size="small" label="Butée → pointe (mm)" inputMode="decimal" value={ref.longueurMm} onChange={(e) => editRef('longueurMm')(e.target.value)} sx={{ bgcolor: 'white' }} />
-              <TextField size="small" label="Plat → dent (mm)" inputMode="decimal" value={ref.largeurMm} onChange={(e) => editRef('largeurMm')(e.target.value)} sx={{ bgcolor: 'white' }} />
-              <TextField
-                size="small"
-                label="Creux de la référence"
-                inputMode="numeric"
-                value={ref.creux}
-                onChange={(e) => editRef('creux')(e.target.value.replace(/\D/g, '').slice(0, 2))}
-                sx={{ bgcolor: 'white', gridColumn: '1 / -1' }}
-              />
-            </div>
-          </Q>
-          <Q n={4} title="Détourage de la clé">
-            <Choices value={a.detourage} options={[['ok', 'Bon'], ['mauvais', 'Mauvais']]} onChange={set('detourage')} />
-          </Q>
-          <Q n={5} title="Ombre sous la clé">
-            <Choices value={a.ombre} options={[['ok', 'Bien retirée'], ['ombre', 'Ombre restée'], ['rogne', 'Clé rognée'], ['sans', 'Pas d’ombre']]} onChange={set('ombre')} />
-          </Q>
-          <Q n={6} title="Repère « 0 · Butée »">
-            <Choices value={a.butee} options={[['ok', 'Bien placé'], ['trop-tete', 'Trop vers la tête'], ['trop-pointe', 'Trop vers la pointe']]} onChange={set('butee')} />
-          </Q>
-          <Q n={7} title="Repère de la pointe">
-            <Choices value={a.pointe} options={[['ok', 'Bien placé'], ['mal', 'Mal placé']]} onChange={set('pointe')} />
-          </Q>
-          <Q n={8} title="Repères des creux">
-            <Choices value={a.reperes} options={[['ok', 'Bien placés'], ['faux', 'Certains faux'], ['manquants', 'Il en manque']]} onChange={set('reperes')} />
-          </Q>
-          <Q n={9} title="Orientation de la clé" hint="Attendu : tête à gauche, dents en haut.">
-            <Choices value={a.orientation} options={[['ok', 'Bonne'], ['miroir', 'En miroir (tête à droite)'], ['retournee', 'Retournée (dents en bas)']]} onChange={set('orientation')} />
-          </Q>
-          <Q n={10} title="Axe X (bas de la tête)">
-            <Choices value={a.axe} options={[['ok', 'Bien collé'], ['trop-haut', 'Trop haut (dans la clé)'], ['trop-bas', 'Trop bas (sous la clé)']]} onChange={set('axe')} />
-          </Q>
-          <Q n={11} title="Échelle en mm" hint="Comparez une cote connue (butée → pointe) à la mesure affichée.">
-            <Choices value={a.echelle} options={[['ok', 'Juste'], ['trop-grande', 'Mesures trop grandes'], ['trop-petite', 'Mesures trop petites']]} onChange={set('echelle')} />
-          </Q>
-          <Q n={12} title="Qualité de la photo">
-            <Choices value={a.qualite} options={[['bonne', 'Bonne'], ['floue', 'Floue'], ['sombre', 'Sombre'], ['reflets', 'Reflets']]} onChange={set('qualite')} />
-          </Q>
-          <Q n={13} title="À optimiser en priorité" hint="Plusieurs choix possibles.">
-            <Choices value={a.priorites} options={PRIORITES} onChange={togglePrio} />
-          </Q>
-          <Q n={14} title="Ce que vous observez">
-            <TextField
-              fullWidth
-              multiline
-              minRows={2}
-              size="small"
-              placeholder="Ex. : la butée est sur l’épaulement de la tête…"
-              value={a.commentaire ?? ''}
-              onChange={(e) => setA((p) => ({ ...p, commentaire: e.target.value }))}
-              sx={{ bgcolor: 'white' }}
-            />
-          </Q>
+            </Q>
+          </Bloc>
         </div>
       </div>
       )}
