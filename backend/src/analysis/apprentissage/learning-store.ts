@@ -11,6 +11,10 @@ import { SHADOW_OPTIONS, ShadowOptions } from '../detourage/shadow-cut';
 import { Descripteurs, perceptrons, typeDescriptor } from './perceptrons';
 
 export type Verdict = 'ok' | 'ombre' | 'rogne';
+/** Ampleur d'une erreur signalée : multiplie le pas de correction (× 0,5, × 1, × 2). */
+export type Ecart = 'petit' | 'moyen' | 'grand';
+const ECART: Record<Ecart, number> = { petit: 0.5, moyen: 1, grand: 2 };
+const m = (e?: Ecart) => (e ? ECART[e] : 1);
 export type KeyKind = 'taillee' | 'ebauche';
 
 /**
@@ -28,10 +32,29 @@ export interface ScanForm {
   /** Creux détectés par l'app au moment du scan. */
   creuxDetectes?: number | null;
   ombre?: Verdict | 'sans';
+  ombreIntensite?: Ecart;
   butee?: 'ok' | 'trop-tete' | 'trop-pointe';
-  pointe?: 'ok' | 'mal';
-  reperes?: 'ok' | 'faux' | 'manquants';
-  detourage?: 'ok' | 'mauvais';
+  buteeEcart?: Ecart;
+  /** Pointe : juste, trop courte (avant la vraie pointe), trop longue (au-delà) ; « mal » = ancien formulaire. */
+  pointe?: 'ok' | 'courte' | 'longue' | 'mal';
+  pointeEcart?: Ecart;
+  reperes?: 'ok' | 'faux' | 'manquants' | 'trop';
+  profondeurs?: 'justes' | 'trop-profondes' | 'pas-assez';
+  positionCreux?: 'ok' | 'vers-tete' | 'vers-pointe';
+  /** Détourage : bon, fond restant, clé rognée, contour flou ; « mauvais » = ancien formulaire. */
+  detourage?: 'ok' | 'fond' | 'rogne' | 'flou' | 'mauvais';
+  detourageZones?: string[];
+  nettete?: 'nette' | 'legere' | 'floue';
+  eclairage?: 'bon' | 'sombre' | 'surexpose' | 'reflets';
+  fond?: 'clair' | 'fonce' | 'motif' | 'encombre';
+  prise?: 'face' | 'inclinee';
+  marque?: string;
+  reversible?: 'oui' | 'non';
+  axeEcart?: Ecart;
+  axeIncline?: 'oui' | 'non';
+  echelleEcart?: '1' | '3' | '5';
+  /** Note globale du scan (1 → 5). */
+  note?: number | null;
   qualite?: 'bonne' | 'floue' | 'sombre' | 'reflets';
   /** Orientation affichée : juste, en miroir (tête à droite) ou retournée (dents en bas). */
   orientation?: 'ok' | 'miroir' | 'retournee';
@@ -51,6 +74,8 @@ export interface ScanForm {
 export const CALIBRATION_VERSION = 4;
 /** Pas de correction de la butée par avis (fraction de la longueur butée → pointe). */
 const BUTEE_STEP = 0.015;
+/** Pas de correction de la pointe par avis (fraction de la longueur butée → pointe). */
+const POINTE_STEP = 0.015;
 /** Pas de correction de l'axe X par avis (fraction de la largeur de la clé). */
 const AXE_STEP = 0.04;
 /** Pas de correction de l'échelle par avis (log du facteur, ≈ 3 %). */
@@ -410,17 +435,22 @@ class LearningStore {
     const out: string[] = [];
     const t = (outil: string, nom: string, x: number[] | undefined, y: number) => x && out.push(perceptrons.train(outil, nom, x, y, 'questionnaire', id));
     const { photo, cle } = d;
-    if (r.ombre === 'ombre') t('detourage', 'ombre-restee', photo, 1);
-    if (r.ombre === 'rogne') t('detourage', 'cle-rognee', photo, 1);
+    if (r.ombre === 'ombre' || r.detourage === 'fond') t('detourage', 'ombre-restee', photo, 1);
+    if (r.ombre === 'rogne' || r.detourage === 'rogne') t('detourage', 'cle-rognee', photo, 1);
     if (r.ombre === 'ok' || r.ombre === 'sans' || r.detourage === 'ok') {
       t('detourage', 'ombre-restee', photo, 0);
       t('detourage', 'cle-rognee', photo, 0);
     }
     if (r.butee) {
       t('butee', 'fiabilite', cle, r.butee === 'ok' ? 1 : 0);
-      if (cle && r.butee !== 'ok') t('butee', 'decalage', cle, perceptrons.predict('butee', 'decalage', cle) + (r.butee === 'trop-tete' ? BUTEE_STEP : -BUTEE_STEP));
+      if (cle && r.butee !== 'ok') t('butee', 'decalage', cle, perceptrons.predict('butee', 'decalage', cle) + (r.butee === 'trop-tete' ? 1 : -1) * BUTEE_STEP * m(r.buteeEcart));
     }
-    if (r.pointe) t('pointe', 'fiabilite', cle, r.pointe === 'ok' ? 1 : 0);
+    if (r.pointe) {
+      t('pointe', 'fiabilite', cle, r.pointe === 'ok' ? 1 : 0);
+      // Pointe trop courte → glissée au-delà (+), trop longue → ramenée (−).
+      if (cle && (r.pointe === 'courte' || r.pointe === 'longue'))
+        t('pointe', 'decalage', cle, perceptrons.predict('pointe', 'decalage', cle) + (r.pointe === 'courte' ? 1 : -1) * POINTE_STEP * m(r.pointeEcart));
+    }
     const real = r.creuxReel, det = r.creuxDetectes;
     if (cle && typeof real === 'number' && typeof det === 'number' && real >= 0 && det >= 0) {
       const ratio = real > 0 && det > 0 ? det / real : det > real ? 1.5 : real > det ? 0.5 : 1;
@@ -428,7 +458,7 @@ class LearningStore {
     }
     if (r.reperes) {
       t('creux', 'fiabilite', cle, r.reperes === 'ok' ? 1 : 0);
-      t('reperes', 'accroche', cle, r.reperes === 'faux' ? 0 : 1);
+      t('reperes', 'accroche', cle, r.reperes === 'faux' || r.positionCreux === 'vers-tete' || r.positionCreux === 'vers-pointe' ? 0 : 1);
     }
     if ((r.cleTypeReel === 'taillee' || r.cleTypeReel === 'ebauche') && d.type) t('type', 'taillee', d.type, r.cleTypeReel === 'taillee' ? 1 : 0);
     if (r.orientation) {
@@ -438,13 +468,17 @@ class LearningStore {
     }
     if (r.axe) {
       t('axe', 'fiabilite', cle, r.axe === 'ok' ? 1 : 0);
-      if (cle && r.axe !== 'ok') t('axe', 'decalage', cle, perceptrons.predict('axe', 'decalage', cle) + (r.axe === 'trop-bas' ? AXE_STEP : -AXE_STEP));
+      if (cle && r.axe !== 'ok') t('axe', 'decalage', cle, perceptrons.predict('axe', 'decalage', cle) + (r.axe === 'trop-bas' ? 1 : -1) * AXE_STEP * m(r.axeEcart));
     }
     if (r.echelle) {
       t('echelle', 'fiabilite', cle, r.echelle === 'ok' ? 1 : 0);
-      if (cle && r.echelle !== 'ok') t('echelle', 'correction', cle, perceptrons.predict('echelle', 'correction', cle) + (r.echelle === 'trop-petite' ? ECHELLE_STEP : -ECHELLE_STEP));
+      // Écart signalé (≈ 1 %, 3 %, 5 % et plus) → pas en log du facteur.
+      const step = r.echelleEcart ? Math.log(1 + Number(r.echelleEcart) / 100) : ECHELLE_STEP;
+      if (cle && r.echelle !== 'ok') t('echelle', 'correction', cle, perceptrons.predict('echelle', 'correction', cle) + (r.echelle === 'trop-petite' ? step : -step));
     }
-    if (r.qualite) {
+    if (r.nettete) t('photo', 'nettete', photo, r.nettete === 'nette' ? 1 : r.nettete === 'legere' ? 0.4 : 0);
+    if (r.eclairage) t('photo', 'eclairage', photo, r.eclairage === 'bon' ? 1 : 0);
+    if (r.qualite && !r.nettete && !r.eclairage) {
       t('photo', 'nettete', photo, r.qualite === 'floue' ? 0 : 1);
       t('photo', 'eclairage', photo, r.qualite === 'sombre' || r.qualite === 'reflets' ? 0 : 1);
     }

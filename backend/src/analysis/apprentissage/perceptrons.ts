@@ -159,7 +159,8 @@ export class PerceptronBank {
     const d = this.def(outil, nom);
     const s = this.state.get(key(d))!;
     const before = this.predict(outil, nom, x);
-    const t = d.role === 'regression' ? Math.max(d.min ?? -Infinity, Math.min(d.max ?? Infinity, target)) : target ? 1 : 0;
+    // Classe : cible 0 → 1 (les réponses nuancées, ex. « légèrement floue », donnent une cible intermédiaire).
+    const t = d.role === 'regression' ? Math.max(d.min ?? -Infinity, Math.min(d.max ?? Infinity, target)) : Math.max(0, Math.min(1, target));
     const err = t - before;
     const xs = s.poids.map((_, i) => (Number.isFinite(x[i]) ? x[i] : 0));
     const norm = 1 + xs.reduce((a, v) => a + v * v, 0);

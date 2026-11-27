@@ -537,3 +537,11 @@ enregistrés dans `photos.descripteurs`. Un perceptron jamais entraîné est neu
 | échelle | `correction`, `fiabilite` | facteur de l'échelle mm de la référence (questionnaire « Échelle en mm ») |
 
 API : `GET /api/learning/perceptrons` (banque), `GET /api/images/:id/perceptrons` (sorties pour une photo).
+
+### Questionnaire du scan (v2)
+
+21 questions en 6 blocs (clé, détourage et ombre, placement, creux et mesures, photo, bilan), avec des précisions
+qui s'ouvrent sous chaque erreur signalée (ampleur petit / moyen / grand, zones du détourage, écart d'échelle en %).
+L'ampleur multiplie le pas d'apprentissage des perceptrons (× 0,5 / × 1 / × 2) ; « légèrement floue » donne une cible
+intermédiaire (0,4). Fond, prise de vue, réversible, marque, profondeur et position des creux, note globale et zones du
+détourage sont enregistrés dans `scan_feedback.reponses` pour les prochains réglages.

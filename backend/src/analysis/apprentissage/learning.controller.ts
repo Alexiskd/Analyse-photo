@@ -2,6 +2,7 @@ import { BadRequestException, Body, Controller, Get, Header, NotFoundException, 
 import { learning, Placement, ScanForm, Verdict } from './learning-store';
 import { perceptrons } from './perceptrons';
 
+const ECARTS = ['petit', 'moyen', 'grand'] as const;
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 
 /** Infos accompagnant un scan : 20 champs au plus, texte court, nombres et booléens seulement. */
@@ -150,10 +151,26 @@ export class LearningController {
       creuxReel: int(r.creuxReel),
       creuxDetectes: int(r.creuxDetectes),
       ombre: pick(r.ombre, ['ok', 'ombre', 'rogne', 'sans'] as const),
+      ombreIntensite: pick(r.ombreIntensite, ECARTS),
       butee: pick(r.butee, ['ok', 'trop-tete', 'trop-pointe'] as const),
-      pointe: pick(r.pointe, ['ok', 'mal'] as const),
-      reperes: pick(r.reperes, ['ok', 'faux', 'manquants'] as const),
-      detourage: pick(r.detourage, ['ok', 'mauvais'] as const),
+      buteeEcart: pick(r.buteeEcart, ECARTS),
+      pointe: pick(r.pointe, ['ok', 'courte', 'longue', 'mal'] as const),
+      pointeEcart: pick(r.pointeEcart, ECARTS),
+      reperes: pick(r.reperes, ['ok', 'faux', 'manquants', 'trop'] as const),
+      profondeurs: pick(r.profondeurs, ['justes', 'trop-profondes', 'pas-assez'] as const),
+      positionCreux: pick(r.positionCreux, ['ok', 'vers-tete', 'vers-pointe'] as const),
+      detourage: pick(r.detourage, ['ok', 'fond', 'rogne', 'flou', 'mauvais'] as const),
+      detourageZones: Array.isArray(r.detourageZones) ? r.detourageZones.filter((x): x is 'tete' | 'lame' | 'pointe' | 'dents' => ['tete', 'lame', 'pointe', 'dents'].includes(x as string)) : [],
+      nettete: pick(r.nettete, ['nette', 'legere', 'floue'] as const),
+      eclairage: pick(r.eclairage, ['bon', 'sombre', 'surexpose', 'reflets'] as const),
+      fond: pick(r.fond, ['clair', 'fonce', 'motif', 'encombre'] as const),
+      prise: pick(r.prise, ['face', 'inclinee'] as const),
+      marque: typeof r.marque === 'string' ? r.marque.slice(0, 60) : undefined,
+      reversible: pick(r.reversible, ['oui', 'non'] as const),
+      axeEcart: pick(r.axeEcart, ECARTS),
+      axeIncline: pick(r.axeIncline, ['oui', 'non'] as const),
+      echelleEcart: pick(r.echelleEcart, ['1', '3', '5'] as const),
+      note: typeof r.note === 'number' && r.note >= 1 && r.note <= 5 ? Math.round(r.note) : null,
       qualite: pick(r.qualite, ['bonne', 'floue', 'sombre', 'reflets'] as const),
       orientation: pick(r.orientation, ['ok', 'miroir', 'retournee'] as const),
       miroirApplique: r.miroirApplique === true,
