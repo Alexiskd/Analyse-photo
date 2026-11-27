@@ -47,23 +47,17 @@ export interface FaceInput {
 
 const UPSCALE = 2;
 
-/** Cadre de la clé dans la photo (marge de 5 %), repère et cotes de la clé ; null si la clé n'est pas détourée. */
-export function cropBox(input: FaceInput) {
+/** Lit les mots d'une face : recadrage sur la clé, redressement, 4 orientations, repère de la clé. */
+export async function readFace(input: FaceInput): Promise<OcrWord[]> {
   const frame = keyFrame(input.seg);
   const blank = extractBlank(input.seg, { mmPerPx: null, source: null, coinDiameterPx: null });
-  if (!frame || !blank) return null;
+  if (!frame || !blank) return [];
   const [bx, by, bw, bh] = blank.bbox;
   const m = Math.round(Math.max(bw, bh) * 0.05);
   const left = Math.max(0, bx - m);
   const top = Math.max(0, by - m);
-  return { frame, blank, left, top, cw: Math.min(input.width - left, bw + 2 * m), ch: Math.min(input.height - top, bh + 2 * m) };
-}
-
-/** Lit les mots d'une face : recadrage sur la clé, redressement, 4 orientations, repère de la clé. */
-export async function readFace(input: FaceInput): Promise<OcrWord[]> {
-  const box = cropBox(input);
-  if (!box) return [];
-  const { frame, left, top, cw, ch } = box;
+  const cw = Math.min(input.width - left, bw + 2 * m);
+  const ch = Math.min(input.height - top, bh + 2 * m);
   const crop = await sharp(Buffer.from(input.rgb.buffer, input.rgb.byteOffset, input.rgb.length), {
     raw: { width: input.width, height: input.height, channels: 3 },
   })
