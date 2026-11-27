@@ -164,6 +164,8 @@ export class AnalysisController {
     const axe = this.store.axeOf(id);
     // Lot 8 : échelle en mm dans le même appel (référence reconnue + deux cotes, écart X / Y).
     const echelle = await this.store.echelleOf(id).catch(() => null);
+    // Lot 9 : profil dense préparé dans le cache juste après la réponse (même axe, même échelle que le navigateur).
+    this.store.warmDense(id, echelle ? { mmPerPx: echelle.mmPerPx, mmPerPxY: echelle.mmPerPxY } : null);
     return { frame: { ...f, headBottom: headBottomOffset(seg, f) }, ends, affichage, axe, echelle, detourageMs: this.store.info(this.store.get(id)).detourageMs ?? null };
   }
 

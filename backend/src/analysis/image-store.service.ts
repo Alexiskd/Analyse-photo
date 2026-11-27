@@ -70,6 +70,8 @@ interface StoredImage {
   /** Signature de forme (référence) et échelle de la version courante. */
   sig?: { version: number; s: BlankSignature | null };
   echelle?: { version: number; e: (Echelle & { score: number }) | null };
+  /** Lot 9 : profils denses déjà calculés pour la version courante (clé = requête arrondie), 8 au plus. */
+  denseCache?: { version: number; map: Map<string, DenseProfile & { perceptrons?: { creuxFiabilite: number | null } }> };
   /** Descripteurs des perceptrons (photo, clé) de la version courante. */
   descr?: { version: number; d: Descripteurs; withKey: boolean };
 }
@@ -584,12 +586,52 @@ export class ImageStoreService {
 
   /** Profil dense : un repère par pas du cran de butée à la pointe, creux et statistiques. */
   dense(id: string, req: DenseRequest): DenseProfile & { perceptrons?: { creuxFiabilite: number | null } } {
+    const image = this.get(id);
+    // Lot 9 : profil mis en cache par version (le même placement redemandé répond aussitôt).
+    const r = (v: number) => Math.round(v * 100) / 100;
+    const key = [req.origin[0], req.origin[1], req.u[0], req.u[1], req.n[0], req.n[1], req.lengthPx, req.stepPx ?? 1, req.mmPerPx ?? 0, req.mmPerPxY ?? 0]
+      .map((v) => (typeof v === 'number' ? r(v * 100) : v))
+      .join(',');
+    if (image.denseCache?.version !== image.version) image.denseCache = { version: image.version, map: new Map() };
+    const hit = image.denseCache.map.get(key);
+    if (hit) return hit;
+    const t0 = performance.now();
     // Sensibilité des creux : questionnaires (cleservia) × perceptron « creux/sensibilite » de la photo.
     const cle = this.descriptors(id).cle;
-    const res = denseProfile(this.segmentation(id), this.gray(id), { ...req, creuxSensitivity: learning.creuxSensitivity(cle) });
+    // Droite du dos (outil 6) : pied des repères ramené dessus quand l'axe demandé suit la lame.
+    let dosT: number | null = null;
+    const axe = image.ends?.axe;
+    if (axe) {
+      const lu = Math.hypot(req.u[0], req.u[1]) || 1, ln = Math.hypot(req.n[0], req.n[1]) || 1;
+      if (Math.abs((req.u[0] * axe.u[0] + req.u[1] * axe.u[1]) / lu) > 0.999) {
+        dosT = ((axe.dosPoint[0] - req.origin[0]) * req.n[0] + (axe.dosPoint[1] - req.origin[1]) * req.n[1]) / ln;
+      }
+    }
+    const res = denseProfile(this.segmentation(id), this.gray(id), { ...req, dosT, creuxSensitivity: learning.creuxSensitivity(cle) });
     if (!res) throw new UnprocessableEntityException('Profil dense impossible : clé ou axes X,Y introuvables.');
     const fiab = cle && perceptrons.updates('creux', 'fiabilite') ? Math.round(perceptrons.predict('creux', 'fiabilite', cle) * 1000) / 1000 : null;
-    return { ...res, perceptrons: { creuxFiabilite: fiab } };
+    const out = { ...res, perceptrons: { creuxFiabilite: fiab } };
+    image.denseCache.map.set(key, out);
+    if (image.denseCache.map.size > 8) image.denseCache.map.delete(image.denseCache.map.keys().next().value as string);
+    const ms = Math.round(performance.now() - t0);
+    void learning.annotate(id, { profil: { ms, lignes: res.lines.length, creux: res.creux.length, dosUtilise: dosT !== null } });
+    return out;
+  }
+
+  /**
+   * Lot 9 : profil dense préparé juste après le placement (axe X du serveur, échelle en mm si connue), dans le cache :
+   * la requête du navigateur qui suit répond sans calcul.
+   */
+  warmDense(id: string, mm: { mmPerPx: number; mmPerPxY: number } | null): void {
+    setImmediate(() => {
+      try {
+        const axe = this.axeOf(id);
+        if (!axe) return;
+        this.dense(id, { origin: axe.origin, u: axe.u, n: axe.n, lengthPx: axe.lengthPx, mmPerPx: mm?.mmPerPx ?? null, mmPerPxY: mm ? mm.mmPerPxY : null });
+      } catch {
+        /* la requête du navigateur renverra l'erreur */
+      }
+    });
   }
 
   /**

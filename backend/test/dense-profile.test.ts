@@ -118,3 +118,18 @@ test('contour granuleux sans taille : aucun faux creux, repères lissés', () =>
   for (let i = 1; i < mid.length; i++) if (Math.abs(mid[i].heightPx - mid[i - 1].heightPx) > 1.5) jumps++;
   assert.ok(jumps <= 2, `${jumps} sauts`);
 });
+
+test('lot 9 : fond des creux au sous-pixel et pied ramené sur le dos', () => {
+  const depths = [18, 22];
+  const { rgb, w, h, centers } = keyPhoto(depths);
+  // Ombre de 8 px sous le dos de la lame (y 480 → 488), légèrement plus sombre que le fond.
+  for (let y = 480; y < 488; y++) for (let x = 640; x < 1400; x++) rgb.fill(150, (y * w + x) * 3, (y * w + x) * 3 + 3);
+  const seg = segment(maskOf(rgb, w, h, 160), w, h);
+  const gray = rgbToGray(rgb, w, h);
+  const res = denseProfile(seg, gray, { origin: [620, 480], u: [1, 0], n: [0, -1], lengthPx: 800, dosT: 0 });
+  assert.ok(res);
+  // Pieds sur la lame : pas sous la droite du dos (y ≤ 480,5).
+  const blade = res.lines.filter((l) => l.x > 60 && l.x < 740);
+  assert.ok(blade.every((l) => l.base[1] <= 481), 'pied ramené sur le dos');
+  res.creux.forEach((c, k) => assert.ok(Math.abs(c.xBottomPx + 620 - centers[k]) < 3, `creux ${k + 1} en ${c.xBottomPx + 620}`));
+});

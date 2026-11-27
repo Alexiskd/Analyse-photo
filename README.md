@@ -604,3 +604,13 @@ perpendiculairement à la lame (dos médian → 95e centile des dents). Écart X
 Facteur final = facteur appris de la référence (`references_cles.facteur_echelle`, corrigé par l'avis « Échelle en
 mm » et son écart en %) × perceptron `echelle/correction`. Le navigateur pose l'échelle en mm sans autre appel ;
 résultat enregistré dans `photos.rendu.echelle`.
+
+### Outil 9 — profil dense (v2)
+
+- Fond de chaque creux au sous-pixel (sommet de la parabole par les trois hauteurs autour du minimum) : position et
+  profondeur plus fines, en px et en mm.
+- Pied des repères : sur la lame, un pied trouvé sous la droite du dos (outil 6 : ombre, halo) y est ramené ; une
+  encoche au-dessus du dos reste.
+- Cache par version de la photo (8 profils) et profil préparé côté serveur juste après le placement, avec le même axe
+  et la même échelle que le navigateur : la requête `dense-profile` qui suit répond sans calcul. Durée, nombre de
+  repères et de creux enregistrés dans `photos.rendu.profil`.
