@@ -1083,7 +1083,7 @@ export default function App() {
         <ScanForm
           key={image?.id}
           mobile
-          detected={{ kind: keyKind.kind, creux: keyKind.creux, profondeurs: dense?.creux.map((c) => c.profondeurReelleMm ?? c.hauteurDosMm ?? null) }}
+          detected={{ kind: keyKind.kind, creux: keyKind.creux, profondeurs: dense?.creux.map((c) => c.profondeurReelleMm ?? c.hauteurDosMm ?? null), double: !!dense?.doubleProfil }}
           onSubmit={submitScanForm}
           references={refSuggest}
           onClose={() => {
@@ -1124,7 +1124,7 @@ export default function App() {
           </SwipeableDrawer>
         </>
       )}
-      {!mobile && formOpen && keyKind && <ScanForm key={image?.id} mobile={false} detected={{ kind: keyKind.kind, creux: keyKind.creux, profondeurs: dense?.creux.map((c) => c.profondeurReelleMm ?? c.hauteurDosMm ?? null) }} onSubmit={submitScanForm} references={refSuggest} onClose={() => setFormOpen(false)} />}
+      {!mobile && formOpen && keyKind && <ScanForm key={image?.id} mobile={false} detected={{ kind: keyKind.kind, creux: keyKind.creux, profondeurs: dense?.creux.map((c) => c.profondeurReelleMm ?? c.hauteurDosMm ?? null), double: !!dense?.doubleProfil }} onSubmit={submitScanForm} references={refSuggest} onClose={() => setFormOpen(false)} />}
       {depthsOpen && <DepthsDialog onClose={() => setDepthsOpen(false)} />}
       <AntiOcrShield />
       <input

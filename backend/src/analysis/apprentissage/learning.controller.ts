@@ -200,7 +200,8 @@ export class LearningController {
       fond: pick(r.fond, ['clair', 'fonce', 'motif', 'encombre'] as const),
       prise: pick(r.prise, ['face', 'inclinee'] as const),
       marque: typeof r.marque === 'string' ? r.marque.slice(0, 60) : undefined,
-      reversible: pick(r.reversible, ['oui', 'non'] as const),
+      // « Clé réversible » renommée « double profil » (ancien champ encore accepté).
+      doubleProfil: pick(r.doubleProfil ?? r.reversible, ['oui', 'non'] as const),
       axeEcart: pick(r.axeEcart, ECARTS),
       axeIncline: pick(r.axeIncline, ['oui', 'non'] as const),
       echelleEcart: pick(r.echelleEcart, ['1', '3', '5'] as const),

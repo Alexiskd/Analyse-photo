@@ -8,6 +8,7 @@ import { Point } from '../analysis.types';
 import { Segmentation, keyFrame, refineEdge, refineEdgeBehind } from './segmentation';
 import { Gray } from './vision';
 import { creuxFeatures, creuxRule } from './creux-check';
+import { doubleFeatures, doubleRule } from './double-profil';
 
 export interface DenseRequest {
   /** Origine des axes (cran de butée, sur l'axe X), axe X (u) et axe Y (n), longueur cran → pointe (px). */
@@ -31,6 +32,8 @@ export interface DenseRequest {
   creuxScorer?: (features: number[]) => number | null;
   /** Lot 11 : perceptron « reperes/position » : décalage du fond le long de X (fraction de la largeur du creux). */
   positionShift?: (features: number[]) => number | null;
+  /** Outil « double profil » : perceptron « double/presence » (entrées DOUBLE_FEATURES) ; null tant qu'il n'a pas appris. */
+  doubleScorer?: (features: number[]) => number | null;
 }
 
 export interface DenseLine {
@@ -113,6 +116,10 @@ export interface DenseProfile {
   doubleProfil?: boolean;
   /** Noms des deux bords parallèles : [bord des entailles, bord opposé]. */
   bords?: [string, string];
+  /** Outil « double profil » : caractéristiques du bas et probabilité d'un second bord à dent (0 → 1). */
+  doubleFeatures?: number[];
+  doubleProba?: number;
+  doubleSource?: 'regle' | 'perceptron';
   stats: DenseStats;
   message: string;
 }
@@ -296,7 +303,13 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
   };
   // Bord des entailles toujours ; second bord à dent reconnu si au moins 2 creux validés y apparaissent.
   const lowCands = build(lowSm, -1, 'bas', null).filter((c) => (c.score ?? 1) >= 0.25);
-  const doubleProfil = lowCands.length >= 2;
+  // Outil « double profil » : même détection qu'en haut, appliquée au bas → caractéristiques, règle, perceptron.
+  const topCands = build(sm, 1, 'haut', null).filter((c) => (c.score ?? 1) >= 0.25);
+  const dFeat = doubleFeatures(topCands, lowCands, bladeH, L);
+  const dRule = doubleRule(dFeat);
+  const dP = req.doubleScorer?.(dFeat) ?? null;
+  const doubleProba = Math.round((dP === null ? dRule : 0.5 * dRule + 0.5 * dP) * 1000) / 1000;
+  const doubleProfil = doubleProba >= 0.5 && lowCands.length >= 1;
   // Dent la plus haute de chaque bord (le plus à l'extérieur) : référence de profondeur du bord opposé.
   const topMaxT = Math.max(...sm.slice(0, useTo));
   const lowMinT = -Math.max(...lowSm.slice(0, useTo));
@@ -342,7 +355,7 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
     ? `${lines.length} repères du cran de butée à la pointe ; ${creux.length} creux, profondeur moyenne ${stats.depthMean}${u1} ` +
       `(min ${stats.depthMin}, max ${stats.depthMax}, écart-type ${stats.depthStd}), espacement moyen ${stats.spacingMean}${u1}.`
     : `${lines.length} repères du cran de butée à la pointe ; aucun creux détecté (lame non taillée, ou contour des entailles non visible).`;
-  return { stepPx: step, lines, creux, ecartes, bladeHPx: r2(bladeH), doubleProfil, bords, stats, message };
+  return { stepPx: step, lines, creux, ecartes, bladeHPx: r2(bladeH), doubleProfil, bords, doubleFeatures: dFeat, doubleProba, doubleSource: dP === null ? 'regle' : 'perceptron', stats, message };
 }
 
 /**

@@ -53,7 +53,8 @@ export interface ScanForm {
   fond?: 'clair' | 'fonce' | 'motif' | 'encombre';
   prise?: 'face' | 'inclinee';
   marque?: string;
-  reversible?: 'oui' | 'non';
+  /** Clé à double profil (deux bords à dent) ? (anciennement « clé réversible »). */
+  doubleProfil?: 'oui' | 'non';
   axeEcart?: Ecart;
   axeIncline?: 'oui' | 'non';
   echelleEcart?: '1' | '3' | '5';
@@ -513,6 +514,8 @@ class LearningStore {
       t('reperes', 'accroche', cle, r.reperes === 'faux' || r.positionCreux === 'vers-tete' || r.positionCreux === 'vers-pointe' ? 0 : 1);
     }
     if ((r.cleTypeReel === 'taillee' || r.cleTypeReel === 'ebauche') && d.type) t('type', 'taillee', d.type, r.cleTypeReel === 'taillee' ? 1 : 0);
+    // Outil « double profil » : réponse « Clé à double profil ? » → perceptron « double/presence » (bas de la lame).
+    if (r.doubleProfil && d.double) t('double', 'presence', d.double, r.doubleProfil === 'oui' ? 1 : 0);
     // Profondeur réelle des creux : chaque creux mesuré entraîne les 13 perceptrons « profondeur/<outil> » (modèle
     // additif en log) vers ln(réelle ÷ mesurée) ; l'écart restant est réparti entre les outils.
     const po = d.po;

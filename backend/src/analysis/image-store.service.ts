@@ -662,7 +662,8 @@ export class ImageStoreService {
     const lame = lameDescriptor(e?.bout, e?.cran?.features, axe?.features);
     const creuxScorer = (x: number[]) => (perceptrons.updates('creux', 'fiabilite') ? perceptrons.predict('creux', 'fiabilite', x) : null);
     const positionShift = (x: number[]) => (perceptrons.updates('reperes', 'position') ? perceptrons.predict('reperes', 'position', x) : null);
-    const res = denseProfile(this.segmentation(id), this.gray(id), { ...req, dosT, creuxScorer, positionShift, creuxSensitivity: learning.creuxSensitivity(lame) });
+    const doubleScorer = (x: number[]) => (perceptrons.updates('double', 'presence') >= 3 ? perceptrons.predict('double', 'presence', x) : null);
+    const res = denseProfile(this.segmentation(id), this.gray(id), { ...req, dosT, creuxScorer, positionShift, doubleScorer, creuxSensitivity: learning.creuxSensitivity(lame) });
     if (!res) throw new UnprocessableEntityException('Profil dense impossible : clé ou axes X,Y introuvables.');
     const scores = res.creux.map((c) => c.score ?? 0);
     const fiab = scores.length && perceptrons.updates('creux', 'fiabilite') ? Math.round((scores.reduce((a, b) => a + b, 0) / scores.length) * 1000) / 1000 : null;
@@ -676,7 +677,7 @@ export class ImageStoreService {
     const regle = typeRule(sig);
     const proba = Math.round((pt ?? regle) * 1000) / 1000;
     const type: TypeCle = { kind: proba >= 0.5 ? 'taillee' : 'ebauche', creux: res.creux.length, proba, source: pt === null ? 'regle' : 'perceptron' };
-    perceptrons.remember(id, { type: sig });
+    perceptrons.remember(id, { type: sig, ...(res.doubleFeatures ? { double: res.doubleFeatures } : {}) });
     // Sous-outils (10 par outil) → perceptrons « profondeur/<outil> » → profondeur réelle estimée de chaque creux.
     this.calibrerProfondeurs(id, res, { sig, proba, perceptron: pt !== null }, Math.round(performance.now() - t0));
     const out = { ...res, perceptrons: { creuxFiabilite: fiab }, type };

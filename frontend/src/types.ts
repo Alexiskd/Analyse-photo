@@ -335,6 +335,9 @@ export interface DenseProfile {
   doubleProfil?: boolean;
   /** Noms des deux bords parallèles : « Côté dent » / « Côté plat », ou « Bord à dent 1 » / « Bord à dent 2 ». */
   bords?: [string, string];
+  /** Outil « double profil » : probabilité d'un second bord à dent et source de la décision. */
+  doubleProba?: number;
+  doubleSource?: 'regle' | 'perceptron';
   /** Lot 12 : type de clé rendu avec le profil (signature des creux validés et des marches, perceptron « type »). */
   type?: { kind: 'taillee' | 'ebauche'; creux: number; proba: number; source: 'regle' | 'perceptron' };
 }
