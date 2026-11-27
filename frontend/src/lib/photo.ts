@@ -81,6 +81,22 @@ async function encode(canvas: Canvas, type: string): Promise<Blob | null> {
     : canvas.convertToBlob({ type, quality: QUALITY }).catch(() => null);
 }
 
+/** Photo au fond déjà détouré : au moins 3 % de pixels transparents (échantillon de la photo réduite). */
+function hasTransparency(canvas: Canvas, w: number, h: number): boolean {
+  try {
+    const ctx = canvas.getContext('2d') as Ctx;
+    const { data } = ctx.getImageData(0, 0, w, h);
+    let clear = 0, n = 0;
+    for (let i = 3; i < data.length; i += 4 * 9) {
+      n++;
+      if (data[i] < 128) clear++;
+    }
+    return n > 0 && clear / n >= 0.03;
+  } catch {
+    return false;
+  }
+}
+
 /** Taille d'origine (orientation EXIF appliquée) puis bitmap réduit haute qualité. */
 async function decodeResized(file: File): Promise<{ bmp: ImageBitmap | null; canvas: Canvas | null; w: number; h: number; k: number }> {
   let full: ImageBitmap | HTMLImageElement;
@@ -128,9 +144,11 @@ export async function preparePhoto(file: File): Promise<PreparedPhoto> {
       canvas = makeCanvas(w, h);
       (canvas.getContext('2d') as Ctx).drawImage(bmp!, 0, 0);
     }
+    // Fond déjà détouré (transparence) : PNG, la transparence sert de détourage au serveur.
+    const transparent = hasTransparency(canvas, w, h);
     // WebP si le navigateur sait l'encoder (Safari rend du PNG à la place : on passe alors au JPEG).
-    let blob = await encode(canvas, 'image/webp');
-    if (!blob || blob.type !== 'image/webp') blob = await encode(canvas, 'image/jpeg');
+    let blob = transparent ? await encode(canvas, 'image/png') : await encode(canvas, 'image/webp');
+    if (!transparent && (!blob || blob.type !== 'image/webp')) blob = await encode(canvas, 'image/jpeg');
     if (!blob) return { blob: file, preview: bmp, width: w, height: h };
     // Format illisible par le serveur (HEIC…) : toujours la photo préparée. Sinon, la plus légère des deux
     // (l'originale n'est gardée que si elle est déjà à la bonne taille).

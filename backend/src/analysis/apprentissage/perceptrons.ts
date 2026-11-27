@@ -56,7 +56,7 @@ const LABELS: Record<Entree, string[]> = { ...PO_LABELS, photo: PHOTO_FEATURES, 
 export const OUTILS: PerceptronDef[] = [
   { outil: 'detourage', nom: 'ombre-restee', role: 'classe', entree: 'photo', lr: 0.3, description: 'Probabilité qu’une ombre reste après la gomme : abaisse la couverture exigée de la bande d’ombre.' },
   { outil: 'detourage', nom: 'cle-rognee', role: 'classe', entree: 'photo', lr: 0.3, description: 'Probabilité que la gomme rogne la clé : exige une bande d’ombre plus régulière.' },
-  { outil: 'butee', nom: 'decalage', role: 'regression', entree: 'cle', min: -0.08, max: 0.08, lr: 0.5, description: 'Décalage du cran de butée le long de la clé (fraction butée → pointe, + vers la pointe).' },
+  { outil: 'butee', nom: 'decalage', role: 'regression', entree: 'cle', min: -0.15, max: 0.15, lr: 0.5, description: 'Décalage du cran de butée le long de la clé (fraction butée → pointe, + vers la pointe).' },
   { outil: 'butee', nom: 'fiabilite', role: 'classe', entree: 'cle', lr: 0.3, description: 'Probabilité que le cran de butée automatique soit juste (pondère la confiance).' },
   { outil: 'cran', nom: 'est-cran', role: 'classe', entree: 'marche', lr: 0.4, description: 'Outil « à cran » : probabilité qu’une marche du profil soit le cran de butée (et pas une dent).' },
   { outil: 'reference', nom: 'correspondance', role: 'classe', entree: 'ref', lr: 0.4, description: 'Probabilité qu’une référence soit la bonne, d’après ses distances par critère (poids appris à chaque référence confirmée).' },

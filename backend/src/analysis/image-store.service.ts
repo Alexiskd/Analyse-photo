@@ -139,6 +139,8 @@ export class ImageStoreService {
       );
     }
     if (decoded.info.channels !== 3) throw new BadRequestException('Image illisible');
+    // Rapport des scans : « certaines photos ont déjà un fond détouré » → canal alpha gardé comme masque de la clé.
+    const provided = await this.providedAlpha(buffer, decoded.info.width, decoded.info.height).catch(() => null);
     const image: StoredImage = {
       id: randomUUID(),
       rgb: new Uint8Array(decoded.data.buffer, decoded.data.byteOffset, decoded.data.length),
@@ -155,9 +157,41 @@ export class ImageStoreService {
     void this.persistScan(image);
     // Arrière-plan retiré par la gomme locale, après la réponse : la réponse part tout de suite (photo affichée),
     // les routes qui ont besoin du détourage attendent ready().
-    this.startBackground(image);
+    if (provided) this.useProvidedAlpha(image, provided);
+    else this.startBackground(image);
     this.evict();
     return this.info(image);
+  }
+
+  /**
+   * Fond déjà détouré : canal alpha de la photo (PNG / WebP transparents), aux dimensions décodées. Gardé seulement s'il
+   * détoure vraiment (3 % à 97 % de pixels transparents) ; null sinon (la gomme locale fait le détourage).
+   */
+  private async providedAlpha(buffer: Buffer, width: number, height: number): Promise<Uint8Array | null> {
+    const meta = await sharp(buffer).metadata();
+    if (!meta.hasAlpha) return null;
+    const a = await sharp(buffer, { limitInputPixels: 120_000_000 })
+      .rotate()
+      .resize(this.maxEdge, this.maxEdge, { fit: 'inside', withoutEnlargement: true })
+      .extractChannel('alpha')
+      .raw()
+      .toBuffer();
+    if (a.length !== width * height) return null;
+    let clear = 0;
+    for (let i = 0; i < a.length; i += 7) if (a[i] < 128) clear++;
+    const part = clear / Math.ceil(a.length / 7);
+    if (part < 0.03 || part > 0.97) return null;
+    const mask = new Uint8Array(a.length);
+    for (let i = 0; i < a.length; i++) mask[i] = a[i] >= 128 ? 255 : 0;
+    return mask;
+  }
+
+  /** Masque fourni par la photo : détourage immédiat (sans gomme), enregistré dans cleservia comme « fond fourni ». */
+  private useProvidedAlpha(image: StoredImage, alpha: Uint8Array) {
+    image.alpha = alpha;
+    image.work = undefined;
+    image.detourageMs = { gomme: 0, bord: 0, ombre: 0, masque: 0, total: 0, fondFourni: 1 };
+    void learning.annotate(image.id, { detourage: { fondFourni: true } });
   }
 
   /** Lance la gomme de fond locale sur la version courante de la photo. */

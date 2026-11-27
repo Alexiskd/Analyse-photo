@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useState } from 'react';
-import { Button, TextField } from '@mui/material';
+import { Button } from '@mui/material';
 import type { RefMatch } from '../lib/api';
 
 /** Référence de la clé et cotes de la référence (saisies, en mm), enregistrées dans la table references_cles. */
@@ -65,8 +65,6 @@ interface Props {
   onLayout?: () => void;
   /** Références les plus ressemblantes (modèle de reconnaissance) : la première pré-remplit la fiche si elle est reconnue. */
   references?: { matches: RefMatch[]; recognized: RefMatch | null } | null;
-  /** Cotes saisies (mm) : l'échelle de la photo est calibrée dessus en direct (X = butée → pointe, Y = plat → dent). */
-  onDims?: (d: { libelle: string; longueurMm: number | null; largeurMm: number | null }) => void;
 }
 
 type Opt<T extends string> = Array<[T, string]>;
@@ -157,7 +155,7 @@ const toNum = (v: string) => {
   return v.trim() && Number.isFinite(n) && n > 0 ? n : null;
 };
 
-export function ScanForm({ detected, onSubmit, onClose, mobile, onLayout, references, onDims }: Props) {
+export function ScanForm({ detected, onSubmit, onClose, mobile, onLayout, references }: Props) {
   const [collapsed, setCollapsed] = useState(false);
   useEffect(() => {
     const t = window.setTimeout(() => onLayout?.(), 80);
@@ -181,19 +179,6 @@ export function ScanForm({ detected, onSubmit, onClose, mobile, onLayout, refere
   useEffect(() => {
     if (!refTouched && references?.recognized) pick(references.recognized);
   }, [references]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Calibrage en direct : dès qu'une cote est saisie (ou une référence choisie), l'échelle suit (0,5 s après la frappe).
-  useEffect(() => {
-    if (!refTouched || !onDims) return;
-    const l = toNum(ref.longueurMm), w = toNum(ref.largeurMm);
-    if (l === null && w === null) return;
-    const t = window.setTimeout(() => onDims({ libelle: ref.libelle.trim(), longueurMm: l, largeurMm: w }), 500);
-    return () => window.clearTimeout(t);
-  }, [ref.longueurMm, ref.largeurMm, refTouched]); // eslint-disable-line react-hooks/exhaustive-deps
-  const editRef = (k: keyof typeof ref) => (v: string) => {
-    setRefTouched(true);
-    setRef((p) => ({ ...p, [k]: v }));
-  };
-
   const send = async () => {
     setSending(true);
     try {
@@ -273,7 +258,7 @@ export function ScanForm({ detected, onSubmit, onClose, mobile, onLayout, refere
             <Q n={3} title="Clé réversible (dents des deux côtés) ?">
               <Choices value={a.reversible} options={[['non', 'Non'], ['oui', 'Oui']]} onChange={set('reversible')} />
             </Q>
-            <Q n={4} title="Référence et marque" hint="Facultatif. Une référence = des cotes et un nombre de creux fixes ; la clé est ajoutée à la base des ébauches.">
+            <Q n={4} title="Référence de la clé" hint="Facultatif : touchez la référence proposée si c’est la bonne (ses cotes et son nombre de creux sont repris de la base).">
               {!!references?.matches.length && (
                 <div className="mb-2 flex flex-wrap gap-1.5">
                   {references.matches.slice(0, 3).map((m) => (
@@ -293,28 +278,7 @@ export function ScanForm({ detected, onSubmit, onClose, mobile, onLayout, refere
                   ))}
                 </div>
               )}
-              <div className="grid grid-cols-2 gap-2">
-                <TextField
-                  size="small"
-                  label="Référence"
-                  placeholder="Ex. AB12"
-                  value={ref.libelle}
-                  onChange={(e) => editRef('libelle')(e.target.value)}
-                  inputProps={{ maxLength: 40, autoCapitalize: 'characters' }}
-                  sx={{ bgcolor: 'white' }}
-                />
-                <TextField size="small" label="Marque" placeholder="Ex. Silca" value={a.marque ?? ''} onChange={(e) => setA((p) => ({ ...p, marque: e.target.value }))} inputProps={{ maxLength: 60 }} sx={{ bgcolor: 'white' }} />
-                <TextField size="small" label="Butée → pointe (mm)" inputMode="decimal" value={ref.longueurMm} onChange={(e) => editRef('longueurMm')(e.target.value)} sx={{ bgcolor: 'white' }} />
-                <TextField size="small" label="Plat → dent (mm)" inputMode="decimal" value={ref.largeurMm} onChange={(e) => editRef('largeurMm')(e.target.value)} sx={{ bgcolor: 'white' }} />
-                <TextField
-                  size="small"
-                  label="Creux de la référence"
-                  inputMode="numeric"
-                  value={ref.creux}
-                  onChange={(e) => editRef('creux')(e.target.value.replace(/\D/g, '').slice(0, 2))}
-                  sx={{ bgcolor: 'white', gridColumn: '1 / -1' }}
-                />
-              </div>
+              {!references?.matches.length && <p className="m-0 text-xs text-slate-500">Aucune référence proposée pour ce scan.</p>}
             </Q>
           </Bloc>
 
@@ -398,30 +362,7 @@ export function ScanForm({ detected, onSubmit, onClose, mobile, onLayout, refere
             <Q n={13} title="Profondeur des creux">
               <Choices value={a.profondeurs} options={[['justes', 'Justes'], ['trop-profondes', 'Trop profondes'], ['pas-assez', 'Pas assez profondes']]} onChange={set('profondeurs')} />
             </Q>
-            <Q n={14} title="Profondeurs réelles des creux (mm)" hint="Facultatif. Distance du fond de chaque creux au bas de la clé, mesurée (pied à coulisse, fiche). Elle calibre les 13 perceptrons de profondeur.">
-              <div className="grid grid-cols-3 gap-2">
-                {Array.from({ length: Math.max(detected.creux, a.creuxReel ?? 0) }, (_, i) => (
-                  <TextField
-                    key={i}
-                    size="small"
-                    label={`Creux ${i + 1}`}
-                    inputMode="decimal"
-                    placeholder={detected.profondeurs?.[i] != null ? String(detected.profondeurs[i]).replace('.', ',') : ''}
-                    value={mmText(a.profondeursReelles?.[i] ?? null)}
-                    onChange={(e) => {
-                      const v = toNum(e.target.value);
-                      setA((p) => {
-                        const list = [...(p.profondeursReelles ?? [])];
-                        list[i] = v;
-                        return { ...p, profondeursReelles: list };
-                      });
-                    }}
-                    sx={{ bgcolor: 'white' }}
-                  />
-                ))}
-              </div>
-            </Q>
-            <Q n={15} title="Échelle en mm" hint="Comparez une cote connue (butée → pointe) à la mesure affichée.">
+            <Q n={14} title="Échelle en mm" hint="Comparez une cote connue (butée → pointe) à la mesure affichée.">
               <Choices value={a.echelle} options={[['ok', 'Juste'], ['trop-grande', 'Mesures trop grandes'], ['trop-petite', 'Mesures trop petites']]} onChange={set('echelle')} />
               {a.echelle && a.echelle !== 'ok' && (
                 <Detail label="Écart estimé">
@@ -432,22 +373,22 @@ export function ScanForm({ detected, onSubmit, onClose, mobile, onLayout, refere
           </Bloc>
 
           <Bloc title="5 · La photo" sub="Perceptrons « photo »">
-            <Q n={16} title="Netteté">
+            <Q n={15} title="Netteté">
               <Choices value={a.nettete} options={[['nette', 'Nette'], ['legere', 'Légèrement floue'], ['floue', 'Floue']]} onChange={set('nettete')} />
             </Q>
-            <Q n={17} title="Éclairage">
+            <Q n={16} title="Éclairage">
               <Choices value={a.eclairage} options={[['bon', 'Bon'], ['sombre', 'Sombre'], ['surexpose', 'Surexposé'], ['reflets', 'Reflets']]} onChange={set('eclairage')} />
             </Q>
-            <Q n={18} title="Fond de la photo">
+            <Q n={17} title="Fond de la photo">
               <Choices value={a.fond} options={[['clair', 'Uni clair'], ['fonce', 'Uni foncé'], ['motif', 'À motif'], ['encombre', 'Encombré']]} onChange={set('fond')} />
             </Q>
-            <Q n={19} title="Prise de vue">
+            <Q n={18} title="Prise de vue">
               <Choices value={a.prise} options={[['face', 'De face (à plat)'], ['inclinee', 'Inclinée']]} onChange={set('prise')} />
             </Q>
           </Bloc>
 
           <Bloc title="6 · Bilan">
-            <Q n={20} title="Note globale du scan">
+            <Q n={19} title="Note globale du scan">
               <div className="flex gap-1.5">
                 {[1, 2, 3, 4, 5].map((v) => (
                   <button
@@ -462,20 +403,8 @@ export function ScanForm({ detected, onSubmit, onClose, mobile, onLayout, refere
                 ))}
               </div>
             </Q>
-            <Q n={21} title="À optimiser en priorité" hint="Plusieurs choix possibles.">
+            <Q n={20} title="À optimiser en priorité" hint="Plusieurs choix possibles.">
               <Choices value={a.priorites} options={PRIORITES} onChange={togglePrio} />
-            </Q>
-            <Q n={22} title="Ce que vous observez">
-              <TextField
-                fullWidth
-                multiline
-                minRows={2}
-                size="small"
-                placeholder="Ex. : la butée est sur l’épaulement de la tête…"
-                value={a.commentaire ?? ''}
-                onChange={(e) => setA((p) => ({ ...p, commentaire: e.target.value }))}
-                sx={{ bgcolor: 'white' }}
-              />
             </Q>
           </Bloc>
         </div>
