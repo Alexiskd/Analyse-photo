@@ -784,3 +784,16 @@ moins entraînée. `GET /api/learning/base` rend la taille de la base et le dét
   de la pointe.
 - **Petites photos** (< 1 000 px de côté) agrandies 2,5 × dans le navigateur avant l'envoi : sur une lame de 30 px, les
   creux de 1 à 3 px passaient sous les seuils. Seuil de proéminence des creux : 5 % de la hauteur de lame (6 % avant).
+
+### Chargement par étapes et erreurs lisibles
+
+- **Chargement** (`components/LoadingSteps.tsx`, `lib/etapes.ts`) : carte dans le coin de la visionneuse qui nomme
+  l'outil en cours et liste les neuf étapes (préparation, envoi, détourage, orientation, butée et pointe, axe X, profil
+  et creux, type de clé, marquage), cochées avec ce qu'elles ont trouvé (durée, angle, confiance, nombre de creux…).
+  Sur smartphone : une ligne (étape en cours + avancement). Barre d'avancement dans l'en-tête.
+- **Erreurs** (`lib/erreurs.ts`, `components/ErrorPanel.tsx`) : chaque erreur est traduite en « ce qui a échoué / cause
+  probable / que faire », avec l'étape concernée, un bouton « Réessayer » quand un nouvel essai peut réussir et le détail
+  technique replié. Plus de fenêtre `alert`. Un 502 / 503 / 504 ou une coupure réseau est réessayé deux fois (1,5 s puis
+  4 s) pour les lectures et les calculs sur une photo déjà envoyée, avec un message d'attente.
+- **Affichage** : la visionneuse ne dessine plus rien quand sa zone fait 0 px (erreur `drawImage` / `InvalidStateError`) ;
+  une erreur d'affichage imprévue est montrée en clair. L'appel `/analyze` (rapport texte retiré) n'est plus fait.

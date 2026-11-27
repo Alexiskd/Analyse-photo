@@ -1,7 +1,6 @@
 import { type ReactNode, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Box,
-  LinearProgress,
   SwipeableDrawer,
   useMediaQuery,
   useTheme,
@@ -31,6 +30,10 @@ import { DenseProfileCard } from './components/DenseProfileCard';
 import { KeyKindBadge, type KeyKindInfo, keyKindOf } from './components/KeyKindBadge';
 import { ScanForm, type ScanAnswers } from './components/ScanForm';
 import { DepthsDialog } from './components/DepthsDialog';
+import { LoadingSteps } from './components/LoadingSteps';
+import { ErrorPanel } from './components/ErrorPanel';
+import { type ErreurLisible, expliquer } from './lib/erreurs';
+import { type EtapeEtat, type EtapeId, type EtapesEtat, avancement, etapesVides } from './lib/etapes';
 import QuizIcon from '@mui/icons-material/Quiz';
 import {
   EMPTY_CALIBRATION,
@@ -46,8 +49,11 @@ import {
 } from './types';
 
 const INITIAL_INFO = 'Ouvrez une photo. Molette : zoom ; glisser : déplacer ; double-clic : ajuster.';
-const INITIAL_RESULTS = 'Contrôle de qualité photographique uniquement. Aucun code de taillage n’est calculé.';
-const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+/** Erreur en une ligne lisible (ce qui a échoué — quoi faire) pour le bandeau d'information. */
+const errorText = (e: unknown) => {
+  const x = expliquer(e);
+  return `${x.titre} — ${x.action}`;
+};
 
 export default function App() {
   const [image, setImage] = useState<LoadedImage | null>(null);
@@ -80,7 +86,6 @@ export default function App() {
   const [contrast, setContrast] = useState(1);
   const [showOriginal, setShowOriginal] = useState(false);
   const [info, setInfo] = useState(INITIAL_INFO);
-  const [, setResults] = useState(INITIAL_RESULTS);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [snapToEdge] = useState(true);
   const [showCutout, setShowCutout] = useState(false);
@@ -115,7 +120,30 @@ export default function App() {
   // Facteurs par jeton (photo affichée et autre face), résolus par le serveur.
   const [factorsByToken, setFactorsByToken] = useState<Record<string, { x: number; y: number }>>({});
   const [busy, setBusy] = useState(false);
+  // Chargement : état de chaque outil (affiché dans la carte de chargement), message d'attente d'un nouvel essai.
+  const [etapes, setEtapes] = useState<EtapesEtat>(etapesVides);
+  const step = (id: EtapeId, etat: EtapeEtat, note?: string) => setEtapes((p) => ({ ...p, [id]: { etat, note } }));
+  const [attente, setAttente] = useState<string | null>(null);
+  // Erreur lisible affichée sous la photo (titre, cause, quoi faire) ; `retry` relance l'étape qui a échoué.
+  const [erreur, setErreur] = useState<{ e: ErreurLisible; retry?: () => void } | null>(null);
+  const [denseTry, setDenseTry] = useState(0);
+  useEffect(() => {
+    api.surAttente(setAttente);
+    // Erreur d'affichage non prévue : montrée en clair au lieu de rester dans la console du navigateur.
+    const onErr = (ev: ErrorEvent) => setErreur({ e: expliquer(ev.error ?? new Error(ev.message), 'Affichage') });
+    const onRej = (ev: PromiseRejectionEvent) => {
+      if ((ev.reason as Error | undefined)?.name !== 'AbortError') setErreur({ e: expliquer(ev.reason) });
+    };
+    window.addEventListener('error', onErr);
+    window.addEventListener('unhandledrejection', onRej);
+    return () => {
+      api.surAttente(null);
+      window.removeEventListener('error', onErr);
+      window.removeEventListener('unhandledrejection', onRej);
+    };
+  }, []);
   const canvasSize = useRef({ w: 0, h: 0 });
+  const placementError = useRef<unknown>(null);
   const photoInput = useRef<HTMLInputElement>(null);
   const [depthsOpen, setDepthsOpen] = useState(false);
   // Questionnaire après chaque scan (une fois par photo, à l'apparition du type de clé) ; « Plus tard » le referme.
@@ -141,7 +169,7 @@ export default function App() {
       .then((r) => (r.ok ? r.blob() : Promise.reject(new Error('Photo indisponible'))))
       .then((b) => createImageBitmap(b))
       .then((bmp) => !cancelled && setBitmap(bmp))
-      .catch((e) => !cancelled && setInfo(errorText(e)));
+      .catch((e) => !cancelled && setErreur({ e: expliquer(e, 'Affichage de la photo') }));
     return () => {
       cancelled = true;
     };
@@ -164,6 +192,7 @@ export default function App() {
     if (!image || !axes || !(axes.frame.xMax > 10)) return;
     let cancelled = false;
     const mm = axes.unit === 'mm' ? axes.mmPerPx : null;
+    step('profil', 'encours');
     api
       .denseProfile(image.id, {
         origin: axes.frame.origin,
@@ -173,12 +202,21 @@ export default function App() {
         mmPerPx: mm,
         mmPerPxY: mm ? (axes.mmPerPxY ?? mm) : null,
       })
-      .then((d) => !cancelled && setDense(d))
-      .catch((e) => !cancelled && setInfo(`Profil dense : ${errorText(e)}`));
+      .then((d) => {
+        if (cancelled) return;
+        setDense(d);
+        step('profil', 'ok', `${d.creux.length} creux`);
+      })
+      .catch((e) => {
+        if (cancelled) return;
+        step('profil', 'erreur');
+        step('type', 'saute');
+        setErreur({ e: expliquer(e, 'Profil dense et creux'), retry: () => setDenseTry((n) => n + 1) });
+      });
     return () => {
       cancelled = true;
     };
-  }, [image?.id, image?.version, denseKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [image?.id, image?.version, denseKey, denseTry]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Repères des creux tracés automatiquement : à chaque profil dense, un repère par creux, du bas de la clé (découpage)
   // au fond du creux, parallèle à Y. Les anciens repères automatiques sont remplacés, les repères manuels restent.
@@ -214,10 +252,17 @@ export default function App() {
     setMarquage(null);
     if (!image || !kindKnown) return;
     let cancelled = false;
+    step('marquage', 'encours');
     api
       .marquage(image)
-      .then((m) => !cancelled && setMarquage(m))
-      .catch(() => undefined);
+      .then((m) => {
+        if (cancelled) return;
+        setMarquage(m);
+        const lu = [m.marque?.nom, m.reference?.texte].filter(Boolean).join(' · ');
+        step('marquage', lu ? 'ok' : 'saute', lu || 'rien de lisible');
+      })
+      // Le marquage est facultatif : son échec ne bloque rien et n'ouvre pas d'erreur.
+      .catch(() => !cancelled && step('marquage', 'saute', 'lecture impossible'));
     return () => {
       cancelled = true;
     };
@@ -227,6 +272,7 @@ export default function App() {
     // Lot 12 : type décidé par le serveur avec le profil (signature + perceptron), affiché sans attendre.
     const local = dense.type ? { kind: dense.type.kind, creux: dense.type.creux } : keyKindOf(dense);
     setKeyKind(local);
+    step('type', 'ok', dense.doubleProfil ? '2 profils' : local.kind === 'taillee' ? 'clé taillée' : 'ébauche');
     let cancelled = false;
     const s = dense.stats;
     api
@@ -519,18 +565,6 @@ export default function App() {
     if (img) viewStore.set(fitPlaced(img, canvasSize.current.w, canvasSize.current.h));
   };
 
-  const runAnalyze = async (img: LoadedImage | null, cal: Calibration, nAnnotations: number) => {
-    if (!img) return null;
-    try {
-      const r = await api.analyzeImage(img.id, cal, nAnnotations, img.fileName);
-      setResults(r.lines.join('\n'));
-      return r;
-    } catch (e) {
-      setInfo(errorText(e));
-      return null;
-    }
-  };
-
   const withBusy = async (fn: () => Promise<void>) => {
     setBusy(true);
     try {
@@ -552,7 +586,11 @@ export default function App() {
   const uploadAligned = async (file: File, prepared?: PreparedPhoto): Promise<{ img: LoadedImage; angle: number | null }> => {
     // Photo préparée dans le navigateur (outil 1) : réduite haute qualité, WebP / JPEG 0,92, prête pour le détourage.
     const p = prepared ?? (await preparePhoto(file));
+    step('envoi', 'encours');
     const uploaded = await api.uploadImage(p.blob, file.name);
+    step('envoi', 'ok', `${Math.max(1, Math.round(p.blob.size / 1024))} Ko`);
+    // Détourage, orientation, butée / pointe et axe X : calculés par le serveur en un seul appel.
+    step('detourage', 'encours');
     if (p.preview) {
       preloaded.current.set(uploaded.id, p.preview);
       // Quelques aperçus seulement en mémoire.
@@ -571,6 +609,8 @@ export default function App() {
       // Étape 3 préparée côté serveur : repère de la clé + butée / pointe en un seul aller-retour.
       const pl = await api.placementInit(img);
       img.detourageMs = pl.detourageMs;
+      const ms = pl.detourageMs?.total;
+      step('detourage', 'ok', typeof ms === 'number' && ms > 0 ? `${(ms / 1000).toFixed(1)} s` : pl.detourageMs?.fondFourni ? 'fond déjà détouré' : undefined);
       placed.current.set(`${img.id}:${img.version}`, pl);
       if (placed.current.size > 4) placed.current.delete(placed.current.keys().next().value as string);
       const kf = pl.frame;
@@ -617,8 +657,14 @@ export default function App() {
       const mx = (kf.xMin + kf.xMax) / 2, my = (kf.yMin + kf.yMax) / 2;
       const center: Point = [kf.origin[0] + mx * kf.u[0] + my * kf.n[0], kf.origin[1] + mx * kf.u[1] + my * kf.n[1]];
       const deg = Math.round(((((angle * 180) / Math.PI) % 360) + 540) % 360 - 180);
+      step('orientation', 'ok', `${deg}°${flip ? ', miroir' : ''}`);
+      step('butee', ends ? 'ok' : 'erreur', ends ? (ends.shoulderFound ? `confiance ${Math.round(ends.confidence * 100)} %` : 'cran estimé') : 'introuvables');
+      step('axe', pl.axe ? 'ok' : 'saute', pl.axe ? `${Math.round(pl.axe.lengthPx)} px` : undefined);
       return { img: { ...img, place: { angle, scale: 1, center, flip } }, angle: deg };
-    } catch {
+    } catch (e) {
+      // Placement impossible (clé non trouvée, serveur indisponible) : gardé pour l'expliquer après le dernier essai.
+      placementError.current = e;
+      for (const id of ['detourage', 'orientation', 'butee', 'axe'] as const) step(id, id === 'detourage' ? 'erreur' : 'saute');
       return { img, angle: null };
     }
   };
@@ -628,9 +674,14 @@ export default function App() {
     withBusy(async () => {
       let uploaded;
       let angle: number | null = null;
+      setErreur(null);
+      placementError.current = null;
+      setEtapes(etapesVides());
+      step('preparation', 'encours');
       // Aperçu immédiat : la photo s'affiche pendant l'envoi, le détourage et le placement automatique.
       openedAt.current = performance.now();
       const prepared = await preparePhoto(file);
+      step('preparation', 'ok', prepared.width ? `${prepared.width} × ${prepared.height} px` : undefined);
       if (prepared.preview && prepared.width) {
         setImage(null);
         setPreview(prepared.preview);
@@ -650,7 +701,8 @@ export default function App() {
         angle = a.angle;
       } catch (e) {
         setPreview(null);
-        alert(errorText(e) || 'Image illisible');
+        step('envoi', 'erreur');
+        setErreur({ e: expliquer(e, 'Envoi au serveur'), retry: () => void openPhoto(file) });
         return;
       }
       const img = { ...uploaded, fileName: file.name };
@@ -666,14 +718,12 @@ export default function App() {
       setSelected(new Set());
       setMode('pan');
       setAnnotationStart(null);
-      setResults('');
       setAxes(null);
       setFaces(null);
       fit(img);
       setInfo(`${file.name} — photo complète${angle === null ? '' : `, clé affichée comme au scan : tête à gauche, dents en haut (tournée de ${angle}°${img.place?.flip ? ', en miroir' : ''})`}.`);
       // Cran de butée et pointe placés automatiquement dès l'envoi (repère de la clé en pixels si impossible).
       await autoPlaceEnds(img);
-      await runAnalyze(img, EMPTY_CALIBRATION, 0);
     });
 
   /** Repère X,Y dans le plan de l'image, gradué en pixels (pas d'échelle) : posé dès l'ouverture d'une photo. */
@@ -842,9 +892,14 @@ export default function App() {
         `Cran de butée et pointe placés automatiquement : ${res.lengthPx.toFixed(1)} px (échelle de l'image)` +
           (r.shoulderFound ? `, confiance ${Math.round(r.confidence * 100)} %.` : ' — épaulement peu net, cran de butée estimé : vérifiez ou utilisez « X,Y » manuel.'),
       );
+      step('butee', 'ok', r.shoulderFound ? `confiance ${Math.round(r.confidence * 100)} %` : 'cran estimé');
     } catch (e) {
       setAxes(await pixelAxes(img));
-      setInfo(`Placement automatique impossible : ${errorText(e)} Utilisez « X,Y » pour placer le cran de butée et la pointe à la main.`);
+      step('butee', 'erreur');
+      for (const id of ['profil', 'type', 'marquage'] as const) step(id, 'saute');
+      // L'erreur du premier appel (détourage / placement) dit mieux ce qui s'est passé que celle du repli.
+      setErreur({ e: expliquer(placementError.current ?? e, placementError.current ? 'Détourage de la clé' : 'Cran de butée et pointe'), retry: () => void withBusy(() => autoPlaceEnds(img)) });
+      setInfo('Placement automatique impossible sur cette photo.');
     }
   };
 
@@ -920,6 +975,9 @@ export default function App() {
 
 
   // Interface épurée : import, questionnaire, repères de profondeur, échelle de la clé, rapport des scans en base.
+  // Chargement visible tant qu'un outil travaille (envoi, serveur, profil, marquage).
+  const av = avancement(etapes);
+  const chargement = busy || av.actif;
   const kindCut = keyKind?.kind === 'taillee';
   // Clé à double profil : deux bords à dent (au lieu de côté dent / côté plat).
   const double = !!dense?.doubleProfil;
@@ -998,7 +1056,11 @@ export default function App() {
             {double ? `Double profil · ${dense?.creux.length ?? keyKind.creux} creux` : kindCut ? `Clé taillée · ${keyKind.creux} creux` : 'Ébauche'}
           </span>
         )}
-        {busy && <LinearProgress color="secondary" sx={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 3 }} />}
+        {chargement && (
+          <div className="absolute inset-x-0 bottom-0 h-[3px] bg-white/15">
+            <div className="h-full bg-sky-300 transition-[width] duration-300" style={{ width: `${Math.max(6, Math.round((av.finies / av.total) * 100))}%` }} />
+          </div>
+        )}
       </header>
 
       {!mobile && (
@@ -1044,16 +1106,8 @@ export default function App() {
             compact={mobile}
           />
           {keyKind && <KeyKindBadge info={keyKind} double={double ? (dense?.creux.length ?? 0) : null} />}
-          {busy && (
-            // Chargement : voile léger et anneau animé au-dessus de la photo (la photo reste visible).
-            <div className="pointer-events-none absolute inset-0 z-[5] grid place-items-center bg-slate-900/25 backdrop-blur-[1px]">
-              <div className="flex items-center gap-3 rounded-2xl bg-white/95 px-4 py-3 text-sm font-semibold text-slate-800 shadow-xl ring-1 ring-black/5">
-                <span className="h-5 w-5 animate-spin rounded-full border-[3px] border-sky-200 border-t-sky-600" />
-                Analyse de la clé…
-              </div>
-            </div>
-          )}
-          {!image && !busy && (
+          {chargement && <LoadingSteps etapes={etapes} compact={mobile} attente={attente} />}
+          {!image && !busy && !erreur && (
             <div className="pointer-events-none absolute inset-0 z-[3] flex items-center justify-center p-5">
               <div className="pointer-events-auto w-full max-w-sm rounded-3xl bg-white/95 p-6 text-center shadow-2xl ring-1 ring-black/5 backdrop-blur">
                 <div className="mx-auto mb-3 grid h-14 w-14 place-items-center rounded-2xl bg-gradient-to-br from-sky-400 to-blue-700 text-white shadow-lg">
@@ -1091,6 +1145,20 @@ export default function App() {
             window.setTimeout(() => fit(), 80);
           }}
           onLayout={() => fit()}
+        />
+      )}
+      {erreur && (
+        <ErrorPanel
+          erreur={erreur.e}
+          onRetry={
+            erreur.retry &&
+            (() => {
+              const again = erreur.retry!;
+              setErreur(null);
+              again();
+            })
+          }
+          onClose={() => setErreur(null)}
         />
       )}
       {info && <p className="m-0 border-t border-slate-200 bg-white px-4 py-1.5 text-xs text-slate-600 md:text-sm">{info}</p>}
