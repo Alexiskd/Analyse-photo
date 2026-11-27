@@ -625,3 +625,13 @@ résultat enregistré dans `photos.rendu.echelle`.
   bout, cran, dos) des outils 4, 5 et 6.
 - Apprentissage : nombre réel de creux du questionnaire → les creux en trop les plus faibles sont appris faux, les
   autres vrais. Tout est calculé dans le même passage que le profil dense (lot 9, mis en cache).
+
+### Outil 11 — repères des creux (v2)
+
+- Repère automatique de chaque creux : pied sur la droite du dos de la lame (outil 6) à l'aplomb du fond exact
+  (sous-pixel, lot 9), haut au fond du creux ; profondeur affichée = hauteur du fond au-dessus du dos, en mm,
+  mesurée côté serveur (`hauteurDosPx` / `hauteurDosMm`).
+- Perceptron `reperes/position` (entrées « creux ») : décalage du fond le long de la clé, appris par la réponse
+  « Position des creux » (décalés vers la tête / la pointe).
+- Affichage : calque fixe (axes, profil dense, butée, guides) gardé en cache et redessiné seulement si la vue ou ces
+  données changent ; un rendu sans changement des données dessinées ne redessine rien.

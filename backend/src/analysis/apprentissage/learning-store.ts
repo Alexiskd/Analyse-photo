@@ -480,6 +480,14 @@ class LearningStore {
       const wrong = new Set(order.slice(0, extra).map((o) => o.i));
       liste.forEach((v, i) => t('creux', 'fiabilite', v.slice(0, -1), wrong.has(i) ? 0 : 1));
     }
+    // Lot 11 : repères décalés vers la tête → fond glissé vers la pointe (+), et inversement ; chaque creux apprend.
+    if (liste.length && (r.positionCreux === 'vers-tete' || r.positionCreux === 'vers-pointe')) {
+      const sign = r.positionCreux === 'vers-tete' ? 1 : -1;
+      for (const v of liste) {
+        const x = v.slice(0, -1);
+        t('reperes', 'position', x, perceptrons.predict('reperes', 'position', x) + sign * 0.1);
+      }
+    }
     if (r.reperes) {
       t('reperes', 'accroche', cle, r.reperes === 'faux' || r.positionCreux === 'vers-tete' || r.positionCreux === 'vers-pointe' ? 0 : 1);
     }

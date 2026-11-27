@@ -612,7 +612,8 @@ export class ImageStoreService {
     const e = image.ends?.res;
     const lame = lameDescriptor(e?.bout, e?.cran?.features, axe?.features);
     const creuxScorer = (x: number[]) => (perceptrons.updates('creux', 'fiabilite') ? perceptrons.predict('creux', 'fiabilite', x) : null);
-    const res = denseProfile(this.segmentation(id), this.gray(id), { ...req, dosT, creuxScorer, creuxSensitivity: learning.creuxSensitivity(lame) });
+    const positionShift = (x: number[]) => (perceptrons.updates('reperes', 'position') ? perceptrons.predict('reperes', 'position', x) : null);
+    const res = denseProfile(this.segmentation(id), this.gray(id), { ...req, dosT, creuxScorer, positionShift, creuxSensitivity: learning.creuxSensitivity(lame) });
     if (!res) throw new UnprocessableEntityException('Profil dense impossible : clé ou axes X,Y introuvables.');
     const scores = res.creux.map((c) => c.score ?? 0);
     const fiab = scores.length && perceptrons.updates('creux', 'fiabilite') ? Math.round((scores.reduce((a, b) => a + b, 0) / scores.length) * 1000) / 1000 : null;
