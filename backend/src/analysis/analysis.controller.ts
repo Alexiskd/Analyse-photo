@@ -158,7 +158,9 @@ export class AnalysisController {
     } catch {
       ends = null;
     }
-    return { frame: { ...f, headBottom: headBottomOffset(seg, f) }, ends, detourageMs: this.store.info(this.store.get(id)).detourageMs ?? null };
+    // Outil 3 : orientation d'affichage alignée sur le dos de la lame (pointe à droite, dents en haut).
+    const affichage = this.store.orientation(id, ends);
+    return { frame: { ...f, headBottom: headBottomOffset(seg, f) }, ends, affichage, detourageMs: this.store.info(this.store.get(id)).detourageMs ?? null };
   }
 
   /** Cran de butée et pointe placés automatiquement, avec les axes X,Y correspondants. */

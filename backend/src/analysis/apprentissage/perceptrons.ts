@@ -55,6 +55,8 @@ export const OUTILS: PerceptronDef[] = [
   { outil: 'reperes', nom: 'accroche', role: 'classe', entree: 'cle', lr: 0.3, description: 'Probabilité que l’accrochage des repères au contour soit juste.' },
   { outil: 'orientation', nom: 'miroir', role: 'classe', entree: 'cle', lr: 0.3, description: 'Probabilité que la clé soit affichée en miroir (tête à droite) : l’affichage est inversé.' },
   { outil: 'orientation', nom: 'retournee', role: 'classe', entree: 'cle', lr: 0.3, description: 'Probabilité que la clé soit affichée retournée (dents en bas) : l’affichage est retourné.' },
+  { outil: 'alignement', nom: 'correction', role: 'regression', entree: 'cle', min: -0.1, max: 0.1, lr: 0.4, description: 'Rotation ajoutée à l’alignement sur le dos de la lame (radians, + = sens horaire à l’écran).' },
+  { outil: 'alignement', nom: 'fiabilite', role: 'classe', entree: 'cle', lr: 0.3, description: 'Probabilité que la clé soit bien horizontale, pointe à droite.' },
   { outil: 'axe', nom: 'decalage', role: 'regression', entree: 'cle', min: -0.25, max: 0.25, lr: 0.4, description: 'Décalage de l’axe X le long de Y (fraction de la largeur de la clé, + vers les dents).' },
   { outil: 'axe', nom: 'fiabilite', role: 'classe', entree: 'cle', lr: 0.3, description: 'Probabilité que l’axe X soit bien collé au bas de la tête.' },
   { outil: 'echelle', nom: 'correction', role: 'regression', entree: 'cle', min: -0.2, max: 0.2, lr: 0.4, description: 'Log du facteur appliqué à l’échelle mm/px posée par la référence (> 0 : mesures plus grandes).' },

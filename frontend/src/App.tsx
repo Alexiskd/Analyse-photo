@@ -662,7 +662,7 @@ export default function App() {
       }
       // Perceptrons « orientation » : affichage inversé (miroir) et / ou retourné (dents en bas) s'ils le jugent utile.
       const pm = ends?.perceptrons;
-      const miroir = (pm?.miroir ?? 0) > 0.5, retournee = (pm?.retournee ?? 0) > 0.5;
+      let miroir = (pm?.miroir ?? 0) > 0.5, retournee = (pm?.retournee ?? 0) > 0.5;
       if (miroir) {
         flip = !flip;
         angle = angleFor(flip);
@@ -671,6 +671,14 @@ export default function App() {
         // Entailles de l'autre côté de n : miroir inversé et n retourné → dents en haut, pointe toujours à droite.
         flip = !flip;
         angle = angleFor(flip, -1);
+      }
+      // Outil 3 (serveur) : dos de la lame horizontal, pointe à droite, dents en haut, perceptrons déjà appliqués.
+      const af = pl.affichage;
+      if (af) {
+        angle = af.angle;
+        flip = af.flip;
+        miroir = af.miroir;
+        retournee = af.retournee;
       }
       hints.current.set(img.id, { miroir, retournee, echelle: pm?.echelle ?? 0 });
       const mx = (kf.xMin + kf.xMax) / 2, my = (kf.yMin + kf.yMax) / 2;

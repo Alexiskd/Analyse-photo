@@ -39,7 +39,8 @@ export interface ScanAnswers {
   note?: number | null;
   /** Déduite de netteté + éclairage à l'envoi (colonne « qualite » de cleservia). */
   qualite?: 'bonne' | 'floue' | 'sombre' | 'reflets';
-  orientation?: 'ok' | 'miroir' | 'retournee';
+  orientation?: 'ok' | 'miroir' | 'retournee' | 'pointe-haute' | 'pointe-basse';
+  orientationEcart?: Ecart;
   axe?: 'ok' | 'trop-haut' | 'trop-bas';
   echelle?: 'ok' | 'trop-grande' | 'trop-petite';
   /** Corrections d'orientation appliquées par les perceptrons (ajoutées par l'app à l'envoi). */
@@ -334,8 +335,23 @@ export function ScanForm({ detected, onSubmit, onClose, mobile, onLayout, refere
           </Bloc>
 
           <Bloc title="3 · Placement" sub="Perceptrons « orientation », « butée », « pointe », « axe »">
-            <Q n={7} title="Orientation de la clé" hint="Attendu : tête à gauche, dents en haut.">
-              <Choices value={a.orientation} options={[['ok', 'Bonne'], ['miroir', 'En miroir (tête à droite)'], ['retournee', 'Retournée (dents en bas)']]} onChange={set('orientation')} />
+            <Q n={7} title="Orientation de la clé" hint="Attendu : dos de la lame horizontal, pointe à droite, dents en haut.">
+              <Choices
+                value={a.orientation}
+                options={[
+                  ['ok', 'Bonne (horizontale)'],
+                  ['pointe-haute', 'Penchée : pointe trop haute'],
+                  ['pointe-basse', 'Penchée : pointe trop basse'],
+                  ['miroir', 'En miroir (pointe à gauche)'],
+                  ['retournee', 'Retournée (dents en bas)'],
+                ]}
+                onChange={set('orientation')}
+              />
+              {(a.orientation === 'pointe-haute' || a.orientation === 'pointe-basse') && (
+                <Detail label="Inclinaison (petit < 1°, grand > 3°)">
+                  <Choices value={a.orientationEcart} options={ECARTS} onChange={set('orientationEcart')} />
+                </Detail>
+              )}
             </Q>
             <Q n={8} title="Repère « 0 · Butée »">
               <Choices value={a.butee} options={[['ok', 'Bien placé'], ['trop-tete', 'Trop vers la tête'], ['trop-pointe', 'Trop vers la pointe']]} onChange={set('butee')} />

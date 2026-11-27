@@ -57,7 +57,9 @@ export interface ScanForm {
   note?: number | null;
   qualite?: 'bonne' | 'floue' | 'sombre' | 'reflets';
   /** Orientation affichée : juste, en miroir (tête à droite) ou retournée (dents en bas). */
-  orientation?: 'ok' | 'miroir' | 'retournee';
+  orientation?: 'ok' | 'miroir' | 'retournee' | 'pointe-haute' | 'pointe-basse';
+  /** Ampleur de l'inclinaison signalée (pointe trop haute / trop basse). */
+  orientationEcart?: Ecart;
   /** Corrections d'orientation déjà appliquées par les perceptrons au moment du scan. */
   miroirApplique?: boolean;
   retourneeApplique?: boolean;
@@ -76,6 +78,8 @@ export const CALIBRATION_VERSION = 4;
 const BUTEE_STEP = 0.015;
 /** Pas de correction de la pointe par avis (fraction de la longueur butée → pointe). */
 const POINTE_STEP = 0.015;
+/** Pas de correction de l'horizontalité par avis (radians, ≈ 0,6°). */
+const ALIGN_STEP = 0.01;
 /** Pas de correction de l'axe X par avis (fraction de la largeur de la clé). */
 const AXE_STEP = 0.04;
 /** Pas de correction de l'échelle par avis (log du facteur, ≈ 3 %). */
@@ -462,6 +466,10 @@ class LearningStore {
     }
     if ((r.cleTypeReel === 'taillee' || r.cleTypeReel === 'ebauche') && d.type) t('type', 'taillee', d.type, r.cleTypeReel === 'taillee' ? 1 : 0);
     if (r.orientation) {
+      // Horizontalité (dos de la lame) : pointe trop haute → rotation horaire (+), trop basse → antihoraire (−).
+      const tilt = r.orientation === 'pointe-haute' ? 1 : r.orientation === 'pointe-basse' ? -1 : 0;
+      t('alignement', 'fiabilite', cle, tilt ? 0 : 1);
+      if (cle && tilt) t('alignement', 'correction', cle, perceptrons.predict('alignement', 'correction', cle) + tilt * ALIGN_STEP * m(r.orientationEcart));
       // Cible = correction réellement nécessaire : correction appliquée XOR erreur signalée.
       t('orientation', 'miroir', cle, !!r.miroirApplique !== (r.orientation === 'miroir') ? 1 : 0);
       t('orientation', 'retournee', cle, !!r.retourneeApplique !== (r.orientation === 'retournee') ? 1 : 0);
@@ -569,6 +577,17 @@ class LearningStore {
     }).catch((e: Error) => console.warn(`[cleservia] type de clé non enregistré : ${e.message}`));
     await this.saving;
     return { kind, creux: Math.round(k.creux), probaTaillee: p === null ? null : Math.round(p * 1000) / 1000 };
+  }
+
+  /** Infos ajoutées au rendu d'une photo dans cleservia (ex. orientation calculée) ; sans effet hors Postgres. */
+  async annotate(id: string, info: Record<string, unknown>) {
+    await this.load();
+    const pg = this.pg;
+    if (!pg) return;
+    this.saving = this.saving
+      .then(() => pg.query(`UPDATE photos SET rendu = COALESCE(rendu, '{}'::jsonb) || $2::jsonb WHERE id = $1`, [id, JSON.stringify(info)]))
+      .then(() => undefined)
+      .catch((e: Error) => console.warn(`[cleservia] rendu non complété : ${e.message}`));
   }
 
   /** Photo traitée : enregistre paramètres + rendu. */
