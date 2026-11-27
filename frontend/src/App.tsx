@@ -52,7 +52,7 @@ import HistoryIcon from '@mui/icons-material/History';
 import * as api from './lib/api';
 import { alignFrameToDisplay, alongY, teethAndFlatGuides, bottomOnXAxis, buteeHeightPx, buteeMarker, dist, extendAlongY, fitPlaced, markersFromGaps, originAt, parallelToY, placeOf, toHeadBottom, yDir } from './lib/geometry';
 import { buildReport, buildSession, download, readSession, renderAnnotated } from './lib/files';
-import { shrinkPhoto } from './lib/photo';
+import { type PreparedPhoto, preparePhoto } from './lib/photo';
 import { composeCutout } from './lib/cutout';
 import { depthMm } from './lib/depth';
 import { adjustImage } from './lib/adjust';
@@ -107,6 +107,10 @@ const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 export default function App() {
   const [image, setImage] = useState<LoadedImage | null>(null);
   const [bitmap, setBitmap] = useState<ImageBitmap | null>(null);
+  // Outil 1 : aperçu affiché dès la sélection de la photo (avant l'envoi et le détourage), puis réutilisé comme photo
+  // affichée (pas de nouveau téléchargement depuis le serveur).
+  const [preview, setPreview] = useState<ImageBitmap | null>(null);
+  const preloaded = useRef(new Map<string, ImageBitmap>());
   const [calib, setCalib] = useState<Calibration>(EMPTY_CALIBRATION);
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   /** Écart réel saisi par l'utilisateur entre chaque repère et le précédent (le premier : la butée), en mm ; null = non saisi. */
@@ -195,6 +199,13 @@ export default function App() {
   // Chargement de la photo affichée (source de vérité : l'API, déjà orientée EXIF).
   useEffect(() => {
     if (!image) return setBitmap(null);
+    // Photo préparée dans le navigateur (mêmes dimensions que côté serveur) : affichée sans la retélécharger.
+    const pre = preloaded.current.get(image.id);
+    if (pre && image.version === 1 && pre.width === image.width && pre.height === image.height) {
+      setBitmap(pre);
+      setPreview(null);
+      return;
+    }
     let cancelled = false;
     api.fetchImage(api.imageUrl(image))
       .then((r) => (r.ok ? r.blob() : Promise.reject(new Error('Photo indisponible'))))
@@ -596,9 +607,15 @@ export default function App() {
    * Envoi de la photo, puis placement d'AFFICHAGE : rotation pour mettre les dents au nord, centrée sur la clé.
    * La photo n'est ni tournée, ni recadrée, ni redimensionnée : elle reste complète et à sa taille d'origine.
    */
-  const uploadAligned = async (file: File): Promise<{ img: LoadedImage; angle: number | null }> => {
-    // Photo réduite et recompressée dans le navigateur avant l'envoi (souvent ×5 à ×10 plus légère).
-    const uploaded = await api.uploadImage(await shrinkPhoto(file), file.name);
+  const uploadAligned = async (file: File, prepared?: PreparedPhoto): Promise<{ img: LoadedImage; angle: number | null }> => {
+    // Photo préparée dans le navigateur (outil 1) : réduite haute qualité, WebP / JPEG 0,92, prête pour le détourage.
+    const p = prepared ?? (await preparePhoto(file));
+    const uploaded = await api.uploadImage(p.blob, file.name);
+    if (p.preview) {
+      preloaded.current.set(uploaded.id, p.preview);
+      // Quelques aperçus seulement en mémoire.
+      if (preloaded.current.size > 4) preloaded.current.delete(preloaded.current.keys().next().value as string);
+    }
     const img: LoadedImage = { ...uploaded, fileName: file.name };
     try {
       const kf = await api.keyFrame(img);
@@ -658,11 +675,20 @@ export default function App() {
     withBusy(async () => {
       let uploaded;
       let angle: number | null = null;
+      // Aperçu immédiat : la photo s'affiche pendant l'envoi, le détourage et le placement automatique.
+      const prepared = await preparePhoto(file);
+      if (prepared.preview && prepared.width) {
+        setImage(null);
+        setPreview(prepared.preview);
+        viewStore.set(fitPlaced({ width: prepared.width, height: prepared.height }, canvasSize.current.w, canvasSize.current.h));
+        setInfo(`${file.name} — aperçu affiché, détourage en cours…`);
+      }
       try {
-        const a = await uploadAligned(file);
+        const a = await uploadAligned(file, prepared);
         uploaded = a.img;
         angle = a.angle;
       } catch (e) {
+        setPreview(null);
         alert(errorText(e) || 'Image illisible');
         return;
       }
@@ -1554,9 +1580,9 @@ export default function App() {
       {(() => {
         const main = (
           <Viewer
-            source={source}
-            width={image?.width ?? 0}
-            height={image?.height ?? 0}
+            source={source ?? preview}
+            width={image?.width ?? preview?.width ?? 0}
+            height={image?.height ?? preview?.height ?? 0}
             place={image ? placeOf(image) : null}
             onSize={(w, h) => (canvasSize.current = { w, h })}
             onFit={() => fit()}

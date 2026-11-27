@@ -1,21 +1,40 @@
 /**
- * Allègement de la photo dans le navigateur, avant l'envoi au serveur.
+ * Outil 1 — préparation de la photo dans le navigateur, avant l'envoi au serveur.
  *
- * Une photo de téléphone pèse souvent 4 à 12 Mo (HEIC/JPEG 12–48 Mpx) alors que le serveur la réduit de toute façon
- * à 2 000 px de côté (MAX_IMAGE_EDGE). On la réduit donc ici à la même taille et on la recompresse en JPEG
- * (qualité 0,88) : l'envoi est bien plus court, surtout en 4G, et le décodage côté serveur plus rapide.
- * L'orientation EXIF est appliquée par createImageBitmap. En cas d'échec (format non décodable par le
- * navigateur), la photo d'origine est envoyée telle quelle.
+ * - Qualité : réduction à 2 000 px de côté (MAX_IMAGE_EDGE du serveur) par le redimensionnement natif haute qualité
+ *   du navigateur (createImageBitmap resizeQuality « high »), sinon par divisions successives par 2 sur canvas
+ *   (anti-crénelage : contours de la clé nets, sans escalier ni moiré). Orientation EXIF appliquée.
+ * - Préparation du détourage (outil 2) : encodage WebP 0,92 (JPEG 0,92 si le navigateur ne sait pas encoder le WebP),
+ *   moins d'artefacts de compression sur le contour de la clé et l'ombre qu'un JPEG 0,88 ; photo déjà à la taille
+ *   et à l'orientation du serveur, qui la décode donc sans la recadrer ni la retourner.
+ * - Vitesse : l'aperçu (ImageBitmap) est rendu tout de suite et réutilisé pour l'affichage : la photo n'est plus
+ *   retéléchargée depuis le serveur après l'envoi.
+ * Les pixels ne sont pas retouchés (ni contraste, ni netteté) : les mesures restent celles de la photo.
  */
 
 /** Côté le plus long conservé : le même que le serveur (MAX_IMAGE_EDGE). */
 const MAX_EDGE = 2000;
 /** En dessous de ce poids, une photo JPEG déjà à la bonne taille est envoyée telle quelle. */
 const SMALL_BYTES = 1.5 * 1024 * 1024;
-/** Qualité JPEG de la photo recompressée. */
-const QUALITY = 0.88;
-/** Formats que le serveur (sharp) sait lire : les autres (HEIC d'iPhone…) sont toujours convertis en JPEG. */
+/** Qualité de la photo recompressée (contours de la clé préservés pour le détourage). */
+const QUALITY = 0.92;
+/** Formats que le serveur (sharp) sait lire : les autres (HEIC d'iPhone…) sont toujours convertis. */
 const SERVER_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/tiff', 'image/avif'];
+
+export interface PreparedPhoto {
+  /** Fichier envoyé au serveur. */
+  blob: Blob;
+  /** Aperçu affiché immédiatement (mêmes dimensions que la photo côté serveur). */
+  preview: ImageBitmap | null;
+  width: number;
+  height: number;
+}
+
+type Canvas = OffscreenCanvas | HTMLCanvasElement;
+type Ctx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
+
+const makeCanvas = (w: number, h: number): Canvas =>
+  typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(w, h) : Object.assign(document.createElement('canvas'), { width: w, height: h });
 
 /** Décodage de secours par un élément <img> (Safari lit le HEIC ainsi quand createImageBitmap refuse). */
 function decodeWithImg(file: Blob): Promise<HTMLImageElement> {
@@ -28,39 +47,103 @@ function decodeWithImg(file: Blob): Promise<HTMLImageElement> {
   });
 }
 
-export async function shrinkPhoto(file: File): Promise<Blob> {
+/** Dimensions d'arrivée : côté le plus long ≤ MAX_EDGE (arrondi comme le serveur). */
+const target = (sw: number, sh: number) => {
+  const k = Math.min(1, MAX_EDGE / Math.max(sw, sh));
+  return { k, w: Math.max(1, Math.round(sw * k)), h: Math.max(1, Math.round(sh * k)) };
+};
+
+/** Réduction haute qualité par divisions successives par 2 (chaque passe moyenne 4 pixels : pas de crénelage). */
+function stepDown(src: CanvasImageSource, sw: number, sh: number, w: number, h: number): Canvas {
+  let cur: CanvasImageSource = src, cw = sw, ch = sh;
+  while (cw / 2 >= w * 1.05 && ch / 2 >= h * 1.05) {
+    const nw = Math.round(cw / 2), nh = Math.round(ch / 2);
+    const c = makeCanvas(nw, nh);
+    const x = c.getContext('2d') as Ctx;
+    x.imageSmoothingEnabled = true;
+    x.imageSmoothingQuality = 'high';
+    x.drawImage(cur, 0, 0, nw, nh);
+    cur = c;
+    cw = nw;
+    ch = nh;
+  }
+  const out = makeCanvas(w, h);
+  const x = out.getContext('2d') as Ctx;
+  x.imageSmoothingEnabled = true;
+  x.imageSmoothingQuality = 'high';
+  x.drawImage(cur, 0, 0, w, h);
+  return out;
+}
+
+async function encode(canvas: Canvas, type: string): Promise<Blob | null> {
+  return canvas instanceof HTMLCanvasElement
+    ? new Promise<Blob | null>((res) => canvas.toBlob(res, type, QUALITY))
+    : canvas.convertToBlob({ type, quality: QUALITY }).catch(() => null);
+}
+
+/** Taille d'origine (orientation EXIF appliquée) puis bitmap réduit haute qualité. */
+async function decodeResized(file: File): Promise<{ bmp: ImageBitmap | null; canvas: Canvas | null; w: number; h: number; k: number }> {
+  let full: ImageBitmap | HTMLImageElement;
+  try {
+    full = await createImageBitmap(file, { imageOrientation: 'from-image' });
+  } catch {
+    full = await decodeWithImg(file);
+  }
+  const sw = full instanceof HTMLImageElement ? full.naturalWidth : full.width;
+  const sh = full instanceof HTMLImageElement ? full.naturalHeight : full.height;
+  const { k, w, h } = target(sw, sh);
+  if (k === 1) {
+    if (full instanceof HTMLImageElement) {
+      const c = makeCanvas(w, h);
+      (c.getContext('2d') as Ctx).drawImage(full, 0, 0);
+      return { bmp: await createImageBitmap(c), canvas: c, w, h, k };
+    }
+    return { bmp: full, canvas: null, w, h, k };
+  }
+  // Redimensionnement natif haute qualité (Chrome, Edge, Firefox) : rapide et sans crénelage.
+  if (!(full instanceof HTMLImageElement)) {
+    try {
+      const bmp = await createImageBitmap(full, { resizeWidth: w, resizeHeight: h, resizeQuality: 'high' });
+      full.close();
+      if (bmp.width === w && bmp.height === h) return { bmp, canvas: null, w, h, k };
+      bmp.close();
+    } catch {
+      /* navigateur sans resizeQuality : divisions successives */
+    }
+  }
+  const canvas = stepDown(full, sw, sh, w, h);
+  if (!(full instanceof HTMLImageElement)) full.close();
+  return { bmp: await createImageBitmap(canvas), canvas, w, h, k };
+}
+
+/** Photo prête pour l'envoi (WebP / JPEG haute qualité) et son aperçu, affichable tout de suite. */
+export async function preparePhoto(file: File): Promise<PreparedPhoto> {
   const serverReadable = SERVER_TYPES.includes(file.type) && !/\.(heic|heif)$/i.test(file.name);
   try {
-    let src: ImageBitmap | HTMLImageElement;
-    try {
-      src = await createImageBitmap(file, { imageOrientation: 'from-image' });
-    } catch {
-      src = await decodeWithImg(file);
+    const { bmp, canvas: c0, w, h, k } = await decodeResized(file);
+    // Déjà petite et légère : envoyée telle quelle, aperçu gardé.
+    if (k === 1 && file.size <= SMALL_BYTES && file.type === 'image/jpeg') return { blob: file, preview: bmp, width: w, height: h };
+    let canvas = c0;
+    if (!canvas) {
+      canvas = makeCanvas(w, h);
+      (canvas.getContext('2d') as Ctx).drawImage(bmp!, 0, 0);
     }
-    const sw = src instanceof HTMLImageElement ? src.naturalWidth : src.width;
-    const sh = src instanceof HTMLImageElement ? src.naturalHeight : src.height;
-    const close = () => { if (!(src instanceof HTMLImageElement)) src.close(); };
-    const k = Math.min(1, MAX_EDGE / Math.max(sw, sh));
-    // Déjà petite et légère : rien à gagner.
-    if (k === 1 && file.size <= SMALL_BYTES && file.type === 'image/jpeg') {
-      close();
-      return file;
-    }
-    const w = Math.max(1, Math.round(sw * k));
-    const h = Math.max(1, Math.round(sh * k));
-    const canvas = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(w, h) : Object.assign(document.createElement('canvas'), { width: w, height: h });
-    const ctx = canvas.getContext('2d') as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
-    if (!ctx) { close(); return file; }
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(src, 0, 0, w, h);
-    close();
-    const blob = canvas instanceof HTMLCanvasElement
-      ? await new Promise<Blob | null>((res) => canvas.toBlob(res, 'image/jpeg', QUALITY))
-      : await canvas.convertToBlob({ type: 'image/jpeg', quality: QUALITY });
-    if (!blob) return file;
-    // Format illisible par le serveur (HEIC…) : toujours le JPEG. Sinon, la plus légère des deux.
-    return !serverReadable || blob.size < file.size ? blob : file;
+    // WebP si le navigateur sait l'encoder (Safari rend du PNG à la place : on passe alors au JPEG).
+    let blob = await encode(canvas, 'image/webp');
+    if (!blob || blob.type !== 'image/webp') blob = await encode(canvas, 'image/jpeg');
+    if (!blob) return { blob: file, preview: bmp, width: w, height: h };
+    // Format illisible par le serveur (HEIC…) : toujours la photo préparée. Sinon, la plus légère des deux
+    // (l'originale n'est gardée que si elle est déjà à la bonne taille).
+    const keepOriginal = serverReadable && k === 1 && file.size <= blob.size;
+    return { blob: keepOriginal ? file : blob, preview: bmp, width: w, height: h };
   } catch {
-    return file;
+    return { blob: file, preview: null, width: 0, height: 0 };
   }
+}
+
+/** Compatibilité : seulement le fichier préparé. */
+export async function shrinkPhoto(file: File): Promise<Blob> {
+  const p = await preparePhoto(file);
+  p.preview?.close();
+  return p.blob;
 }
