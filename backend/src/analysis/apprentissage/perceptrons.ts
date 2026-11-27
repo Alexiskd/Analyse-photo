@@ -18,6 +18,7 @@ import type { PgClient } from './learning-store';
 import { MARCHE_FEATURES } from '../mesure/cran';
 import { BOUT_FEATURES } from '../mesure/pointe';
 import { DOS_FEATURES } from '../mesure/axe-x';
+import { ZOOM_FEATURES } from '../mesure/echelle-estimee';
 import { REF_FEATURES } from '../references/reference-model';
 import { CREUX_FEATURES, LAME_FEATURES } from '../mesure/creux-check';
 import { TYPE_SIG_FEATURES } from '../mesure/type-cle';
@@ -25,7 +26,7 @@ import { DOUBLE_FEATURES } from '../mesure/double-profil';
 import { OutilProfondeur, PROFONDEUR_OUTILS, SOUS_OUTILS } from '../mesure/sous-outils';
 
 export type Role = 'classe' | 'regression';
-export type Entree = 'photo' | 'cle' | 'type' | 'marche' | 'bout' | 'dos' | 'ref' | 'creux' | 'lame' | 'double' | `po-${OutilProfondeur}`;
+export type Entree = 'photo' | 'cle' | 'type' | 'marche' | 'bout' | 'dos' | 'ref' | 'creux' | 'lame' | 'double' | 'zoom' | `po-${OutilProfondeur}`;
 
 export interface PerceptronDef {
   outil: string;
@@ -50,8 +51,8 @@ export const TYPE_FEATURES = TYPE_SIG_FEATURES;
 
 const PO_N = Object.fromEntries(PROFONDEUR_OUTILS.map((o) => [`po-${o}`, 10])) as Record<`po-${OutilProfondeur}`, number>;
 const PO_LABELS = Object.fromEntries(PROFONDEUR_OUTILS.map((o) => [`po-${o}`, SOUS_OUTILS[o]])) as Record<`po-${OutilProfondeur}`, string[]>;
-const N: Record<Entree, number> = { ...PO_N, photo: PHOTO_FEATURES.length, cle: CLE_FEATURES.length, type: TYPE_FEATURES.length, marche: MARCHE_FEATURES.length, bout: BOUT_FEATURES.length, dos: DOS_FEATURES.length, ref: REF_FEATURES.length, creux: CREUX_FEATURES.length, lame: LAME_FEATURES.length, double: DOUBLE_FEATURES.length };
-const LABELS: Record<Entree, string[]> = { ...PO_LABELS, photo: PHOTO_FEATURES, cle: CLE_FEATURES, type: TYPE_FEATURES, marche: MARCHE_FEATURES, bout: BOUT_FEATURES, dos: DOS_FEATURES, ref: [...REF_FEATURES], creux: CREUX_FEATURES, lame: LAME_FEATURES, double: DOUBLE_FEATURES };
+const N: Record<Entree, number> = { ...PO_N, photo: PHOTO_FEATURES.length, cle: CLE_FEATURES.length, type: TYPE_FEATURES.length, marche: MARCHE_FEATURES.length, bout: BOUT_FEATURES.length, dos: DOS_FEATURES.length, ref: REF_FEATURES.length, creux: CREUX_FEATURES.length, lame: LAME_FEATURES.length, double: DOUBLE_FEATURES.length, zoom: ZOOM_FEATURES.length };
+const LABELS: Record<Entree, string[]> = { ...PO_LABELS, photo: PHOTO_FEATURES, cle: CLE_FEATURES, type: TYPE_FEATURES, marche: MARCHE_FEATURES, bout: BOUT_FEATURES, dos: DOS_FEATURES, ref: [...REF_FEATURES], creux: CREUX_FEATURES, lame: LAME_FEATURES, double: DOUBLE_FEATURES, zoom: ZOOM_FEATURES };
 
 /** Un ou deux perceptrons par outil. */
 export const OUTILS: PerceptronDef[] = [
@@ -77,6 +78,8 @@ export const OUTILS: PerceptronDef[] = [
   { outil: 'axe', nom: 'fiabilite', role: 'classe', entree: 'dos', lr: 0.3, description: 'Probabilité que l’axe X soit bien collé au bas de la tête.' },
   { outil: 'echelle', nom: 'correction', role: 'regression', entree: 'cle', min: -0.2, max: 0.2, lr: 0.4, description: 'Log du facteur appliqué à l’échelle mm/px posée par la référence (> 0 : mesures plus grandes).' },
   { outil: 'echelle', nom: 'fiabilite', role: 'classe', entree: 'cle', lr: 0.3, description: 'Probabilité que l’échelle en mm de la référence soit juste.' },
+  { outil: 'echelle-estimee', nom: 'longueur', role: 'regression', entree: 'zoom', min: -0.3, max: 0.3, lr: 0.3, description: 'Échelle estimée : log du facteur appliqué à la longueur réelle butée → pointe attendue (moyenne pondérée des échelles saisies), d’après le zoom et le type de clé.' },
+  { outil: 'echelle-estimee', nom: 'hauteur', role: 'regression', entree: 'zoom', min: -0.3, max: 0.3, lr: 0.3, description: 'Échelle estimée : log du facteur appliqué à la hauteur réelle côté plat → dent la plus haute attendue, d’après le zoom et le type de clé.' },
   // Calibrage de la profondeur réelle des creux : un perceptron par outil, nourri par ses 10 sous-outils.
   ...PROFONDEUR_OUTILS.map(
     (o): PerceptronDef => ({
@@ -118,6 +121,8 @@ export interface Descripteurs {
   lame?: number[];
   /** Outil « double profil » : caractéristiques du bas de la lame. */
   double?: number[];
+  /** Échelle estimée : type de clé et zoom (taille de la clé dans la photo). */
+  zoom?: number[];
   /** Calibrage de la profondeur : mesures des 11 outils « photo » et, par creux, outils 10 / 11 + profondeur mesurée. */
   po?: { photo: Record<string, number[]>; creux: Array<{ creux: number[]; reperes: number[]; mesureMm: number | null }> };
 }

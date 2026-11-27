@@ -51,12 +51,19 @@ export class ReferencesController {
   }
 
   /** Lot 7 : signature cran (outil « à cran ») et forme du bout (outil 5), calculées avec le placement. */
-  private cranBout(imageId: string): { cran: number[] | null; bout: number[] | null } {
+  private cranBout(imageId: string): { cran: number[] | null; bout: number[] | null; code: number[] | null } {
+    // Code ébauche : empreinte de la silhouette, comparée et enregistrée avec le cran et le bout.
+    let code: number[] | null = null;
+    try {
+      code = this.store.codeOf(imageId)?.v ?? null;
+    } catch {
+      code = null;
+    }
     try {
       const e = this.store.autoEnds(imageId);
-      return { cran: e.cran?.features ?? null, bout: e.bout ?? null };
+      return { cran: e.cran?.features ?? null, bout: e.bout ?? null, code };
     } catch {
-      return { cran: null, bout: null };
+      return { cran: null, bout: null, code };
     }
   }
 

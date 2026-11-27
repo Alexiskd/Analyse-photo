@@ -11,6 +11,7 @@ import { SHADOW_OPTIONS, ShadowOptions } from '../detourage/shadow-cut';
 import { Descripteurs, perceptrons } from './perceptrons';
 import { typeFromStats, typeRule } from '../mesure/type-cle';
 import { PROFONDEUR_OUTILS } from '../mesure/sous-outils';
+import { EchelleEstimee, EchelleQuery, EchelleSaisie, coteAttendue, estimerEchelle, plausible, zoomFeatures } from '../mesure/echelle-estimee';
 
 export type Verdict = 'ok' | 'ombre' | 'rogne';
 /** Ampleur d'une erreur signalée : multiplie le pas de correction (× 0,5, × 1, × 2). */
@@ -225,6 +226,20 @@ CREATE TABLE IF NOT EXISTS cumul_jours (
 );
 -- Compteur des services externes (Google Cloud Vision, Claude) : reconnaissance par le contour retirée, table effacée.
 DROP TABLE IF EXISTS usage_externe;
+-- Échelles saisies par l'utilisateur (une ligne par photo) : cotes réelles en mm, mêmes cotes en px (le zoom), type de
+-- clé, taille de la photo. Base de l'échelle estimée ; jamais purgée (réglage, comme les références).
+CREATE TABLE IF NOT EXISTS echelles_saisies (
+  photo_id uuid PRIMARY KEY,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  cle_type text,
+  nb_profils integer,
+  longueur_px real NOT NULL,
+  largeur_px real,
+  longueur_mm real,
+  largeur_mm real,
+  photo_w integer,
+  photo_h integer
+);
 CREATE TABLE IF NOT EXISTS references_cles (
   reference text PRIMARY KEY,
   libelle text NOT NULL,
@@ -393,6 +408,7 @@ class LearningStore {
         this.resetCran = true;
         console.log('[cleservia] recalibrage v6 : décalage de la butée remis à 0 (nouveau placement du cran).');
       }
+      await this.reprendreEchelles();
     } else {
       const path = filePath();
       try {
@@ -1028,6 +1044,8 @@ class LearningStore {
       seuilsPhoto: this.seuilsPhotoModel,
       perceptrons: perceptrons.exportState(),
       references,
+      // Échelles saisies : base de l'échelle estimée.
+      echelles: await this.echelles(),
     };
   }
 
@@ -1052,6 +1070,21 @@ class LearningStore {
         n++;
       }
       n += perceptrons.importState(b.perceptrons);
+      // Échelles saisies de la sauvegarde : reprises quand la base n'en a aucune.
+      if (Array.isArray(b.echelles) && b.echelles.length && !(await this.echelles()).length) {
+        for (const e of b.echelles.slice(0, 3000)) {
+          if (!(Number(e?.longueurPx) > 0)) continue;
+          if (this.pg)
+            await this.pg.query(
+              `INSERT INTO echelles_saisies (photo_id, cle_type, nb_profils, longueur_px, largeur_px, longueur_mm, largeur_mm, photo_w, photo_h)
+               VALUES (gen_random_uuid(), $1, $2::int, $3::real, $4::real, $5::real, $6::real, $7::int, $8::int)`,
+              [e.cleType, e.nbProfils, e.longueurPx, e.largeurPx, e.longueurMm, e.largeurMm, e.photoW, e.photoH],
+            );
+          else this.echellesMem.set(`sauvegarde-${this.echellesMem.size}`, e);
+        }
+        this.echellesCache = null;
+        n++;
+      }
       if (n) console.log(`[cleservia] sauvegarde du ${b.date} restaurée (${n} réglages plus entraînés que la base).`);
     } catch {
       /* pas de sauvegarde : rien à restaurer */
@@ -1123,6 +1156,120 @@ class LearningStore {
       placement: placement as Record<string, unknown> | null,
       questionnaires: this.forms.filter((f) => f.photoId === id) as unknown as Array<Record<string, unknown>>,
     };
+  }
+
+  /** Échelles saisies (cache, rechargé après chaque saisie) ; en mémoire sans base. */
+  private echellesCache: EchelleSaisie[] | null = null;
+  private echellesMem = new Map<string, EchelleSaisie>();
+
+  /**
+   * Première mise en service de l'échelle estimée : les échelles déjà saisies dans les anciens scans (placements dont
+   * l'échelle vient des « distances saisies ») sont reprises une fois, quand la table est vide.
+   */
+  private async reprendreEchelles() {
+    if (!this.pg) return;
+    try {
+      const { rows } = await this.pg.query('SELECT count(*)::int AS n FROM echelles_saisies');
+      if (Number(rows[0]?.n) > 0) return;
+      const r = await this.pg.query(
+        `INSERT INTO echelles_saisies (photo_id, created_at, cle_type, longueur_px, largeur_px, longueur_mm, largeur_mm, photo_w, photo_h)
+         SELECT DISTINCT ON (pl.photo_id) pl.photo_id, pl.created_at, p.cle_type, pl.longueur_px, abs(pl.hauteur_dents_px - pl.cote_plat_px),
+                pl.longueur_px * (pl.mesures->>'mmPerPx')::real,
+                abs(pl.hauteur_dents_px - pl.cote_plat_px) * COALESCE((pl.mesures->>'mmPerPxY')::real, (pl.mesures->>'mmPerPx')::real),
+                p.width, p.height
+           FROM placements pl JOIN photos p ON p.id = pl.photo_id
+          WHERE pl.longueur_px > 0 AND (pl.mesures->>'mmPerPx') ~ '^[0-9.]+$' AND (pl.mesures->>'reference') LIKE 'distances saisies%'
+            AND pl.longueur_px * (pl.mesures->>'mmPerPx')::real BETWEEN 12 AND 80
+          ORDER BY pl.photo_id, pl.created_at DESC
+         ON CONFLICT (photo_id) DO NOTHING
+         RETURNING photo_id`,
+      );
+      if (r.rows.length) console.log(`[cleservia] échelle estimée : ${r.rows.length} échelles déjà saisies reprises des anciens scans.`);
+    } catch (e) {
+      console.warn(`[cleservia] reprise des échelles saisies impossible : ${(e as Error).message}`);
+    }
+  }
+
+  /** Toutes les échelles saisies (les 3000 plus récentes). */
+  async echelles(): Promise<EchelleSaisie[]> {
+    await this.load();
+    if (this.echellesCache) return this.echellesCache;
+    if (this.pg) {
+      try {
+        const { rows } = await this.pg.query(
+          'SELECT cle_type, nb_profils, longueur_px, largeur_px, longueur_mm, largeur_mm, photo_w, photo_h FROM echelles_saisies ORDER BY created_at DESC LIMIT 3000',
+        );
+        const n = (v: unknown) => (v === null || v === undefined || !Number.isFinite(Number(v)) ? null : Number(v));
+        this.echellesCache = rows.map((r) => ({
+          cleType: r.cle_type === 'taillee' || r.cle_type === 'ebauche' ? r.cle_type : null,
+          nbProfils: n(r.nb_profils), longueurPx: Number(r.longueur_px), largeurPx: n(r.largeur_px),
+          longueurMm: n(r.longueur_mm), largeurMm: n(r.largeur_mm), photoW: n(r.photo_w), photoH: n(r.photo_h),
+        }));
+        return this.echellesCache;
+      } catch {
+        /* base indisponible : échelles en mémoire */
+      }
+    }
+    return [...this.echellesMem.values()];
+  }
+
+  /** Perceptrons d'échelle : correction appliquée à moitié, et seulement après 3 apprentissages. */
+  private correctionEchelle(q: EchelleQuery) {
+    const x = zoomFeatures(q);
+    const de = (nom: 'longueur' | 'hauteur') => (perceptrons.updates('echelle-estimee', nom) >= 3 ? 0.5 * perceptrons.predict('echelle-estimee', nom, x) : 0);
+    return { longueur: de('longueur'), hauteur: de('hauteur') };
+  }
+
+  /** Échelle estimée d'une clé (profondeurs en mm sans échelle saisie) : pondération des échelles saisies + perceptrons. */
+  async echelleEstimee(q: EchelleQuery): Promise<EchelleEstimee | null> {
+    return estimerEchelle(await this.echelles(), q, this.correctionEchelle(q));
+  }
+
+  /**
+   * Échelle saisie par l'utilisateur sur un axe (X : butée → pointe, Y : côté plat → dent la plus haute) : enregistrée
+   * (une ligne par photo, l'axe saisi est mis à jour), puis le perceptron de l'axe apprend l'écart entre la cote réelle
+   * et celle qu'attendait la pondération des autres échelles. Une cote invraisemblable n'est ni gardée ni apprise.
+   */
+  async echelleSaisie(photoId: string, axe: 'x' | 'y', mm: number, q: EchelleQuery): Promise<{ appris: boolean; effets: string[]; estimation: EchelleEstimee | null }> {
+    await this.load();
+    const effets: string[] = [];
+    if (!plausible(axe, mm) || !(q.longueurPx > 0) || (axe === 'y' && !(Number(q.largeurPx) > 0))) {
+      return { appris: false, effets: [`cote ${axe === 'x' ? 'X' : 'Y'} de ${mm} mm hors des bornes d'une clé plate : non apprise`], estimation: await this.echelleEstimee(q) };
+    }
+    // Cible du perceptron : calculée avant d'ajouter cette saisie, sur les échelles des autres photos.
+    const avant = await this.echelles();
+    const attendu = coteAttendue(avant, q, axe);
+    const nom = axe === 'x' ? 'longueur' : 'hauteur';
+    const x = zoomFeatures(q);
+    perceptrons.remember(photoId, { zoom: x });
+    effets.push(perceptrons.train('echelle-estimee', nom, x, Math.log(mm / attendu), 'echelle-saisie', photoId));
+    const col = axe === 'x' ? 'longueur_mm' : 'largeur_mm';
+    let ecrit = false;
+    if (this.pg) {
+      try {
+        await this.pg.query(
+          `INSERT INTO echelles_saisies (photo_id, cle_type, nb_profils, longueur_px, largeur_px, ${col}, photo_w, photo_h)
+           VALUES ($1, $2, $3::int, $4::real, $5::real, $6::real, $7::int, $8::int)
+           ON CONFLICT (photo_id) DO UPDATE SET cle_type = COALESCE(EXCLUDED.cle_type, echelles_saisies.cle_type),
+             nb_profils = COALESCE(EXCLUDED.nb_profils, echelles_saisies.nb_profils), longueur_px = EXCLUDED.longueur_px,
+             largeur_px = COALESCE(EXCLUDED.largeur_px, echelles_saisies.largeur_px), ${col} = EXCLUDED.${col},
+             photo_w = COALESCE(EXCLUDED.photo_w, echelles_saisies.photo_w), photo_h = COALESCE(EXCLUDED.photo_h, echelles_saisies.photo_h)`,
+          [photoId, q.cleType, q.nbProfils, q.longueurPx, q.largeurPx, mm, q.photoW, q.photoH],
+        );
+        ecrit = true;
+      } catch (e) {
+        console.warn(`[cleservia] échelle saisie non enregistrée : ${(e as Error).message}`);
+      }
+    }
+    if (!ecrit) {
+      const prev = this.echellesMem.get(photoId);
+      this.echellesMem.set(photoId, { longueurMm: null, largeurMm: null, ...prev, ...q, [axe === 'x' ? 'longueurMm' : 'largeurMm']: mm });
+      if (this.echellesMem.size > 3000) this.echellesMem.delete(this.echellesMem.keys().next().value as string);
+    }
+    this.echellesCache = null;
+    const total = (await this.echelles()).length;
+    effets.unshift(`échelle ${axe === 'x' ? 'X' : 'Y'} de ${mm} mm enregistrée (attendu ${attendu.toFixed(1)} mm) — ${total} échelle${total > 1 ? 's' : ''} saisie${total > 1 ? 's' : ''}`);
+    return { appris: true, effets, estimation: await this.echelleEstimee(q) };
   }
 
   /** Nombre de lignes de chaque table de la base cleservia. */

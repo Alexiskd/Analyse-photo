@@ -12,9 +12,9 @@ test('lot 7 : cran et bout départagent deux références de mêmes proportions'
   const q = { signature: null, ratio: 0.25, profil: null, cleType: 'ebauche' as const, longueurMm: null, largeurMm: null, creux: null, cran: [0.5, 1, 0, 0.4, 0, 0.3], bout: [0.2, 0.2, 0, 0.05] };
   const ranked = rankReferences(q, [sample('A', 0.3, 0.2), sample('B', 0.38, 0.8)], [info('A'), info('B')]);
   assert.equal(ranked[0].reference, 'A');
-  assert.equal(REF_FEATURES.length, 7);
+  assert.equal(REF_FEATURES.length, 8);
   const v = criteriaVector(criteriaDistances(q, sample('B', 0.38, 0.8)));
-  assert.equal(v.length, 7);
+  assert.equal(v.length, 8);
   assert.ok(v[5] > 0 && v[6] > 0);
 });
 

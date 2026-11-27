@@ -16,6 +16,10 @@ interface Props {
   axes?: Axes | null;
   /** Profondeur de chaque repère en mm (du haut de la dent la plus haute au bas du repère), même indice que annotations. */
   depths?: Array<number | null> | null;
+  /** Profondeur ESTIMÉE de chaque repère en mm (échelle estimée), affichée tant qu'aucune échelle n'est saisie. */
+  estimated?: Array<number | null> | null;
+  /** Échelle estimée (cotes estimées, incertitude, nombre d'échelles saisies qui ont compté). */
+  estimate?: { mmPerPx: number; longueurMm: number; largeurMm: number | null; echantillons: number; incertitudePct: number; source: 'apprise' | 'typique' } | null;
   /** Distances mesurées sur la photo (px) : butée → pointe (X) et côté plat → dent la plus haute (Y). */
   measured?: { longueurPx: number | null; largeurPx: number | null } | null;
   /**
@@ -35,11 +39,15 @@ const fr = (v: number) => v.toLocaleString('fr-FR', { maximumFractionDigits: 3 }
  * Résultat des repères : échelles X / Y saisies en mm (distances réelles butée → pointe et plat → dent la plus haute),
  * puis la profondeur de chaque repère en mm. Un appui sur une ligne la sélectionne / désélectionne.
  */
-export function MeasureTable({ annotations, onButeeAdjust, selected, onSelect, scaleSource, axes, depths, measured, onRealDim, part, bords }: Props) {
+export function MeasureTable({ annotations, onButeeAdjust, selected, onSelect, scaleSource, axes, depths, estimated, estimate, measured, onRealDim, part, bords }: Props) {
   const double = bords?.[1] === 'Bord à dent 2';
   const showScale = part !== 'reperes';
   const showDepths = part !== 'echelle';
   const hasScale = !!axes && axes.unit !== 'px';
+  // Sans échelle saisie : profondeurs estimées (« ≈ ») d'après les échelles déjà saisies sur des clés ressemblantes.
+  const est = !hasScale && estimate && estimated?.length ? estimate : null;
+  const origine = (e: NonNullable<Props['estimate']>) =>
+    e.source === 'apprise' ? `${e.echantillons} échelle${e.echantillons > 1 ? 's' : ''} saisie${e.echantillons > 1 ? 's' : ''} sur des clés ressemblantes` : 'cotes typiques d’une clé plate (aucune échelle saisie sur une clé ressemblante)';
   const toggle = (i: number) => {
     const next = new Set(selected);
     if (next.has(i)) next.delete(i);
@@ -64,20 +72,26 @@ export function MeasureTable({ annotations, onButeeAdjust, selected, onSelect, s
               label="X : butée → pointe"
               value={curX}
               disabled={!lx}
-              helper={lx ? `${fr(lx)} px sur la photo${hasScale ? ` · ${fr(axes!.mmPerPx * 1000)} µm/px` : ''}` : 'Butée / pointe non détectées'}
+              helper={lx ? `${fr(lx)} px sur la photo${hasScale ? ` · ${fr(axes!.mmPerPx * 1000)} µm/px` : estimate ? ` · estimé ≈ ${fr(Math.round(estimate.longueurMm * 10) / 10)} mm` : ''}` : 'Butée / pointe non détectées'}
               onCommit={(v) => onRealDim('x', v)}
             />
             <DimInput
               label={double ? 'Y : bord à dent 2 → bord à dent 1' : 'Y : côté plat → dent la plus haute'}
               value={curY}
               disabled={!ly}
-              helper={ly ? `${fr(ly)} px sur la photo${hasScale ? ` · ${fr((axes!.mmPerPxY ?? axes!.mmPerPx) * 1000)} µm/px` : ''}` : double ? 'Bords à dent non détectés' : 'Plat / dents non détectés'}
+              helper={ly ? `${fr(ly)} px sur la photo${hasScale ? ` · ${fr((axes!.mmPerPxY ?? axes!.mmPerPx) * 1000)} µm/px` : estimate?.largeurMm ? ` · estimé ≈ ${fr(Math.round(estimate.largeurMm * 10) / 10)} mm` : ''}` : double ? 'Bords à dent non détectés' : 'Plat / dents non détectés'}
               onCommit={(v) => onRealDim('y', v)}
             />
           </Box>
           <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
             Saisir la distance réelle entre les deux points : seule l’échelle change, rien n’est déplacé sur la photo.
+            {' '}Chaque échelle saisie est enregistrée et sert à estimer celle des prochaines clés.
           </Typography>
+          {!hasScale && estimate && (
+            <Typography variant="caption" sx={{ display: 'block', mt: 0.5, color: 'info.main' }}>
+              Échelle estimée : ≈ {fr(Math.round(estimate.mmPerPx * 100000) / 100)} µm/px (± {estimate.incertitudePct} %) — {origine(estimate)}.
+            </Typography>
+          )}
         </Box>
       )}
       {showDepths && hasScale && vals.length > 0 && (
@@ -93,7 +107,7 @@ export function MeasureTable({ annotations, onButeeAdjust, selected, onSelect, s
         <TableHead>
           <TableRow>
             <TableCell align="center">Repère</TableCell>
-            <TableCell align="center">Profondeur (mm)</TableCell>
+            <TableCell align="center">{est ? 'Profondeur estimée (mm)' : 'Profondeur (mm)'}</TableCell>
           </TableRow>
         </TableHead>
         <TableBody>
@@ -110,11 +124,12 @@ export function MeasureTable({ annotations, onButeeAdjust, selected, onSelect, s
           )}
           {annotations.map((_, i) => {
             const v = hasScale && depths ? (depths[i] ?? null) : null;
+            const e = est ? (estimated![i] ?? null) : null;
             return (
               <TableRow key={i} hover selected={selected.has(i)} onClick={() => toggle(i)} sx={{ cursor: 'pointer' }}>
                 <TableCell align="center">{i + 1}</TableCell>
-                <TableCell align="center" data-anti-ocr>
-                  {v === null ? '—' : <AntiOcrText text={mm3(v)} size={13} />}
+                <TableCell align="center" data-anti-ocr sx={e !== null ? { color: 'info.main', fontStyle: 'italic' } : undefined}>
+                  {v !== null ? <AntiOcrText text={mm3(v)} size={13} /> : e !== null ? `≈ ${e.toLocaleString('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}` : '—'}
                 </TableCell>
               </TableRow>
             );
@@ -129,7 +144,13 @@ export function MeasureTable({ annotations, onButeeAdjust, selected, onSelect, s
       </>
       )}
       <Typography variant="caption" color={hasScale ? 'text.secondary' : 'warning.main'} sx={{ display: 'block', px: 2, py: 1 }}>
-        {hasScale ? scaleSource : showScale ? 'Pas encore d’échelle en mm : saisir la distance réelle X et/ou Y ci-dessus pour obtenir les profondeurs en mm.' : 'Profondeurs en px : saisir l’échelle dans « Échelle clé » pour les obtenir en mm.'}
+        {hasScale
+          ? scaleSource
+          : showScale
+            ? 'Pas encore d’échelle en mm : saisir la distance réelle X et/ou Y ci-dessus pour obtenir les profondeurs exactes en mm.'
+            : est
+              ? `Profondeurs estimées (± ${est.incertitudePct} %) d’après ${origine(est)}. Saisir l’échelle dans « Échelle clé » pour la mesure exacte.`
+              : 'Profondeurs en px : saisir l’échelle dans « Échelle clé » pour les obtenir en mm.'}
       </Typography>
     </>
   );

@@ -22,7 +22,7 @@ import type { Response } from 'express';
 const imageCache = (res: Response, _v?: string) => res.setHeader('Cache-Control', 'no-store');
 import { ImageStoreService } from './image-store.service';
 import { readFace } from './identification/ocr';
-import { MarquageResult, reconnaitreMarquage } from './identification/marquage';
+import { MarquageResult, completerParCode, reconnaitreMarquage } from './identification/marquage';
 import { MARQUAGE_DONNEES } from './identification/marques-references';
 
 /** Marquage déjà lu, par photo et version. */
@@ -137,8 +137,9 @@ export class AnalysisController {
 
   /**
    * Marque et référence gravées sur la clé : lecture OCR locale de la photo affichée (4 orientations, repère de la
-   * clé), comparée et ajustée sur le petit JSON des marques et références ; résultat gardé par version et noté dans
-   * cleservia.
+   * clé), comparée et ajustée sur le petit JSON des marques et références. Le code ébauche de la clé (empreinte de sa
+   * silhouette, stable quand le point de vue change) est joint ; si aucune référence n'est lue, l'ébauche est cherchée
+   * par sa forme dans les références de cleservia. Résultat gardé par version et noté dans cleservia.
    */
   @Get(':id/marquage')
   async marquage(@Param('id', ParseUUIDPipe) id: string): Promise<MarquageResult> {
@@ -152,10 +153,15 @@ export class AnalysisController {
     } catch (e) {
       throw new UnprocessableEntityException(`Lecture du marquage impossible : ${(e as Error).message}`);
     }
-    const res = reconnaitreMarquage(words.filter((w) => w.confidence >= 40));
+    let res: MarquageResult = { ...reconnaitreMarquage(words.filter((w) => w.confidence >= 40)), code: this.store.codeOf(id)?.code ?? null };
+    if (!res.reference) {
+      // Rien de lisible : l'ébauche est cherchée par sa forme (code ébauche) dans les références de cleservia.
+      const r = (await this.store.referenceParForme(id).catch(() => null))?.recognized;
+      if (r) res = completerParCode(res, { libelle: r.libelle, marque: r.marque, score: r.score });
+    }
     marquageCache.set(key, res);
     if (marquageCache.size > 50) marquageCache.delete(marquageCache.keys().next().value as string);
-    void learning.annotate(id, { marquage: { marque: res.marque?.nom ?? null, reference: res.reference?.texte ?? null, lu: res.lus.slice(0, 12), confiance: res.confiance } });
+    void learning.annotate(id, { marquage: { marque: res.marque?.nom ?? null, reference: res.reference?.texte ?? null, lu: res.lus.slice(0, 12), confiance: res.confiance, code: res.code ?? null, parCode: !!res.parCode } });
     return res;
   }
 

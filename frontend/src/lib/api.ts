@@ -309,13 +309,46 @@ export const baseCounts = () => request<BaseInfo>('/api/learning/base');
 export interface Marquage {
   marque: { nom: string; type: 'serrure' | 'ebauche'; lu: string; score: number } | null;
   fabricant: string | null;
-  reference: { texte: string; lu: string; score: number; source: 'equivalence' | 'catalogue' | 'motif' } | null;
+  reference: { texte: string; lu: string; score: number; source: 'equivalence' | 'catalogue' | 'motif' | 'code' } | null;
   serrure: string | null;
   equivalents: Record<string, string[]> | null;
   lus: string[];
   confiance: number;
   message: string;
+  /** Code ébauche : empreinte de la silhouette de la clé, stable quand le point de vue change (ex. « EB-7C4A2-91 »). */
+  code?: string | null;
+  /** Ébauche reconnue par sa forme (code ébauche) dans les références de cleservia, quand aucune référence n'est lue. */
+  parCode?: { reference: string; marque: string | null; score: number } | null;
 }
+
+/** Échelle estimée d'une clé sans échelle saisie (pondération des échelles déjà saisies + perceptrons). */
+export interface EchelleEstimee {
+  mmPerPx: number;
+  longueurMm: number;
+  largeurMm: number | null;
+  /** Échelles saisies sur des clés ressemblantes qui ont compté. */
+  echantillons: number;
+  /** Incertitude (± %). */
+  incertitudePct: number;
+  source: 'apprise' | 'typique';
+  ecartXYPct: number | null;
+}
+/** Mesures de la clé qui servent à estimer ou apprendre l'échelle : cotes en px (le zoom), type, taille de la photo. */
+export interface EchelleMesures {
+  longueurPx: number;
+  largeurPx: number | null;
+  cleType: 'taillee' | 'ebauche' | null;
+  nbProfils: number | null;
+  photoW: number;
+  photoH: number;
+}
+export const echelleEstimee = (m: EchelleMesures) => {
+  const q = new URLSearchParams(Object.entries(m).filter(([, v]) => v !== null && v !== undefined).map(([k, v]) => [k, String(v)]));
+  return request<{ estimation: EchelleEstimee | null }>(`/api/learning/echelle-estimee?${q}`);
+};
+/** Échelle saisie par l'utilisateur sur un axe : enregistrée et apprise ; rend la nouvelle estimation. */
+export const echelleSaisie = (img: ImageInfo, axe: 'x' | 'y', mm: number, m: EchelleMesures) =>
+  request<{ appris: boolean; effets: string[]; estimation: EchelleEstimee | null }>(`/api/learning/${img.id}/echelle`, json({ axe, mm, ...m }));
 export const marquage = (img: ImageInfo) => request<Marquage>(`/api/images/${img.id}/marquage?v=${img.version}`);
 
 /** Derniers scans enregistrés (plus récents d'abord). */
