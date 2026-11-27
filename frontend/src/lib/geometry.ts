@@ -283,3 +283,23 @@ export function teethAndFlatGuides(f: KeyFrame, lines: { x: number; base: Point;
     { seg: [at(x0, flat), at(x1, flat)], label: 'Côté plat · 0' },
   ];
 }
+
+/**
+ * Axes X,Y posés À LA MAIN par deux clics : origine (X = 0, Y = 0) exactement sur le point cliqué au cran de butée,
+ * axe X horizontal à l'écran (aligné sur l'inclinaison de l'image affichée), longueur jusqu'à la projection du point
+ * cliqué sur la pointe. Aucun accrochage, aucune détection : les points restent là où l'utilisateur les a posés.
+ */
+export function manualFrame(butee: Point, tip: Point, angle = 0, flip = false): KeyFrame {
+  const c = Math.cos(angle), s = Math.sin(angle);
+  let u: Point = mir(flip, [c, -s]);
+  const n: Point = mir(flip, [-s, -c]);
+  let len = (tip[0] - butee[0]) * u[0] + (tip[1] - butee[1]) * u[1];
+  // Pointe à gauche de la butée à l'écran : X va vers la pointe.
+  if (len < 0) {
+    u = [-u[0], -u[1]];
+    len = -len;
+  }
+  const h = (tip[0] - butee[0]) * n[0] + (tip[1] - butee[1]) * n[1];
+  const yMax = Math.max(1, Math.abs(h), len * 0.35);
+  return { origin: butee, u, n, xMin: 0, xMax: len, yMin: 0, yMax, lengthPx: len };
+}
