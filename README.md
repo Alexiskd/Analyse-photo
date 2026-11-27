@@ -532,5 +532,8 @@ enregistrés dans `photos.descripteurs`. Un perceptron jamais entraîné est neu
 | type | `taillee` | taillée / ébauche (décide dès 5 questionnaires) |
 | repères | `accroche` | fiabilité de l'accrochage au contour |
 | photo | `nettete`, `eclairage` | qualité de la photo |
+| orientation | `miroir`, `retournee` | affichage inversé / retourné (questionnaire « Orientation ») |
+| axe X | `decalage`, `fiabilite` | axe X décalé le long de Y (questionnaire « Axe X ») |
+| échelle | `correction`, `fiabilite` | facteur de l'échelle mm de la référence (questionnaire « Échelle en mm ») |
 
 API : `GET /api/learning/perceptrons` (banque), `GET /api/images/:id/perceptrons` (sorties pour une photo).

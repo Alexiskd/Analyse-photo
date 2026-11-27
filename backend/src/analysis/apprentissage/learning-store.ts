@@ -33,6 +33,15 @@ export interface ScanForm {
   reperes?: 'ok' | 'faux' | 'manquants';
   detourage?: 'ok' | 'mauvais';
   qualite?: 'bonne' | 'floue' | 'sombre' | 'reflets';
+  /** Orientation affichée : juste, en miroir (tête à droite) ou retournée (dents en bas). */
+  orientation?: 'ok' | 'miroir' | 'retournee';
+  /** Corrections d'orientation déjà appliquées par les perceptrons au moment du scan. */
+  miroirApplique?: boolean;
+  retourneeApplique?: boolean;
+  /** Axe X (bas de la tête) : juste, trop haut (dans la clé) ou trop bas (sous la clé, dans l'ombre). */
+  axe?: 'ok' | 'trop-haut' | 'trop-bas';
+  /** Échelle en mm : juste, mesures trop grandes ou trop petites. */
+  echelle?: 'ok' | 'trop-grande' | 'trop-petite';
   /** Éléments à optimiser en priorité (cases cochées). */
   priorites?: string[];
   commentaire?: string;
@@ -42,6 +51,10 @@ export interface ScanForm {
 export const CALIBRATION_VERSION = 4;
 /** Pas de correction de la butée par avis (fraction de la longueur butée → pointe). */
 const BUTEE_STEP = 0.015;
+/** Pas de correction de l'axe X par avis (fraction de la largeur de la clé). */
+const AXE_STEP = 0.04;
+/** Pas de correction de l'échelle par avis (log du facteur, ≈ 3 %). */
+const ECHELLE_STEP = 0.03;
 /** Exposant de la correction de sensibilité : sens × (détectés / réels)^k. */
 const CREUX_EXPONENT = 0.35;
 
@@ -418,6 +431,19 @@ class LearningStore {
       t('reperes', 'accroche', cle, r.reperes === 'faux' ? 0 : 1);
     }
     if ((r.cleTypeReel === 'taillee' || r.cleTypeReel === 'ebauche') && d.type) t('type', 'taillee', d.type, r.cleTypeReel === 'taillee' ? 1 : 0);
+    if (r.orientation) {
+      // Cible = correction réellement nécessaire : correction appliquée XOR erreur signalée.
+      t('orientation', 'miroir', cle, !!r.miroirApplique !== (r.orientation === 'miroir') ? 1 : 0);
+      t('orientation', 'retournee', cle, !!r.retourneeApplique !== (r.orientation === 'retournee') ? 1 : 0);
+    }
+    if (r.axe) {
+      t('axe', 'fiabilite', cle, r.axe === 'ok' ? 1 : 0);
+      if (cle && r.axe !== 'ok') t('axe', 'decalage', cle, perceptrons.predict('axe', 'decalage', cle) + (r.axe === 'trop-bas' ? AXE_STEP : -AXE_STEP));
+    }
+    if (r.echelle) {
+      t('echelle', 'fiabilite', cle, r.echelle === 'ok' ? 1 : 0);
+      if (cle && r.echelle !== 'ok') t('echelle', 'correction', cle, perceptrons.predict('echelle', 'correction', cle) + (r.echelle === 'trop-petite' ? ECHELLE_STEP : -ECHELLE_STEP));
+    }
     if (r.qualite) {
       t('photo', 'nettete', photo, r.qualite === 'floue' ? 0 : 1);
       t('photo', 'eclairage', photo, r.qualite === 'sombre' || r.qualite === 'reflets' ? 0 : 1);

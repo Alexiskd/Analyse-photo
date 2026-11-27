@@ -155,6 +155,11 @@ export class LearningController {
       reperes: pick(r.reperes, ['ok', 'faux', 'manquants'] as const),
       detourage: pick(r.detourage, ['ok', 'mauvais'] as const),
       qualite: pick(r.qualite, ['bonne', 'floue', 'sombre', 'reflets'] as const),
+      orientation: pick(r.orientation, ['ok', 'miroir', 'retournee'] as const),
+      miroirApplique: r.miroirApplique === true,
+      retourneeApplique: r.retourneeApplique === true,
+      axe: pick(r.axe, ['ok', 'trop-haut', 'trop-bas'] as const),
+      echelle: pick(r.echelle, ['ok', 'trop-grande', 'trop-petite'] as const),
       priorites: Array.isArray(r.priorites) ? r.priorites.filter((x): x is string => typeof x === 'string').map((x) => x.slice(0, 40)).slice(0, 10) : [],
       commentaire: typeof r.commentaire === 'string' ? r.commentaire.slice(0, 1000) : undefined,
     };

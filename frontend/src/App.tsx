@@ -134,6 +134,8 @@ export default function App() {
   const [autoCreux, setAutoCreux] = useState(true);
   // Repères automatiques reconnus par leur haut (fond du creux) : ils survivent aux recalages des axes.
   const autoTops = useRef<Set<string>>(new Set());
+  // Perceptrons par photo : corrections d'orientation appliquées et facteur d'échelle (log), pour l'affinage.
+  const hints = useRef(new Map<string, { miroir: boolean; retournee: boolean; echelle: number }>());
   // Autre face (recto / verso) affichée en même temps, même zoom.
   const [otherBitmap, setOtherBitmap] = useState<ImageBitmap | null>(null);
   const [axes, setAxes] = useState<Axes | null>(null);
@@ -342,8 +344,10 @@ export default function App() {
   const applyRefScale = (f: { libelle: string; longueurMm: number | null; largeurMm: number | null }) => {
     const m = refMesures();
     if (!image || !axes || !f.longueurMm || !m?.longueurPx) return false;
-    const mmPerPx = f.longueurMm / m.longueurPx;
-    const mmPerPxY = f.largeurMm && m.largeurPx ? f.largeurMm / m.largeurPx : mmPerPx;
+    // Échelle affinée par le perceptron « echelle/correction » (questionnaire « Échelle en mm »).
+    const k = Math.exp(hints.current.get(image.id)?.echelle ?? 0);
+    const mmPerPx = (f.longueurMm / m.longueurPx) * k;
+    const mmPerPxY = (f.largeurMm && m.largeurPx ? f.largeurMm / m.largeurPx : f.longueurMm / m.longueurPx) * k;
     setAxes({ ...axes, unit: 'mm', mmPerPx, mmPerPxY, keyLengthMm: f.longueurMm, stepMm: 1, pose: null, fromMarkers: undefined });
     setRefScale({ imageId: image.id, libelle: f.libelle });
     return true;
@@ -430,7 +434,8 @@ export default function App() {
     const s = dense?.stats;
     const msgs: string[] = [];
     try {
-      const r = await api.sendScanForm(image, a, s ? { creux: s.count, depthMax: s.depthMax, depthStd: s.depthStd, nominal: s.nominal, removedPercent: s.removedPercent } : undefined);
+      const h = hints.current.get(image.id);
+      const r = await api.sendScanForm(image, { ...a, miroirApplique: !!h?.miroir, retourneeApplique: !!h?.retournee }, s ? { creux: s.count, depthMax: s.depthMax, depthStd: s.depthStd, nominal: s.nominal, removedPercent: s.removedPercent } : undefined);
       msgs.push(`Merci, questionnaire enregistré dans cleservia : ${r.effets.join(' ; ')}.`);
     } catch (e) {
       msgs.push(`Questionnaire non enregistré : ${errorText(e)}.`);
@@ -601,9 +606,10 @@ export default function App() {
       // n (vers les entailles) pointe vers le haut de l'écran ; si la pointe tombe alors à gauche, la photo est
       // affichée en miroir (une rotation seule ne peut pas changer ce sens). La photo elle-même n'est pas modifiée.
       const ends = await api.autoKeyEnds(img).catch(() => null);
-      const angleFor = (flip: boolean) => {
+      // s = −1 : clé retournée (les entailles sont du côté opposé à n).
+      const angleFor = (flip: boolean, s = 1) => {
         const nx = flip ? -kf.n[0] : kf.n[0];
-        return -Math.PI / 2 - Math.atan2(kf.n[1], nx);
+        return -Math.PI / 2 - Math.atan2(s * kf.n[1], s * nx);
       };
       let flip = false;
       let angle = angleFor(false);
@@ -615,6 +621,19 @@ export default function App() {
           angle = angleFor(true);
         }
       }
+      // Perceptrons « orientation » : affichage inversé (miroir) et / ou retourné (dents en bas) s'ils le jugent utile.
+      const pm = ends?.perceptrons;
+      const miroir = (pm?.miroir ?? 0) > 0.5, retournee = (pm?.retournee ?? 0) > 0.5;
+      if (miroir) {
+        flip = !flip;
+        angle = angleFor(flip);
+      }
+      if (retournee) {
+        // Entailles de l'autre côté de n : miroir inversé et n retourné → dents en haut, pointe toujours à droite.
+        flip = !flip;
+        angle = angleFor(flip, -1);
+      }
+      hints.current.set(img.id, { miroir, retournee, echelle: pm?.echelle ?? 0 });
       const mx = (kf.xMin + kf.xMax) / 2, my = (kf.yMin + kf.yMax) / 2;
       const center: Point = [kf.origin[0] + mx * kf.u[0] + my * kf.n[0], kf.origin[1] + mx * kf.u[1] + my * kf.n[1]];
       const deg = Math.round(((((angle * 180) / Math.PI) % 360) + 540) % 360 - 180);
