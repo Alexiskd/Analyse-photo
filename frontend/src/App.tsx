@@ -265,6 +265,8 @@ export default function App() {
     const next: Annotation[] =
       autoCreux && dense
         ? dense.creux.map((c) => {
+            // Lot 11 : pied sur la droite du dos de la lame, à l'aplomb du fond exact (sinon pied du repère le plus proche).
+            if (c.pied) return [c.pied, c.bottom] as Annotation;
             const l = dense.lines.reduce((best, x) => (Math.abs(x.x - c.xBottomPx) < Math.abs(best.x - c.xBottomPx) ? x : best), dense.lines[0]);
             return [l.base, c.bottom] as Annotation;
           })
@@ -384,7 +386,12 @@ export default function App() {
     // Conversion enregistrée entre px (échelle image) et mm, selon l'échelle donnée par l'utilisateur (Y = hauteur).
     const mmPerPxY = axes.mmPerPxY ?? axes.mmPerPx;
     const flatMm = flatPx * mmPerPxY;
+    // Lot 11 : repères automatiques des creux → hauteur du fond au-dessus de la droite du dos, mesurée par le serveur.
+    const key = (p: Point) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`;
+    const fromServer = new Map(dense.creux.filter((c) => c.hauteurDosMm != null).map((c) => [key(c.bottom), c.hauteurDosMm as number]));
     return annotations.map((a) => {
+      const s = fromServer.get(key(a[1]));
+      if (s !== undefined) return Math.round(s * 10) / 10;
       const h = depthMm(a, axes);
       return h === null ? null : Math.round(Math.max(0, h - flatMm) * 10) / 10;
     });
@@ -518,6 +525,13 @@ export default function App() {
     return () => window.clearTimeout(t);
   }, [dense]); // eslint-disable-line react-hooks/exhaustive-deps
   const buteeFromDense = dense?.lines.length && dense.lines[0].x < 1 ? dense.lines[0].heightPx : undefined;
+  // Lot 11 : objets passés à la visionneuse mémorisés : un rendu sans changement ne redessine rien.
+  const viewButee = useMemo(() => (axes ? buteeMarker(axes.frame, axes.mmPerPx, axes.buteeHeightPx ?? buteeFromDense) : null), [axes, buteeFromDense]);
+  const viewGuides = useMemo(
+    () => (axes && dense && !showOriginal ? teethAndFlatGuides(axes.frame, dense.lines, axes.unit === 'px' ? null : axes.mmPerPxY ?? axes.mmPerPx) : null),
+    [axes, dense, showOriginal],
+  );
+  const viewPlace = useMemo(() => (image ? placeOf(image) : null), [image]);
 
   // Clé détourée (fond transparent), chargée à la demande.
   useEffect(() => {
@@ -1645,7 +1659,7 @@ export default function App() {
             source={source ?? preview}
             width={image?.width ?? preview?.width ?? 0}
             height={image?.height ?? preview?.height ?? 0}
-            place={image ? placeOf(image) : null}
+            place={viewPlace}
             onSize={(w, h) => (canvasSize.current = { w, h })}
             onFit={() => fit()}
             mode={mode}
@@ -1653,13 +1667,13 @@ export default function App() {
             annotations={annotations}
             annotationStart={annotationStart}
             axes={axes}
-            butee={axes ? buteeMarker(axes.frame, axes.mmPerPx, axes.buteeHeightPx ?? buteeFromDense) : null}
+            butee={viewButee}
             factorX={factor.x}
             aiAxis={axes?.frame.u ?? null}
             bitting={SHOW_PROFILE && !showOriginal && !(showDense && dense) ? bitting : null}
             dense={showDense && !showOriginal ? dense : null}
             depths={showOriginal ? null : markerDepths}
-            guides={axes && dense && !showOriginal ? teethAndFlatGuides(axes.frame, dense.lines, axes.unit === 'px' ? null : axes.mmPerPxY ?? axes.mmPerPx) : null}
+            guides={viewGuides}
             onImageClick={onImageClick}
             compact={mobile}
           />

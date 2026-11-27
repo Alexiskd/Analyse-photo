@@ -55,6 +55,7 @@ export const OUTILS: PerceptronDef[] = [
   { outil: 'butee', nom: 'fiabilite', role: 'classe', entree: 'cle', lr: 0.3, description: 'Probabilité que le cran de butée automatique soit juste (pondère la confiance).' },
   { outil: 'cran', nom: 'est-cran', role: 'classe', entree: 'marche', lr: 0.4, description: 'Outil « à cran » : probabilité qu’une marche du profil soit le cran de butée (et pas une dent).' },
   { outil: 'reference', nom: 'correspondance', role: 'classe', entree: 'ref', lr: 0.4, description: 'Probabilité qu’une référence soit la bonne, d’après ses distances par critère (poids appris à chaque référence confirmée).' },
+  { outil: 'reperes', nom: 'position', role: 'regression', entree: 'creux', min: -0.3, max: 0.3, lr: 0.4, description: 'Lot 11 : décalage du fond du repère le long de la clé (fraction de la largeur du creux, + vers la pointe).' },
   { outil: 'pointe', nom: 'fiabilite', role: 'classe', entree: 'bout', lr: 0.3, description: 'Probabilité que la pointe automatique soit juste.' },
   { outil: 'pointe', nom: 'decalage', role: 'regression', entree: 'bout', min: -0.05, max: 0.05, lr: 0.3, description: 'Décalage de la pointe le long de la clé (fraction de la longueur, + au-delà de la pointe).' },
   { outil: 'creux', nom: 'sensibilite', role: 'regression', entree: 'lame', min: -0.7, max: 0.7, lr: 0.4, description: 'Log du facteur de sensibilité des creux (> 0 : moins de creux, < 0 : plus de creux).' },

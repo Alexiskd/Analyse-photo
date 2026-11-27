@@ -344,6 +344,49 @@ export function Viewer(p: Props) {
     ctx.drawImage(img, 0, 0, width, height);
   };
 
+  // Lot 11 : calque fixe (axes, profil dense, profil de taille, butée, guides) gardé en cache ; il n'est redessiné que
+  // si la vue, la taille ou l'une de ces données change. Les repères, eux, sont redessinés à chaque fois.
+  const fixed = useRef<{ canvas: HTMLCanvasElement | null; key: unknown[] }>({ canvas: null, key: [] });
+  const drawFixed = (ctx: CanvasRenderingContext2D, view: View) => {
+    const { axes, dense, guides, bitting, depths, compact, factorX, butee } = latest.current;
+    if (axes) drawAxes(ctx, view, axes, factorX ?? 1);
+    // Ligne du côté plat (dos de la lame) : les repères du profil dense s'y arrêtent.
+    const flatGuide = guides?.find((g) => g.label.startsWith('Côté plat')) ?? null;
+    if (dense?.lines.length) drawDense(ctx, view, dense, !depths?.some((v) => v !== null), !!compact, flatGuide?.seg ?? null);
+    if (bitting && (bitting.profile?.length || bitting.cuts.length)) {
+      // Clé affichée dents au nord : numéros posés au-dessus des entailles.
+      const up: Point = [0, -1];
+      drawProfile(ctx, view, bitting, up);
+    }
+    // Smartphone : numéro + profondeur (mm) du repère en police un peu plus petite, lisible à côté du trait.
+    ctx.font = `bold ${compact ? 12 : 14}px Arial`;
+    if (butee) {
+      const [x1, y1] = toScreen(view, butee[0]);
+      const [x2, y2] = toScreen(view, butee[1]);
+      ctx.strokeStyle = ctx.fillStyle = '#ff8a00';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+      ctx.fillText('0 · Butée', x2 + 7, y2 - 2);
+    }
+    // Repères à angle droit de la butée : haut de la dent la plus haute et côté plat (dos de la lame).
+    for (const g of guides ?? []) {
+      const [x1, y1] = toScreen(view, g.seg[0]);
+      const [x2, y2] = toScreen(view, g.seg[1]);
+      ctx.strokeStyle = ctx.fillStyle = '#00e676';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([8, 4]);
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillText(g.label, x2 + 7, y2 + 4);
+    }
+  };
+
   const drawOverlay = () => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -355,17 +398,22 @@ export function Viewer(p: Props) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
     if (!source) return;
-    if (axes) drawAxes(ctx, view, axes, latest.current.factorX ?? 1);
-    // Ligne du côté plat (dos de la lame) : les repères du profil dense s'y arrêtent.
-    const flatGuide = latest.current.guides?.find((g) => g.label.startsWith('Côté plat')) ?? null;
-    if (latest.current.dense?.lines.length)
-      drawDense(ctx, view, latest.current.dense, !latest.current.depths?.some((v) => v !== null), !!latest.current.compact, flatGuide?.seg ?? null);
-    const { bitting } = latest.current;
-    if (bitting && (bitting.profile?.length || bitting.cuts.length)) {
-      // Clé affichée dents au nord : numéros posés au-dessus des entailles.
-      const up: Point = [0, -1];
-      drawProfile(ctx, view, bitting, up);
+    const L = latest.current;
+    const key = [view.base, view.zoom, view.offset[0], view.offset[1], view.angle, view.flip, w, h, dpr, L.axes, L.dense, L.guides, L.bitting, L.depths, L.compact, L.factorX, L.butee];
+    const f = fixed.current;
+    if (!f.canvas || f.key.length !== key.length || key.some((v, i) => v !== f.key[i])) {
+      const c = f.canvas ?? document.createElement('canvas');
+      c.width = canvas.width;
+      c.height = canvas.height;
+      const fc = c.getContext('2d')!;
+      fc.setTransform(dpr, 0, 0, dpr, 0, 0);
+      fc.clearRect(0, 0, w, h);
+      drawFixed(fc, view);
+      fixed.current = { canvas: c, key };
     }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(fixed.current.canvas!, 0, 0);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     if (pts.length) {
       const sp = pts.map((pt) => toScreen(view, pt));
@@ -390,32 +438,6 @@ export function Viewer(p: Props) {
     }
     // Smartphone : numéro + profondeur (mm) du repère en police un peu plus petite, lisible à côté du trait.
     ctx.font = `bold ${latest.current.compact ? 12 : 14}px Arial`;
-    const { butee } = latest.current;
-    if (butee) {
-      const [x1, y1] = toScreen(view, butee[0]);
-      const [x2, y2] = toScreen(view, butee[1]);
-      ctx.strokeStyle = ctx.fillStyle = '#ff8a00';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x2, y2);
-      ctx.stroke();
-      ctx.fillText('0 · Butée', x2 + 7, y2 - 2);
-    }
-    // Repères à angle droit de la butée : haut de la dent la plus haute et côté plat (dos de la lame).
-    for (const g of latest.current.guides ?? []) {
-      const [x1, y1] = toScreen(view, g.seg[0]);
-      const [x2, y2] = toScreen(view, g.seg[1]);
-      ctx.strokeStyle = ctx.fillStyle = '#00e676';
-      ctx.lineWidth = 2;
-      ctx.setLineDash([8, 4]);
-      ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x2, y2);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.fillText(g.label, x2 + 7, y2 + 4);
-    }
     annotations.forEach(([a, b], i) => {
       const [x1, y1] = toScreen(view, a);
       const [x2, y2] = toScreen(view, b);
@@ -526,11 +548,17 @@ export function Viewer(p: Props) {
 
   // À chaque rendu React : calque des repères ; la photo seulement si l'image, sa taille ou son placement ont changé.
   const shown = useRef<{ source: unknown; width: number; height: number; place: unknown }>({ source: null, width: 0, height: 0, place: null });
+  // Lot 11 : rendu React sans changement des données dessinées → aucun redessin (repères, mode et loupe compris).
+  const drawn = useRef<unknown[]>([]);
   useEffect(() => {
     const prev = shown.current;
     const changed = prev.source !== p.source || prev.width !== p.width || prev.height !== p.height || prev.place !== p.place;
     shown.current = { source: p.source, width: p.width, height: p.height, place: p.place };
-    schedule(changed ? 'all' : 'overlay');
+    const deps = [p.annotations, p.pts, p.annotationStart, p.axes, p.dense, p.guides, p.bitting, p.depths, p.aiPoints, p.aiAxis, p.butee, p.compact, p.factorX, p.mode];
+    const same = deps.length === drawn.current.length && deps.every((v, i) => v === drawn.current[i]);
+    drawn.current = deps;
+    if (changed) schedule('all');
+    else if (!same) schedule('overlay');
   });
 
   useEffect(() => {

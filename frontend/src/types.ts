@@ -298,6 +298,12 @@ export interface Creux {
   xMm: number | null;
   depthMm: number | null;
   widthMm: number | null;
+  /** Lot 10 : score de validation du creux (0 → 1). */
+  score?: number;
+  /** Lot 11 : pied du repère sur la droite du dos, hauteur du fond au-dessus du dos (px / mm). */
+  pied?: Point;
+  hauteurDosPx?: number;
+  hauteurDosMm?: number | null;
 }
 export interface DenseStats {
   count: number;

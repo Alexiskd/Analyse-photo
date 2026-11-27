@@ -29,6 +29,8 @@ export interface DenseRequest {
   dosT?: number | null;
   /** Lot 10 : perceptron « creux/fiabilite » (entrées « creux ») ; null tant qu'il n'a rien appris. */
   creuxScorer?: (features: number[]) => number | null;
+  /** Lot 11 : perceptron « reperes/position » : décalage du fond le long de X (fraction de la largeur du creux). */
+  positionShift?: (features: number[]) => number | null;
 }
 
 export interface DenseLine {
@@ -56,6 +58,11 @@ export interface Creux {
   /** Lot 10 : caractéristiques « creux » et score de validation (0 → 1). */
   features?: number[];
   score?: number;
+  /** Lot 11 : pied du repère sur la droite du dos de la lame, à l'aplomb du fond (px de la photo). */
+  pied?: Point;
+  /** Hauteur du fond au-dessus de la droite du dos (px, mm si l'échelle est connue) : profondeur depuis le côté plat. */
+  hauteurDosPx?: number;
+  hauteurDosMm?: number | null;
   xMm: number | null;
   depthMm: number | null;
   widthMm: number | null;
@@ -171,6 +178,14 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
   });
   const bladeH = nominal - percentile(baseT, 0.5) > 5 ? nominal - percentile(baseT, 0.5) : nominal;
   const thr = Math.max(2, bladeH * 0.04);
+  // Hauteur du profil lissé à une position X quelconque (interpolée entre deux repères).
+  const heightAt = (x: number) => {
+    let j = 0;
+    while (j < lines.length - 2 && lines[j + 1].x < x) j++;
+    const a = lines[j], b = lines[Math.min(lines.length - 1, j + 1)];
+    const t = b.x !== a.x ? Math.max(0, Math.min(1, (x - a.x) / (b.x - a.x))) : 0;
+    return sm[j] + (sm[Math.min(sm.length - 1, j + 1)] - sm[j]) * t;
+  };
   const mmX = req.mmPerPx && req.mmPerPx > 0 ? req.mmPerPx : null;
   const mmY = req.mmPerPxY && req.mmPerPxY > 0 ? req.mmPerPxY : mmX;
 
@@ -206,6 +221,18 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
     const rule = creuxRule(features);
     const p = req.creuxScorer?.(features) ?? null;
     const score = Math.round((p === null ? rule : 0.5 * rule + 0.5 * p) * 1000) / 1000;
+    // Lot 11 : position du fond affinée par le perceptron « reperes/position » (dans les bornes du creux).
+    const shift = req.positionShift?.(features) ?? null;
+    if (shift) {
+      xb = Math.max(xs, Math.min(xe, xb + shift * width));
+      hb = heightAt(xb);
+    }
+    // Pied sur la droite du dos (outil 6) à l'aplomb du fond, sinon pied du repère dense le plus proche.
+    const near = lines.reduce((best, l) => (Math.abs(l.x - xb) < Math.abs(best.x - xb) ? l : best), lines[0]);
+    const nearT = (near.base[0] - req.origin[0]) * n[0] + (near.base[1] - req.origin[1]) * n[1];
+    const footT = req.dosT !== null && req.dosT !== undefined ? req.dosT : nearT;
+    const pied: Point = [r2(req.origin[0] + xb * u[0] + footT * n[0]), r2(req.origin[1] + xb * u[1] + footT * n[1])];
+    const hauteurDos = Math.max(0, hb - footT);
     const bottomPt: Point = [r2(req.origin[0] + xb * u[0] + hb * n[0]), r2(req.origin[1] + xb * u[1] + hb * n[1])];
     return {
       index: k + 1,
@@ -218,6 +245,9 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
       areaPx2: r2(c.area),
       features,
       score,
+      pied,
+      hauteurDosPx: r2(hauteurDos),
+      hauteurDosMm: mmY ? r3(hauteurDos * mmY) : null,
       xMm: mmX ? r3(xb * mmX) : null,
       depthMm: mmY ? r3(depth * mmY) : null,
       widthMm: mmX ? r3(width * mmX) : null,

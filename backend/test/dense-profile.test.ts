@@ -133,3 +133,21 @@ test('lot 9 : fond des creux au sous-pixel et pied ramené sur le dos', () => {
   assert.ok(blade.every((l) => l.base[1] <= 481), 'pied ramené sur le dos');
   res.creux.forEach((c, k) => assert.ok(Math.abs(c.xBottomPx + 620 - centers[k]) < 3, `creux ${k + 1} en ${c.xBottomPx + 620}`));
 });
+
+test('lot 11 : pied du repère sur le dos, hauteur depuis le côté plat, décalage appris', () => {
+  const depths = [20, 25];
+  const { rgb, w, h, centers } = keyPhoto(depths);
+  const seg = segment(maskOf(rgb, w, h), w, h);
+  const gray = rgbToGray(rgb, w, h);
+  const res = denseProfile(seg, gray, { origin: [620, 480], u: [1, 0], n: [0, -1], lengthPx: 800, dosT: 0, mmPerPx: 0.02 });
+  assert.ok(res && res.creux.length === 2);
+  res.creux.forEach((c, k) => {
+    assert.ok(Math.abs(c.pied![1] - 480) < 0.5, 'pied sur le dos');
+    assert.ok(Math.abs(c.pied![0] - c.bottom[0]) < 0.5, 'à l’aplomb du fond');
+    // Lame de 100 px, creux de profondeur d → hauteur depuis le dos ≈ 100 − d.
+    assert.ok(Math.abs(c.hauteurDosPx! - (100 - depths[k])) < 3, `hauteur ${c.hauteurDosPx}`);
+    assert.ok(c.hauteurDosMm !== null);
+  });
+  const moved = denseProfile(seg, gray, { origin: [620, 480], u: [1, 0], n: [0, -1], lengthPx: 800, dosT: 0, positionShift: () => 0.2 });
+  assert.ok(moved!.creux[0].xBottomPx + 620 > centers[0], 'fond glissé vers la pointe');
+});
