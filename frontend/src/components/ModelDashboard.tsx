@@ -128,6 +128,7 @@ export function ModelDashboard({ onClose }: { onClose: () => void }) {
                       <div className="flex items-baseline justify-between gap-2">
                         <span className="text-sm font-semibold text-slate-900">
                           {p.outil} · {p.nom}
+                          {p.taille === 'etendu' && <span className="ml-1.5 rounded-full bg-violet-100 px-1.5 py-0.5 text-[10px] font-medium text-violet-800">modèle étendu</span>}
                         </span>
                         <span className={`rounded-full px-2 py-0.5 text-[11px] ${p.updates ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-500'}`}>
                           {p.updates ? `${p.updates} appris` : 'neutre'}

@@ -752,8 +752,8 @@ Les réglages (`shadow_model`, `perceptrons`) et les références ne sont jamais
 (`prune()` : au démarrage puis toutes les 25 écritures) :
 
 1. **Photo complète** en WebP (qualité 84, ≈ 2× plus léger que l'ancien JPEG 4:4:4 ; plus de seconde copie réduite) pour
-   les `CLESERVIA_ORIGINAUX` scans les plus récents (défaut 150) ;
-2. **aperçu compressé** (WebP 900 px, ≈ 25 Ko, encore rechargeable) jusqu'à `CLESERVIA_APERCUS` scans (défaut 3 000) ;
+   les `CLESERVIA_ORIGINAUX` scans les plus récents (défaut : 4 par Mo de base, soit 3 000 pour 750 Mo) ;
+2. **aperçu compressé** (WebP 900 px, ≈ 25 Ko, encore rechargeable) jusqu'à `CLESERVIA_APERCUS` scans (défaut : 10 000 pour 750 Mo) ;
 3. au-delà : vignette, mesures, placement et questionnaire seulement (≈ 3 Ko par scan) ;
 4. si la base dépasse `CLESERVIA_MAX_MB` (défaut 750 Mo) : les scans les plus anciens sont résumés par jour dans
    `cumul_jours` (jamais purgée : le total de scans reste connu) puis effacés.
@@ -909,3 +909,29 @@ d'avant (vérifié sur les 7 photos de contrôle).
 taillée) ; sommet au milieu du palier. Hauteur = du sommet à la ligne du bord opposé (côté plat pour le haut ; dent la
 plus haute du haut pour une dent du bas, clé à double profil). Rendu avec le profil dense (`dents`), affiché sur la
 photo (losanges D1, D2…) et dans le tableau « Hauteur des dents », enregistré avec le placement du scan.
+
+### Modèle réadapté sur les scans corrigés, et stockage dimensionné sur 750 Mo
+
+**Réadaptation** (`apprentissage/reentrainement.ts`, `learning-store.reentrainer`). En service, chaque formulaire ne
+donne qu'un petit pas à chaque perceptron. La réadaptation reprend tous les scans corrigés (réponses fusionnées par
+scan, descripteurs enregistrés au scan) et réentraîne d'un coup les perceptrons de reconnaissance (cible oui / non :
+ombre restée, clé rognée, butée, cran, pointe, creux vrai ou faux, type, double profil, orientation, axe, échelle,
+netteté, éclairage). Pour chacun :
+
+1. erreur du modèle en service sur ces scans (perte logarithmique) ;
+2. modèle **simple** réentraîné, jugé en validation croisée (sur des scans qu'il n'a pas vus) ;
+3. modèle **étendu** (entrées + carrés + produits deux à deux), dès 40 exemples, jugé de même ;
+4. remplacement seulement si le réentraîné fait mieux d'au moins 2 % ; **la taille n'augmente que si l'étendu calibre
+   nettement mieux que le simple** (5 % et 0,02 de perte). Sinon rien ne change. Moins de 8 exemples : rien ne change.
+
+Les scans d'avant la refonte du cran de butée ne sont pas repris pour la butée et le cran. Les perceptrons de réglage
+(décalages appris pas à pas) et ceux de la profondeur réelle ne sont pas réentraînés. Lancée une fois au démarrage,
+puis tous les 10 formulaires, ou à la demande (`POST /api/learning/reentrainer`, bouton « Réadapter maintenant » du
+rapport des scans) ; résumé par perceptron dans `GET /api/learning/reentrainement` et dans le rapport. Les anciens
+poids restent dans l'historique des pondérations ; un modèle étendu continue d'apprendre en service et est repris par
+« Sauvegarder les réglages ».
+
+**Stockage** (`apprentissage/stockage.ts`). Les paliers suivent la taille maximale de la base (`CLESERVIA_MAX_MB`,
+750 Mo) : photo complète pour les 3 000 derniers scans (150 avant), photo ou aperçu et données d'apprentissage pour
+les 10 000 derniers (3 000 avant) ; au-delà, vignette et mesures. Estimation : environ 30 000 scans avant que les plus
+anciens ne soient résumés par jour. Le rapport affiche la place estimée restante.
