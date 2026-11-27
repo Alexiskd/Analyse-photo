@@ -480,8 +480,9 @@ class LearningStore {
       t('orientation', 'retournee', cle, !!r.retourneeApplique !== (r.orientation === 'retournee') ? 1 : 0);
     }
     if (r.axe) {
-      t('axe', 'fiabilite', cle, r.axe === 'ok' ? 1 : 0);
-      if (cle && r.axe !== 'ok') t('axe', 'decalage', cle, perceptrons.predict('axe', 'decalage', cle) + (r.axe === 'trop-bas' ? 1 : -1) * AXE_STEP * m(r.axeEcart));
+      // Outil 6 : entrées = droite du dos de la lame et bas de la tête.
+      t('axe', 'fiabilite', d.dos, r.axe === 'ok' ? 1 : 0);
+      if (d.dos && r.axe !== 'ok') t('axe', 'decalage', d.dos, perceptrons.predict('axe', 'decalage', d.dos) + (r.axe === 'trop-bas' ? 1 : -1) * AXE_STEP * m(r.axeEcart));
     }
     if (r.echelle) {
       t('echelle', 'fiabilite', cle, r.echelle === 'ok' ? 1 : 0);

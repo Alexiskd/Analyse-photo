@@ -16,6 +16,7 @@ import { Descripteurs, cleDescriptor, perceptrons, photoDescriptor } from './app
 import { displayAlpha } from './detourage/display-mask';
 import { BottomAlign, bottomAlign, displayPlacement } from './mesure/bottom-align';
 import { refineTip } from './mesure/pointe';
+import { AxeX, axeX } from './mesure/axe-x';
 import { GlobalStats } from './analysis.logic';
 import { ImageInfo, Point } from './analysis.types';
 
@@ -61,7 +62,7 @@ interface StoredImage {
   work?: { mask: Uint8Array; width: number; height: number; scale: number };
   detourageMs?: Record<string, number>;
   /** Cran de butée et pointe affinés (repère aligné sur le dos de la lame) de la version courante. */
-  ends?: { version: number; res: KeyEnds | null };
+  ends?: { version: number; res: KeyEnds | null; al?: BottomAlign | null; axe?: AxeX | null };
   /** Descripteurs des perceptrons (photo, clé) de la version courante. */
   descr?: { version: number; d: Descripteurs; withKey: boolean };
 }
@@ -483,10 +484,41 @@ export class ImageStoreService {
    * 0 tant qu'il n'a rien appris.
    */
   axisOffset(id: string): number {
-    const cle = this.descriptors(id).cle;
-    if (!cle || !perceptrons.updates('axe', 'decalage')) return 0;
-    const f = keyFrame(this.segmentation(id));
-    return f ? perceptrons.predict('axe', 'decalage', cle) * (f.yMax - f.yMin) : 0;
+    const axe = this.axeOf(id);
+    return axe ? axe.apprisPx : 0;
+  }
+
+  /**
+   * Outil 6 — axe X des mesures : direction = droite du dos de la lame, position = bas de la tête (+ décalage appris par
+   * « axe/decalage » sur les caractéristiques « dos »), origine au cran de butée. Calculé une fois par version et rendu
+   * avec le placement (pas d'appel séparé du navigateur).
+   */
+  axeOf(id: string): AxeX | null {
+    const image = this.get(id);
+    const res = this.endsOf(image);
+    const cache = image.ends!;
+    if (cache.axe !== undefined) return cache.axe;
+    const seg = this.segmentation(id);
+    const f = keyFrame(seg);
+    let axe: AxeX | null = null;
+    if (res && f) {
+      const xOf = (p: Point) => (p[0] - f.origin[0]) * f.u[0] + (p[1] - f.origin[1]) * f.u[1];
+      const xb = xOf(res.butee), xt = xOf(res.tip), L = Math.abs(xt - xb);
+      const al = cache.al ?? (L > 30 ? bottomAlign(seg, f, Math.min(xb, xt) + 0.08 * L, Math.max(xb, xt) - 0.06 * L) : null);
+      if (al) {
+        // Dos orienté vers la pointe trouvée.
+        const tipward = (res.tip[0] - res.butee[0]) * al.u[0] + (res.tip[1] - res.butee[1]) * al.u[1] >= 0;
+        const a2 = tipward ? al : { ...al, u: [-al.u[0], -al.u[1]] as Point };
+        const learned = (x: number[]) => (perceptrons.updates('axe', 'decalage') ? perceptrons.predict('axe', 'decalage', x) : null);
+        axe = axeX(seg, f.componentId, res.butee, res.tip, a2, learned);
+      }
+    }
+    cache.axe = axe;
+    if (axe) {
+      perceptrons.remember(id, { dos: axe.features });
+      void learning.annotate(id, { axe: { teteOffsetPx: axe.teteOffsetPx, dosOffsetPx: axe.dosOffsetPx, apprisPx: axe.apprisPx, longueurPx: Math.round(axe.lengthPx * 10) / 10 } });
+    }
+    return axe;
   }
 
   /** Profil dense : un repère par pas du cran de butée à la pointe, creux et statistiques. */

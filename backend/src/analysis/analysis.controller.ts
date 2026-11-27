@@ -160,7 +160,9 @@ export class AnalysisController {
     }
     // Outil 3 : orientation d'affichage alignée sur le dos de la lame (pointe à droite, dents en haut).
     const affichage = this.store.orientation(id, ends);
-    return { frame: { ...f, headBottom: headBottomOffset(seg, f) }, ends, affichage, detourageMs: this.store.info(this.store.get(id)).detourageMs ?? null };
+    // Outil 6 : axe X prêt à l'emploi (dos de la lame, bas de la tête, cran de butée → pointe).
+    const axe = this.store.axeOf(id);
+    return { frame: { ...f, headBottom: headBottomOffset(seg, f) }, ends, affichage, axe, detourageMs: this.store.info(this.store.get(id)).detourageMs ?? null };
   }
 
   /** Cran de butée et pointe placés automatiquement, avec les axes X,Y correspondants. */

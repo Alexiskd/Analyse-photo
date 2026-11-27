@@ -578,3 +578,11 @@ Forme du bout mesurée (`mesure/pointe.ts` : effilement, largeur du bout, symét
 correction) ; bout affiné en pleine résolution le long de la lame (gradient de gris, pas de 0,25 px) avant le calcul
 des axes, de l'orientation et de l'échelle. Perceptrons `pointe/fiabilite` et `pointe/decalage` nourris par la forme du
 bout ; questionnaire : pointe trop courte / trop longue + écart + forme du bout. Enregistré dans `photos.rendu.pointe`.
+
+### Outil 6 — axe X (v2)
+
+Axe X calculé côté serveur avec le placement (`mesure/axe-x.ts`, rendu par `GET /api/images/:id/placement` → `axe`) :
+direction = droite du dos de la lame (outil 3), position = bas de la tête mesuré perpendiculairement à la vraie lame,
+origine au cran de butée, longueur jusqu'à la pointe affinée. Perceptrons `axe/decalage` et `axe/fiabilite` nourris
+par 6 caractéristiques « dos » (résidu du dos, écart dos − tête, correction d'angle, ombre, part du dos gardée,
+largeur ÷ longueur). Le navigateur pose cet axe sans appel `axis-tangent`. Enregistré dans `photos.rendu.axe`.

@@ -113,6 +113,8 @@ export default function App() {
   const preloaded = useRef(new Map<string, ImageBitmap>());
   // Outil 2 : clé détourée composée dès que le masque est prêt, en parallèle du placement (clé « id:version »).
   const cutoutCache = useRef(new Map<string, Promise<ImageBitmap>>());
+  // Outil 6 : placement complet rendu par le serveur (axe X compris), réutilisé sans nouvel appel.
+  const placed = useRef(new Map<string, Awaited<ReturnType<typeof api.placementInit>>>());
   // Début du chargement de la photo (mesure du temps d'affichage de la clé détourée).
   const openedAt = useRef(0);
   const [calib, setCalib] = useState<Calibration>(EMPTY_CALIBRATION);
@@ -640,6 +642,8 @@ export default function App() {
       // Étape 3 préparée côté serveur : repère de la clé + butée / pointe en un seul aller-retour.
       const pl = await api.placementInit(img);
       img.detourageMs = pl.detourageMs;
+      placed.current.set(`${img.id}:${img.version}`, pl);
+      if (placed.current.size > 4) placed.current.delete(placed.current.keys().next().value as string);
       const kf = pl.frame;
       // Clé toujours placée comme sur le modèle du scan : TÊTE À GAUCHE, DENTS EN HAUT, sans que l'utilisateur la place.
       // n (vers les entailles) pointe vers le haut de l'écran ; si la pointe tombe alors à gauche, la photo est
@@ -1194,6 +1198,21 @@ export default function App() {
 
   const autoPlaceEnds = async (img: LoadedImage | null = image) => {
     if (!img) return;
+    // Outil 6 : axe X déjà calculé par le serveur avec le placement (dos de la lame, bas de la tête) : posé tel quel.
+    const pl = placed.current.get(`${img.id}:${img.version}`);
+    if (pl?.axe) {
+      const f: KeyFrame = { ...pl.axe, yMin: 0 };
+      setMode('pan');
+      setAnnotationStart(null);
+      setScaleFrame(null);
+      setAxes({ frame: f, keyLengthMm: Math.round(f.lengthPx), stepMm: 10, mmPerPx: 1, unit: 'px', pose: null });
+      const r = pl.ends;
+      setInfo(
+        `Cran de butée et pointe placés automatiquement : ${f.lengthPx.toFixed(1)} px, axe X parallèle au dos de la lame et collé au bas de la tête` +
+          (r?.shoulderFound ? `, confiance ${Math.round(r.confidence * 100)} %.` : ' — épaulement peu net : vérifiez ou utilisez « X,Y » manuel.'),
+      );
+      return;
+    }
     try {
       const r = await api.autoKeyEnds(img);
       const res = { ...r.ends, ...originAt(r.ends, r.butee) };
