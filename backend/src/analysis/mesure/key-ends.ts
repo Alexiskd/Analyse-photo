@@ -92,20 +92,57 @@ export function autoKeyEnds(seg: Segmentation, opts: KeyEndsOptions = {}): KeyEn
     bladeHi.push(hi[k]);
     bladeLo.push(lo[k]);
   }
-  const top = percentile(bladeHi, 0.9);
+  let top = percentile(bladeHi, 0.9);
   const bottom = percentile(bladeLo, 0.5);
-  const H = top - bottom;
+  let H = top - bottom;
   let shoulder = -1;
   let rise = 0;
+  /** En remontant de la pointe : première colonne nettement au-dessus du haut de lame `t` (3 colonnes de suite). */
+  const firstAbove = (t: number, hh: number, margin: number): number => {
+    const above = (k: number) => Number.isFinite(hi[k]) && hi[k] > t + margin * hh;
+    for (let k = Math.floor(0.88 * nb); k >= Math.floor(0.03 * nb) + 2; k--) if (above(k) && above(k - 1) && above(k - 2)) return k;
+    return -1;
+  };
+  const riseAt = (k: number, t: number, hh: number) => {
+    // Netteté : hauteur de la tête au-dessus de la lame, sur 5 % de longueur après l'épaulement.
+    const headTop = Math.max(...Array.from(hi.subarray(Math.max(0, k - Math.ceil(0.05 * nb)), k + 1)).filter(Number.isFinite));
+    return (headTop - t) / hh;
+  };
+  /** Face raide en k : montée d'au moins 15 % de la hauteur de lame en 1,5 % de longueur (cran), pas un flanc de dent. */
+  const steepAt = (k: number, hh: number) => {
+    const w = Math.max(2, Math.round(0.015 * nb));
+    const before = Math.max(...Array.from(hi.subarray(Math.max(0, k - w), k + 1)).filter(Number.isFinite));
+    const after = percentile(Array.from(hi.subarray(k + 1, Math.min(nb, k + 1 + 2 * w))).filter(Number.isFinite), 0.5);
+    return before - after >= 0.15 * hh;
+  };
+  let steepCran = false;
   if (Number.isFinite(H) && H > 2) {
-    const above = (k: number) => Number.isFinite(hi[k]) && hi[k] > top + 0.2 * H;
-    for (let k = Math.floor(0.88 * nb); k >= Math.floor(0.03 * nb) + 2; k--) {
-      if (above(k) && above(k - 1) && above(k - 2)) {
-        shoulder = k + 1;
-        // Netteté : hauteur de la tête au-dessus de la lame, sur 5 % de longueur après l'épaulement.
-        const headTop = Math.max(...Array.from(hi.subarray(Math.max(0, k - Math.ceil(0.05 * nb)), k + 1)).filter(Number.isFinite));
-        rise = (headTop - top) / H;
-        break;
+    const k1 = firstAbove(top, H, 0.2);
+    if (k1 >= 0) {
+      shoulder = k1 + 1;
+      rise = riseAt(k1, top, H);
+      steepCran = k1 + 1 < 0.7 * nb && steepAt(k1, H);
+      // Deuxième passe : sur les clés à col (tête → col plus haut que la lame → marche) ou à cran en crochet après
+      // un col, le col ou le crochet tombe dans la fenêtre « lame » et gonfle le haut nominal : la première passe
+      // s'arrête alors à la jonction tête / lame, trop vers la tête (rapport des scans : butée « trop vers la tête »
+      // 26 fois sur 54). Le haut de lame est donc remesuré loin de ce premier arrêt (les 60 % de lame côté pointe),
+      // puis on cherche une marche plus proche de la pointe. Elle n'est retenue que si sa face est RAIDE (montée
+      // d'au moins 15 % de la hauteur de lame en 1,5 % de longueur) : le flanc en pente d'une dent ne l'est pas.
+      const from = Math.floor(shoulder + 0.4 * (0.9 * nb - shoulder)), to = Math.floor(0.9 * nb);
+      const hi2: number[] = [], lo2: number[] = [];
+      for (let k = from; k < to; k++) if (Number.isFinite(hi[k])) { hi2.push(hi[k]); lo2.push(lo[k]); }
+      if (hi2.length >= 8) {
+        const top2 = percentile(hi2, 0.9), H2 = top2 - percentile(lo2, 0.5);
+        const k2 = H2 > 2 && top2 < top - 0.05 * H2 ? firstAbove(top2, H2, 0.15) : -1;
+        if (k2 >= 0 && k2 + 1 > shoulder + 0.04 * nb && k2 + 1 < 0.7 * nb) {
+          if (steepAt(k2, H2)) {
+            shoulder = k2 + 1;
+            top = top2;
+            H = H2;
+            rise = riseAt(k2, top, H);
+            steepCran = true;
+          }
+        }
       }
     }
   }
@@ -116,7 +153,10 @@ export function autoKeyEnds(seg: Segmentation, opts: KeyEndsOptions = {}): KeyEn
   const win = Math.max(3, Math.round(0.05 * nb));
   const atRule = shoulder > 0 ? list.find((m) => Math.abs(m.k - shoulder) <= win) ?? null : null;
   let chosen: Marche | null = atRule;
-  if (best && (!atRule || best.score > atRule.score + 0.1)) {
+  // Un cran à face raide (crochet, marche du col) est gardé : la jonction tête / col, plus haute et mieux « tenue »,
+  // aurait toujours un meilleur score de marche et ramènerait la butée vers la tête. Sans face raide (la règle s'est
+  // arrêtée sur le flanc d'une dent), la meilleure marche « cran » peut la remplacer.
+  if (!steepCran && best && (!atRule || best.score > atRule.score + 0.1)) {
     chosen = best;
     shoulder = best.k;
     const headTop = Math.max(...Array.from(hi.subarray(Math.max(0, best.k - win), best.k)).filter(Number.isFinite));

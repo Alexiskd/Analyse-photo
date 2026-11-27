@@ -771,3 +771,16 @@ moins entraînée. `GET /api/learning/base` rend la taille de la base et le dét
 - **Marquage** : les miettes de 2 lettres lues sur le métal ne forment plus de fausse marque ni de fausse référence.
 - **Références** : l'enregistrement d'un profil de référence échouait (paramètres nuls typés « text ») ; types explicites.
 - **Rapport** : nombre de profils (1 / 2) et de creux de chaque scan, décision de l'outil double profil enregistrée.
+
+### Placement des outils (scans JPM, CES, Héraclès du 27 nov.)
+
+- **Cran de butée en deux passes** (`key-ends.ts`) : sur une clé à col (tête → col plus haut que la lame → marche) ou à
+  crochet de butée après un col, le col gonflait le « haut de lame » et la butée restait à la jonction tête / lame. Le
+  haut de lame est remesuré sur les 60 % côté pointe, puis la marche la plus proche de la pointe est retenue si sa face
+  est raide (≥ 15 % de la hauteur de lame en 1,5 % de longueur — le flanc d'une dent ne l'est pas). Un cran raide n'est
+  plus remplacé par la jonction tête / col. Recalibrage v6 : décalage global de la butée et perceptrons
+  « butee/decalage » / « cran/est-cran » remis à zéro (ils compensaient l'ancien placement).
+- **Dent la plus haute** et hauteur nominale : cherchées hors de la zone du cran (retombée de l'épaulement) et du biseau
+  de la pointe.
+- **Petites photos** (< 1 000 px de côté) agrandies 2,5 × dans le navigateur avant l'envoi : sur une lame de 30 px, les
+  creux de 1 à 3 px passaient sous les seuils. Seuil de proéminence des creux : 5 % de la hauteur de lame (6 % avant).

@@ -103,3 +103,46 @@ test('axe X collé : tangent au bas de la tête, même pour un axe incliné de q
   const tCorner = (corner[0] - o[0]) * n[0] + (corner[1] - o[1]) * n[1];
   assert.ok(Math.abs(tCorner) < 2.5, `coin de la tête à ${tCorner.toFixed(2)} px de l'axe`);
 });
+
+/**
+ * Clé horizontale (entailles en haut, y petit) : tête x ∈ [100, 420), lame jusqu'à x = 1300 entre y = 500 et y = 600.
+ * `col` : col plus haut que la lame entre la tête et x = 640 (marche raide en x = 640, cran de butée).
+ * `crochet` : col au niveau de la lame, puis crochet de butée de 40 px (x ∈ [600, 640), 35 px au-dessus de la lame).
+ */
+function shoulderKey(kind: 'col' | 'crochet') {
+  const [w, h] = [1500, 900];
+  const notch = (x: number) => (x > 700 && x < 1240 ? Math.max(0, 22 - Math.abs(((x - 700) % 90) - 45) * 0.9) : 0);
+  const tipCut = (x: number) => (x > 1260 ? (x - 1260) * 1.2 : 0);
+  const top = (x: number) => {
+    if (kind === 'col' && x < 640) return 500 - 30;
+    if (kind === 'crochet' && x >= 600 && x < 640) return 500 - 35;
+    return 500 + notch(x) + tipCut(x);
+  };
+  const inKey = (x: number, y: number) => (x >= 100 && x < 420 && y >= 330 && y < 700) || (x >= 420 && x < 1300 && y >= top(x) && y < 600);
+  const rgb = new Uint8Array(w * h * 3);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) rgb.fill(inKey(x, y) ? 95 : 210, (y * w + x) * 3, (y * w + x) * 3 + 3);
+  return { rgb, w, h };
+}
+
+for (const kind of ['col', 'crochet'] as const) {
+  test(`cran de butée : clé à ${kind} → butée sur la marche raide (x = 640), pas à la jonction tête / lame (x = 420)`, () => {
+    const { rgb, w, h } = shoulderKey(kind);
+    const res = autoKeyEnds(segment(maskOf(rgb, w, h), w, h));
+    assert.ok(res?.shoulderFound, 'épaulement non trouvé');
+    assert.ok(Math.abs(res.butee[0] - 640) < 12, `butée en x = ${res.butee[0]} (attendu ≈ 640)`);
+    assert.ok(Math.abs(res.tip[0] - 1300) < 6, `pointe en x = ${res.tip[0]}`);
+  });
+}
+
+test('cran de butée : le flanc en pente d’une dent plus haute que les autres n’est pas pris pour le cran', () => {
+  // Lame non taillée près de la tête (x < 860) puis coupes profondes : le plateau non taillé dépasse les dents du bout.
+  const [w, h] = [1500, 900];
+  const cut = (x: number) => (x >= 860 && x < 1240 ? Math.min(40, (x - 860) * 1) - Math.max(0, 14 - Math.abs(((x - 860) % 90) - 45) * 0.9) : 0);
+  const tipCut = (x: number) => (x > 1260 ? (x - 1260) * 1.2 : 0);
+  const inKey = (x: number, y: number) => (x >= 100 && x < 420 && y >= 330 && y < 700) || (x >= 420 && x < 1300 && y >= 500 + Math.max(0, cut(x)) + tipCut(x) && y < 600);
+  const rgb = new Uint8Array(w * h * 3);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) rgb.fill(inKey(x, y) ? 95 : 210, (y * w + x) * 3, (y * w + x) * 3 + 3);
+  const res = autoKeyEnds(segment(maskOf(rgb, w, h), w, h));
+  assert.ok(res?.shoulderFound);
+  assert.ok(Math.abs(res.butee[0] - 420) < 12, `butée en x = ${res.butee[0]} (attendu ≈ 420, la jonction tête / lame)`);
+});

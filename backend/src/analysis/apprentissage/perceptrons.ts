@@ -319,6 +319,14 @@ export class PerceptronBank {
     return n;
   }
 
+  /** Remise à zéro d'un perceptron (l'outil qu'il corrige a changé : ses anciennes corrections ne valent plus). */
+  reset(outil: string, nom: string, source = 'recalibrage') {
+    const d = this.def(outil, nom);
+    const s: PerceptronState = { poids: new Array(N[d.entree]).fill(0), biais: 0, updates: 0 };
+    this.state.set(key(d), s);
+    this.persist(d, s, source, null);
+  }
+
   /** Attend la fin des écritures (tests). */
   flush() {
     return this.saving;
