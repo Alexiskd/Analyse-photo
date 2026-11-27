@@ -13,7 +13,6 @@ import StraightenIcon from '@mui/icons-material/Straighten';
 import AssessmentIcon from '@mui/icons-material/Assessment';
 import * as api from './lib/api';
 import { alignFrameToDisplay, alongY, teethAndFlatGuides, bottomOnXAxis, buteeHeightPx, buteeMarker, dist, fitPlaced, originAt, parallelToY, placeOf, toHeadBottom, yDir } from './lib/geometry';
-import { buildSession, download } from './lib/files';
 import { type PreparedPhoto, preparePhoto } from './lib/photo';
 import { type QualitePhoto, SEUILS_DEFAUT, type SeuilsPhoto, assessPhoto } from './lib/quality';
 import { composeCutout } from './lib/cutout';
