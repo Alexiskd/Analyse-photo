@@ -251,6 +251,18 @@ export class LearningController {
     return learning.form(imageId, form);
   }
 
+  /** Résumé du dernier réentraînement du modèle sur les scans corrigés (perceptron par perceptron). */
+  @Get('reentrainement')
+  async reentrainement() {
+    return { reentrainement: await learning.reentrainement() };
+  }
+
+  /** Réadapte maintenant le modèle sur tous les scans corrigés par leur formulaire ; rend le résumé. */
+  @Post('reentrainer')
+  async reentrainer() {
+    return { reentrainement: await learning.reentrainer('reentrainement-manuel') };
+  }
+
   /**
    * Échelle estimée d'une clé sans échelle saisie : ?longueurPx (butée → pointe), largeurPx (côté plat → dent la plus
    * haute), cleType, nbProfils, photoW, photoH → mm/px estimé, cotes estimées, incertitude et nombre d'échelles saisies

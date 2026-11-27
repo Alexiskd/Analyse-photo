@@ -48,6 +48,18 @@ export function DepthsDialog({ onClose }: { onClose: () => void }) {
   const [all, setAll] = useState(true);
   const [counts, setCounts] = useState<api.BaseInfo | null>(null);
   const [open, setOpen] = useState<string | null>(null);
+  /** Réadaptation du modèle sur les scans corrigés : en cours, détail ouvert, erreur. */
+  const [retrain, setRetrain] = useState<{ busy?: boolean; detail?: boolean; error?: string }>({});
+  const reentrainer = () => {
+    setRetrain((p) => ({ ...p, busy: true, error: undefined }));
+    api
+      .reentrainer()
+      .then((r) => {
+        setCounts((c) => (c ? { ...c, reentrainement: r.reentrainement } : c));
+        setRetrain((p) => ({ ...p, busy: false, detail: true }));
+      })
+      .catch((e: Error) => setRetrain((p) => ({ ...p, busy: false, error: e.message })));
+  };
   const [details, setDetails] = useState<Record<string, api.ScanDetail | string>>({});
   /** Détail complet d'un scan (photo, placement, questionnaires), chargé à la première ouverture. */
   const toggle = (id: string) => {
@@ -79,6 +91,7 @@ export function DepthsDialog({ onClose }: { onClose: () => void }) {
   const nDouble = rows?.filter((r) => effectif(r).nbProfils === 2).length ?? 0;
   const nCorr = rows?.filter((r) => r.corrige).length ?? 0;
   const st = counts?.stockage;
+  const re = counts?.reentrainement;
 
   return (
     <Dialog open onClose={onClose} fullScreen={mobile} fullWidth maxWidth="md">
@@ -143,9 +156,77 @@ export function DepthsDialog({ onClose }: { onClose: () => void }) {
             {st && (
               <p className="m-0 mt-1.5">
                 {st.originaux} photo{st.originaux > 1 ? 's' : ''} complète{st.originaux > 1 ? 's' : ''} ({st.originauxMo} Mo, les {st.gardeOriginaux} derniers scans) · {st.apercus} aperçu
-                {st.apercus > 1 ? 's' : ''} compressé{st.apercus > 1 ? 's' : ''} ({st.apercusMo} Mo) · {st.sansImage} sans image. Les scans anciens sont allégés puis résumés
-                automatiquement ; les réglages du modèle ne sont jamais effacés.
+                {st.apercus > 1 ? 's' : ''} compressé{st.apercus > 1 ? 's' : ''} ({st.apercusMo} Mo) · {st.sansImage} sans image. Photo et données d'apprentissage gardées pour les{' '}
+                {st.gardeApercus} derniers scans
+                {st.scansRestants !== undefined && <> ; place estimée pour encore {st.scansRestants.toLocaleString('fr-FR')} scans</>}. Les scans anciens sont allégés puis
+                résumés automatiquement ; les réglages du modèle ne sont jamais effacés.
               </p>
+            )}
+          </div>
+        )}
+        {counts?.tailleMo !== undefined && (
+          <div className="mb-3 rounded-2xl bg-white p-3 text-xs text-slate-600 shadow-sm ring-1 ring-slate-200">
+            <div className="flex flex-wrap items-center gap-2">
+              <b className="text-slate-900">Modèle réadapté sur les scans corrigés</b>
+              {re && (
+                <span>
+                  {re.scans} scan{re.scans > 1 ? 's' : ''} · {re.exemples} exemples · {re.remplaces} perceptron{re.remplaces > 1 ? 's' : ''} amélioré{re.remplaces > 1 ? 's' : ''}
+                  {re.etendus > 0 && <> · {re.etendus} en modèle étendu</>}
+                </span>
+              )}
+              <span className="ml-auto flex gap-1.5">
+                {re && (
+                  <Button size="small" onClick={() => setRetrain((p) => ({ ...p, detail: !p.detail }))} sx={{ textTransform: 'none' }}>
+                    {retrain.detail ? 'Masquer' : 'Détail'}
+                  </Button>
+                )}
+                <Button size="small" variant="outlined" disabled={retrain.busy} onClick={reentrainer} sx={{ textTransform: 'none', borderRadius: 5 }}>
+                  {retrain.busy ? 'Réadaptation…' : 'Réadapter maintenant'}
+                </Button>
+              </span>
+            </div>
+            <p className="m-0 mt-1.5">
+              {re
+                ? `Dernière réadaptation le ${new Date(re.date).toLocaleString('fr-FR')}. `
+                : 'Pas encore de réadaptation enregistrée. '}
+              Chaque outil de reconnaissance est réentraîné sur tous les scans corrigés par leur formulaire ; il n'est remplacé que s'il se trompe moins sur des scans
+              qu'il n'a pas vus, et son modèle n'est agrandi que si cela le rend nettement plus juste. Refait automatiquement tous les 10 formulaires.
+            </p>
+            {retrain.error && <p className="m-0 mt-1.5 text-rose-700">Réadaptation impossible : {retrain.error}</p>}
+            {re && retrain.detail && (
+              <div className="mt-2 overflow-x-auto">
+                <table className="w-full border-collapse text-[11px]">
+                  <thead>
+                    <tr className="text-left text-slate-500">
+                      <th className="py-1 pr-2 font-medium">Outil</th>
+                      <th className="py-1 pr-2 font-medium">Exemples</th>
+                      <th className="py-1 pr-2 font-medium">Erreur avant</th>
+                      <th className="py-1 pr-2 font-medium">Erreur après</th>
+                      <th className="py-1 pr-2 font-medium">Décision</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {re.perceptrons.map((p) => (
+                      <tr key={p.cle} className="border-t border-slate-100" title={p.raison}>
+                        <td className="py-1 pr-2 font-mono text-slate-800">{p.cle}</td>
+                        <td className="py-1 pr-2">{p.exemples}</td>
+                        <td className="py-1 pr-2">{p.perteAvant.toFixed(3)}</td>
+                        <td className="py-1 pr-2">{p.perteApres.toFixed(3)}</td>
+                        <td className="py-1 pr-2">
+                          {p.decision === 'garde' ? (
+                            <span className="text-slate-500">gardé ({p.raison})</span>
+                          ) : (
+                            <span className={p.decision === 'etendu' ? 'font-semibold text-violet-800' : 'font-semibold text-emerald-800'}>
+                              {p.decision === 'etendu' ? 'remplacé, modèle étendu' : 'remplacé'}
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <p className="m-0 mt-1 text-[11px] text-slate-500">Erreur : perte logarithmique moyenne (0 = toujours juste, 0,69 = au hasard).</p>
+              </div>
             )}
           </div>
         )}

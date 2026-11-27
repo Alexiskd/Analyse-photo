@@ -11,6 +11,8 @@ import { SHADOW_OPTIONS, ShadowOptions } from '../detourage/shadow-cut';
 import { Descripteurs, perceptrons } from './perceptrons';
 import { typeFromStats, typeRule } from '../mesure/type-cle';
 import { PROFONDEUR_OUTILS } from '../mesure/sous-outils';
+import { capaciteStockage, paliersStockage } from './stockage';
+import { Verdict as VerdictModele, echantillonsClasse, reentrainerPerceptron } from './reentrainement';
 import { DonneesCorrigees, DonneesMesurees, corrigerDonnees, fusionnerReponses } from './correction';
 import { EchelleEstimee, EchelleQuery, EchelleSaisie, coteAttendue, estimerEchelle, plausible, zoomFeatures } from '../mesure/echelle-estimee';
 
@@ -80,6 +82,29 @@ export interface ScanForm {
   priorites?: string[];
   commentaire?: string;
 }
+
+/** Résumé d'un réentraînement du modèle sur les scans corrigés. */
+export interface Reentrainement {
+  version: number;
+  date: string;
+  /** Scans corrigés utilisés (avec leurs descripteurs) et exemples tirés de leurs réponses. */
+  scans: number;
+  exemples: number;
+  /** Perceptrons remplacés par leur version réentraînée, et perceptrons en modèle étendu. */
+  remplaces: number;
+  etendus: number;
+  dureeMs: number;
+  perceptrons: Array<{ cle: string; exemples: number; decision: 'garde' | 'simple' | 'etendu'; perteAvant: number; perteApres: number; taille: 'simple' | 'etendu'; raison: string }>;
+}
+/** Version du réentraînement : une version plus récente le rejoue une fois au démarrage. */
+const REENTRAINEMENT_VERSION = 1;
+/** Réentraînement automatique tous les N questionnaires. */
+const REENTRAINEMENT_TOUS_LES = 10;
+/**
+ * Outils refaits : les scans d'avant cette date ont été jugés avec l'ancien outil et ne sont pas repris au réentraînement
+ * (cran de butée en deux passes, 27 nov. 2026).
+ */
+const OUTIL_REFAIT: Record<string, string> = { 'butee/fiabilite': '2026-11-27T12:50:00.000Z', 'cran/est-cran': '2026-11-27T12:50:00.000Z' };
 
 /** Version du calibrage (stockée en [3] des réglages) : un calibrage plus récent est rejoué au démarrage. */
 export const CALIBRATION_VERSION = 6;
@@ -290,14 +315,16 @@ const MAX_DB_BYTES = Math.max(50, Number(process.env.CLESERVIA_MAX_MB) || 750) *
 const PURGE_FRACTION = 0.1;
 /**
  * Stockage par paliers (scans sans limite, réglages jamais touchés) :
- * 1. les KEEP_ORIGINALS scans les plus récents gardent la photo complète (WebP), rechargeable telle quelle ;
- * 2. les suivants, jusqu'à KEEP_PREVIEWS, ne gardent qu'un aperçu compressé (WebP 900 px, ≈ 25 Ko), encore rechargeable ;
- * 3. au-delà : plus d'image ni de descripteurs, seulement la vignette et les mesures (≈ 3 Ko par scan) ;
+ * 1. les KEEP_ORIGINALS scans les plus récents (3 000 pour 750 Mo) gardent la photo complète (WebP), rechargeable telle quelle ;
+ * 2. les suivants, jusqu'à KEEP_PREVIEWS (10 000 pour 750 Mo), ne gardent qu'un aperçu compressé (WebP 900 px, ≈ 25 Ko), encore rechargeable ;
+ * 3. au-delà : plus d'image ni de descripteurs, seulement la vignette et les mesures (≈ 10 Ko par scan) ;
  * 4. si la base dépasse quand même MAX_DB_BYTES : les lignes les plus anciennes sont résumées par jour dans
  *    « cumul_jours » (jamais purgée) puis effacées.
  */
-const KEEP_ORIGINALS = Math.max(5, Number(process.env.CLESERVIA_ORIGINAUX) || 150);
-const KEEP_PREVIEWS = Math.max(KEEP_ORIGINALS, Number(process.env.CLESERVIA_APERCUS) || 3000);
+/** Paliers dimensionnés sur la taille maximale de la base (stockage.ts) ; variables d'environnement prioritaires. */
+const PALIERS = paliersStockage(MAX_DB_BYTES / 1048576);
+const KEEP_ORIGINALS = Math.max(5, Number(process.env.CLESERVIA_ORIGINAUX) || PALIERS.originaux);
+const KEEP_PREVIEWS = Math.max(KEEP_ORIGINALS, Number(process.env.CLESERVIA_APERCUS) || PALIERS.apercus);
 /** Historique des poids : dernières lignes gardées par modèle ; au-delà, une seule ligne par jour. */
 const KEEP_HISTORY = 100;
 const PREVIEW_EDGE = 900;
@@ -407,7 +434,9 @@ class LearningStore {
       // Entretien du stockage après le chargement complet (schémas de cleservia et des perceptrons en place).
       .then(() => void this.prune())
       // Scans déjà questionnés sans données corrigées : repris en arrière-plan (le chargement n'attend pas).
-      .then(() => void this.reprendreCorrections());
+      .then(() => void this.reprendreCorrections())
+      // Modèle réadapté sur les scans corrigés (une fois par version, puis tous les 10 questionnaires).
+      .then(() => void this.reprendreReentrainement());
     return this.loading;
   }
 
@@ -566,43 +595,21 @@ class LearningStore {
     if (!d) return [];
     const out: string[] = [];
     const t = (outil: string, nom: string, x: number[] | undefined, y: number) => x && out.push(perceptrons.train(outil, nom, x, y, 'questionnaire', id));
-    const { photo, cle } = d;
-    if (r.ombre === 'ombre' || r.detourage === 'fond') t('detourage', 'ombre-restee', photo, 1);
-    if (r.ombre === 'rogne' || r.detourage === 'rogne') t('detourage', 'cle-rognee', photo, 1);
-    if (r.ombre === 'ok' || r.ombre === 'sans' || r.detourage === 'ok') {
-      t('detourage', 'ombre-restee', photo, 0);
-      t('detourage', 'cle-rognee', photo, 0);
-    }
-    if (r.butee) {
-      t('butee', 'fiabilite', cle, r.butee === 'ok' ? 1 : 0);
-      // Outil « à cran » : la marche retenue était-elle bien le cran de butée (et pas une dent) ?
-      t('cran', 'est-cran', d.marche, r.butee === 'ok' ? 1 : 0);
-      // Dix sous-outils du cran : la marche retenue, vue par ses dix notes, était-elle le bon cran ?
-      t('cran', 'sous-outils', d.cran10, r.butee === 'ok' ? 1 : 0);
-      if (cle && r.butee !== 'ok') t('butee', 'decalage', cle, perceptrons.predict('butee', 'decalage', cle) + (r.butee === 'trop-tete' ? 1 : -1) * BUTEE_STEP * m(r.buteeEcart));
-    }
-    if (r.pointe) {
-      // Outil 5 : entrées = forme du bout (effilement, largeur, symétrie, netteté du bord…), pas le descripteur clé.
-      t('pointe', 'fiabilite', d.bout, r.pointe === 'ok' ? 1 : 0);
-      // Pointe trop courte → glissée au-delà (+), trop longue → ramenée (−).
-      if (d.bout && (r.pointe === 'courte' || r.pointe === 'longue'))
-        t('pointe', 'decalage', d.bout, perceptrons.predict('pointe', 'decalage', d.bout ?? []) + (r.pointe === 'courte' ? 1 : -1) * POINTE_STEP * m(r.pointeEcart));
-    }
+    const { cle } = d;
+    // Perceptrons de reconnaissance (cible oui / non) : mêmes exemples que le réentraînement (reentrainement.ts).
+    for (const e of echantillonsClasse(d, r)) t(e.outil, e.nom, e.x, e.y);
+    // Perceptrons de réglage : un pas vers « un peu plus » ou « un peu moins ».
+    if (cle && r.butee && r.butee !== 'ok') t('butee', 'decalage', cle, perceptrons.predict('butee', 'decalage', cle) + (r.butee === 'trop-tete' ? 1 : -1) * BUTEE_STEP * m(r.buteeEcart));
+    // Pointe trop courte → glissée au-delà (+), trop longue → ramenée (−).
+    if (d.bout && (r.pointe === 'courte' || r.pointe === 'longue'))
+      t('pointe', 'decalage', d.bout, perceptrons.predict('pointe', 'decalage', d.bout ?? []) + (r.pointe === 'courte' ? 1 : -1) * POINTE_STEP * m(r.pointeEcart));
     const real = r.creuxReel, det = r.creuxDetectes;
     if (d.lame && typeof real === 'number' && typeof det === 'number' && real >= 0 && det >= 0) {
       const ratio = real > 0 && det > 0 ? det / real : det > real ? 1.5 : real > det ? 0.5 : 1;
       t('creux', 'sensibilite', d.lame, perceptrons.predict('creux', 'sensibilite', d.lame) + CREUX_EXPONENT * Math.log(ratio));
     }
-    // Lot 10 : chaque creux trouvé juge son perceptron. Trop de creux → les (détectés − réels) plus faibles scores sont
-    // faux (0), les autres vrais (1) ; sinon tous vrais, sauf réponse « certains faux » (le plus faible à 0).
-    const liste = d.creuxListe ?? [];
-    if (liste.length && (typeof real === 'number' || r.reperes)) {
-      const order = liste.map((v, i) => ({ i, score: v[v.length - 1] })).sort((a, b) => a.score - b.score);
-      const extra = typeof real === 'number' ? Math.max(0, liste.length - real) : r.reperes === 'faux' || r.reperes === 'trop' ? 1 : 0;
-      const wrong = new Set(order.slice(0, extra).map((o) => o.i));
-      liste.forEach((v, i) => t('creux', 'fiabilite', v.slice(0, -1), wrong.has(i) ? 0 : 1));
-    }
     // Lot 11 : repères décalés vers la tête → fond glissé vers la pointe (+), et inversement ; chaque creux apprend.
+    const liste = d.creuxListe ?? [];
     if (liste.length && (r.positionCreux === 'vers-tete' || r.positionCreux === 'vers-pointe')) {
       const sign = r.positionCreux === 'vers-tete' ? 1 : -1;
       for (const v of liste) {
@@ -610,12 +617,6 @@ class LearningStore {
         t('reperes', 'position', x, perceptrons.predict('reperes', 'position', x) + sign * 0.1);
       }
     }
-    if (r.reperes) {
-      t('reperes', 'accroche', cle, r.reperes === 'faux' || r.positionCreux === 'vers-tete' || r.positionCreux === 'vers-pointe' ? 0 : 1);
-    }
-    if ((r.cleTypeReel === 'taillee' || r.cleTypeReel === 'ebauche') && d.type) t('type', 'taillee', d.type, r.cleTypeReel === 'taillee' ? 1 : 0);
-    // Outil « double profil » : réponse « Clé à double profil ? » → perceptron « double/presence » (bas de la lame).
-    if (r.doubleProfil && d.double) t('double', 'presence', d.double, r.doubleProfil === 'oui' ? 1 : 0);
     // Profondeur réelle des creux : chaque creux mesuré entraîne les 13 perceptrons « profondeur/<outil> » (modèle
     // additif en log) vers ln(réelle ÷ mesurée) ; l'écart restant est réparti entre les outils.
     const po = d.po;
@@ -636,30 +637,13 @@ class LearningStore {
     if (r.orientation) {
       // Horizontalité (dos de la lame) : pointe trop haute → rotation horaire (+), trop basse → antihoraire (−).
       const tilt = r.orientation === 'pointe-haute' ? 1 : r.orientation === 'pointe-basse' ? -1 : 0;
-      t('alignement', 'fiabilite', cle, tilt ? 0 : 1);
-      // Outil « horizontale » : le dos était la bonne référence si la clé est jugée horizontale avec lui, ou penchée sans lui.
-      if (r.orientation === 'ok' || tilt) t('horizontale', 'dos-fiable', d.horiz10, (r.orientation === 'ok') === (d.horizSource !== 'consensus') ? 1 : 0);
       if (cle && tilt) t('alignement', 'correction', cle, perceptrons.predict('alignement', 'correction', cle) + tilt * ALIGN_STEP * m(r.orientationEcart));
-      // Cible = correction réellement nécessaire : correction appliquée XOR erreur signalée.
-      t('orientation', 'miroir', cle, !!r.miroirApplique !== (r.orientation === 'miroir') ? 1 : 0);
-      t('orientation', 'retournee', cle, !!r.retourneeApplique !== (r.orientation === 'retournee') ? 1 : 0);
     }
-    if (r.axe) {
-      // Outil 6 : entrées = droite du dos de la lame et bas de la tête.
-      t('axe', 'fiabilite', d.dos, r.axe === 'ok' ? 1 : 0);
-      if (d.dos && r.axe !== 'ok') t('axe', 'decalage', d.dos, perceptrons.predict('axe', 'decalage', d.dos) + (r.axe === 'trop-bas' ? 1 : -1) * AXE_STEP * m(r.axeEcart));
-    }
-    if (r.echelle) {
-      t('echelle', 'fiabilite', cle, r.echelle === 'ok' ? 1 : 0);
+    if (d.dos && r.axe && r.axe !== 'ok') t('axe', 'decalage', d.dos, perceptrons.predict('axe', 'decalage', d.dos) + (r.axe === 'trop-bas' ? 1 : -1) * AXE_STEP * m(r.axeEcart));
+    if (cle && r.echelle && r.echelle !== 'ok') {
       // Écart signalé (≈ 1 %, 3 %, 5 % et plus) → pas en log du facteur.
       const step = r.echelleEcart ? Math.log(1 + Number(r.echelleEcart) / 100) : ECHELLE_STEP;
-      if (cle && r.echelle !== 'ok') t('echelle', 'correction', cle, perceptrons.predict('echelle', 'correction', cle) + (r.echelle === 'trop-petite' ? step : -step));
-    }
-    if (r.nettete) t('photo', 'nettete', photo, r.nettete === 'nette' ? 1 : r.nettete === 'legere' ? 0.4 : 0);
-    if (r.eclairage) t('photo', 'eclairage', photo, r.eclairage === 'bon' ? 1 : 0);
-    if (r.qualite && !r.nettete && !r.eclairage) {
-      t('photo', 'nettete', photo, r.qualite === 'floue' ? 0 : 1);
-      t('photo', 'eclairage', photo, r.qualite === 'sombre' || r.qualite === 'reflets' ? 0 : 1);
+      t('echelle', 'correction', cle, perceptrons.predict('echelle', 'correction', cle) + (r.echelle === 'trop-petite' ? step : -step));
     }
     return out;
   }
@@ -737,8 +721,112 @@ class LearningStore {
       console.warn(`[cleservia] données corrigées non enregistrées : ${e.message}`);
       return null;
     });
+    // Tous les 10 questionnaires : modèle réadapté sur l'ensemble des scans corrigés, en arrière-plan.
+    if (++this.depuisReentrainement >= REENTRAINEMENT_TOUS_LES) void this.reentrainer('reentrainement-auto').catch(() => null);
     if (corrige) effets.push(corrige.corrections.length ? `données corrigées enregistrées — ${corrige.corrections.join(' ; ')}` : 'données du scan confirmées par le formulaire (aucune valeur à corriger)');
     return { effets, corrige, ...this.info() };
+  }
+
+  /** Dernier réentraînement (résumé) et questionnaires reçus depuis. */
+  private dernierReentrainement: Reentrainement | null = null;
+  private depuisReentrainement = 0;
+  private reentrainementEnCours: Promise<Reentrainement | null> | null = null;
+
+  /** Résumé du dernier réentraînement du modèle (null : jamais fait). */
+  async reentrainement(): Promise<Reentrainement | null> {
+    await this.load();
+    return this.dernierReentrainement;
+  }
+
+  /**
+   * Réadapte le modèle sur tous les scans corrigés par leur formulaire : chaque perceptron de reconnaissance est
+   * réentraîné sur l'ensemble des exemples (réponses fusionnées par scan + descripteurs enregistrés au scan) et ne
+   * remplace celui en service que s'il fait mieux en validation croisée ; sa taille n'augmente (modèle étendu) que si
+   * cela calibre nettement mieux. Les anciens poids restent dans l'historique des pondérations. Un seul
+   * réentraînement à la fois.
+   */
+  reentrainer(source = 'reentrainement'): Promise<Reentrainement | null> {
+    this.reentrainementEnCours ??= this.doReentrainer(source).finally(() => (this.reentrainementEnCours = null));
+    return this.reentrainementEnCours;
+  }
+
+  private async doReentrainer(source: string): Promise<Reentrainement | null> {
+    await this.load();
+    if (!this.pg) return null;
+    const t0 = Date.now();
+    const { rows } = await this.pg.query(
+      `SELECT f.photo_id, f.reponses, p.created_at AS scan_at, p.descripteurs
+         FROM scan_feedback f JOIN photos p ON p.id = f.photo_id
+        WHERE p.descripteurs IS NOT NULL ORDER BY f.created_at`,
+    );
+    // Un exemple par scan : réponses fusionnées (la plus récente à chaque question), daté du scan (ses descripteurs).
+    const scans = new Map<string, { d: Descripteurs; r: ScanForm[]; date: string }>();
+    for (const row of rows) {
+      const d = row.descripteurs as Descripteurs | null;
+      if (!d?.photo) continue;
+      const cur = scans.get(String(row.photo_id)) ?? { d, r: [], date: '' };
+      cur.r.push((row.reponses as ScanForm) ?? {});
+      cur.date = new Date(row.scan_at as string).toISOString();
+      scans.set(String(row.photo_id), cur);
+    }
+    const parCle = new Map<string, Array<{ x: number[]; y: number }>>();
+    for (const s of scans.values())
+      for (const e of echantillonsClasse(s.d, fusionnerReponses(s.r))) {
+        const k = `${e.outil}/${e.nom}`;
+        // Outil refait depuis : ses anciens avis jugeaient l'ancien outil, ils ne sont pas repris.
+        if (OUTIL_REFAIT[k] && s.date < OUTIL_REFAIT[k]) continue;
+        parCle.set(k, [...(parCle.get(k) ?? []), { x: e.x, y: e.y }]);
+      }
+    const lignes: Reentrainement['perceptrons'] = [];
+    for (const [k, ex] of parCle) {
+      const [outil, nom] = k.split('/');
+      let v: VerdictModele;
+      try {
+        if (perceptrons.def(outil, nom).role !== 'classe') continue;
+        // 600 exemples les plus récents au plus (calcul borné).
+        v = reentrainerPerceptron(ex.slice(-600), perceptrons.nombreEntrees(outil, nom), perceptrons.etat(outil, nom));
+      } catch {
+        continue;
+      }
+      if (v.modele) perceptrons.remplacer(outil, nom, v.modele.poids, v.modele.biais, source);
+      lignes.push({ cle: k, exemples: v.exemples, decision: v.decision, perteAvant: v.perteAvant, perteApres: v.perteApres, taille: perceptrons.taille(outil, nom), raison: v.raison });
+      // Rend la main entre deux perceptrons : le serveur continue de répondre.
+      await new Promise((r) => setImmediate(r));
+    }
+    const res: Reentrainement = {
+      version: REENTRAINEMENT_VERSION,
+      date: new Date().toISOString(),
+      scans: scans.size,
+      exemples: [...parCle.values()].reduce((s, v) => s + v.length, 0),
+      remplaces: lignes.filter((l) => l.decision !== 'garde').length,
+      etendus: lignes.filter((l) => l.taille === 'etendu').length,
+      dureeMs: Date.now() - t0,
+      perceptrons: lignes.sort((a, b) => a.cle.localeCompare(b.cle)),
+    };
+    this.dernierReentrainement = res;
+    this.depuisReentrainement = 0;
+    await this.pg
+      .query(
+        `INSERT INTO shadow_model (name, weights, updates, updated_at) VALUES ('reentrainement', $1::jsonb, 1, now())
+         ON CONFLICT (name) DO UPDATE SET weights = $1::jsonb, updates = shadow_model.updates + 1, updated_at = now()`,
+        [JSON.stringify(res)],
+      )
+      .catch((e: Error) => console.warn(`[cleservia] résumé du réentraînement non enregistré : ${e.message}`));
+    console.log(`[cleservia] modèle réadapté sur ${res.scans} scans corrigés (${res.exemples} exemples) : ${res.remplaces} perceptrons remplacés sur ${lignes.length}, ${res.etendus} en modèle étendu, ${res.dureeMs} ms.`);
+    return res;
+  }
+
+  /** Au démarrage : résumé du dernier réentraînement relu ; aucun (ou d'une version plus ancienne) → réentraînement. */
+  private async reprendreReentrainement() {
+    if (!this.pg) return;
+    try {
+      const { rows } = await this.pg.query(`SELECT weights FROM shadow_model WHERE name = 'reentrainement'`);
+      const r = rows[0]?.weights as Reentrainement | undefined;
+      if (r?.version === REENTRAINEMENT_VERSION) this.dernierReentrainement = r;
+      else await this.reentrainer('reentrainement-initial');
+    } catch (e) {
+      console.warn(`[cleservia] réentraînement du modèle impossible : ${(e as Error).message}`);
+    }
   }
 
   /**
@@ -1021,7 +1109,10 @@ class LearningStore {
         originauxMo: mo(r.o), apercusMo: mo(r.i), gardeOriginaux: KEEP_ORIGINALS, gardeApercus: KEEP_PREVIEWS,
         archives: Number(ar.rows[0].scans), questionnairesArchives: Number(ar.rows[0].q),
         scansTotal: counts.photos + Number(ar.rows[0].scans),
+        // Capacité estimée avant que les scans les plus anciens ne soient résumés.
+        ...capaciteStockage(Math.round(MAX_DB_BYTES / 1048576), KEEP_ORIGINALS, KEEP_PREVIEWS, counts.photos),
       },
+      reentrainement: this.dernierReentrainement,
     };
   }
 

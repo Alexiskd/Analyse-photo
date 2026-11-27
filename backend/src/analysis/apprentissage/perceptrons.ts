@@ -137,6 +137,25 @@ export interface Descripteurs {
 }
 
 const sigmoid = (z: number) => 1 / (1 + Math.exp(-z));
+
+/**
+ * Modèle « étendu » d'un perceptron : en plus de ses n entrées, leurs carrés et leurs produits deux à deux
+ * (n + n(n + 1) / 2 poids). Il peut apprendre qu'une entrée ne compte que lorsqu'une autre est forte, ce qu'un
+ * perceptron simple ne peut pas. Adopté seulement quand le réentraînement montre qu'il calibre mieux (reentrainement.ts).
+ */
+export const tailleEtendue = (n: number) => n + (n * (n + 1)) / 2;
+/** Noms des entrées d'un modèle étendu, dans l'ordre de `etendre` : entrées, puis carrés et produits deux à deux. */
+export function etiquettesEtendues(labels: string[]): string[] {
+  const out = [...labels];
+  for (let i = 0; i < labels.length; i++) for (let j = i; j < labels.length; j++) out.push(i === j ? `${labels[i]}²` : `${labels[i]} × ${labels[j]}`);
+  return out;
+}
+export function etendre(x: number[], n: number): number[] {
+  const v = Array.from({ length: n }, (_, i) => (Number.isFinite(x[i]) ? x[i] : 0));
+  const out = [...v];
+  for (let i = 0; i < n; i++) for (let j = i; j < n; j++) out.push(v[i] * v[j]);
+  return out;
+}
 const r4 = (v: number) => Math.round(v * 10000) / 10000;
 const key = (d: Pick<PerceptronDef, 'outil' | 'nom'>) => `${d.outil}/${d.nom}`;
 
@@ -186,8 +205,12 @@ export class PerceptronBank {
 
   private restore(k: string, s: PerceptronState) {
     const cur = this.state.get(k);
-    if (!cur || !Array.isArray(s.poids)) return;
-    const poids = cur.poids.map((_, i) => (Number.isFinite(Number(s.poids[i])) ? Number(s.poids[i]) : 0));
+    const d = OUTILS.find((x) => key(x) === k);
+    if (!cur || !d || !Array.isArray(s.poids)) return;
+    // Taille gardée : simple (n poids) ou étendue (n + carrés et produits) si la sauvegarde est un modèle étendu.
+    const n = N[d.entree];
+    const len = s.poids.length === tailleEtendue(n) ? tailleEtendue(n) : n;
+    const poids = Array.from({ length: len }, (_, i) => (Number.isFinite(Number(s.poids[i])) ? Number(s.poids[i]) : 0));
     this.state.set(k, { poids, biais: Number.isFinite(s.biais) ? s.biais : 0, updates: Number.isFinite(s.updates) ? s.updates : 0 });
   }
 
@@ -197,10 +220,48 @@ export class PerceptronBank {
     return d;
   }
 
+  /** Entrées vues par le perceptron : telles quelles (modèle simple) ou avec carrés et produits (modèle étendu). */
+  private entrees(d: PerceptronDef, x: number[]): number[] {
+    const n = N[d.entree];
+    return this.state.get(key(d))!.poids.length > n ? etendre(x, n) : x;
+  }
+
   /** Activation brute (w·x + b) ; entrée de la mauvaise taille → complétée de zéros. */
   private z(d: PerceptronDef, x: number[]) {
     const s = this.state.get(key(d))!;
-    return s.poids.reduce((acc, w, i) => acc + w * (Number.isFinite(x[i]) ? x[i] : 0), s.biais);
+    const xs = this.entrees(d, x);
+    return s.poids.reduce((acc, w, i) => acc + w * (Number.isFinite(xs[i]) ? xs[i] : 0), s.biais);
+  }
+
+  /** Taille du modèle d'un perceptron. */
+  taille(outil: string, nom: string): 'simple' | 'etendu' {
+    const d = this.def(outil, nom);
+    return this.state.get(key(d))!.poids.length > N[d.entree] ? 'etendu' : 'simple';
+  }
+
+  /** Nombre d'entrées d'un perceptron (modèle simple). */
+  nombreEntrees(outil: string, nom: string): number {
+    return N[this.def(outil, nom).entree];
+  }
+
+  /** Poids et biais courants (copie). */
+  etat(outil: string, nom: string): PerceptronState {
+    const s = this.state.get(key(this.def(outil, nom)))!;
+    return { poids: [...s.poids], biais: s.biais, updates: s.updates };
+  }
+
+  /**
+   * Remplace les poids d'un perceptron par ceux d'un réentraînement (taille simple ou étendue) ; l'ancien état reste
+   * dans l'historique des pondérations.
+   */
+  remplacer(outil: string, nom: string, poids: number[], biais: number, source = 'reentrainement') {
+    const d = this.def(outil, nom);
+    const n = N[d.entree];
+    if (poids.length !== n && poids.length !== tailleEtendue(n)) throw new Error(`taille de modèle inattendue pour ${key(d)} : ${poids.length}`);
+    const cur = this.state.get(key(d))!;
+    const s: PerceptronState = { poids: poids.map((w) => (Number.isFinite(w) ? r4(w) : 0)), biais: Number.isFinite(biais) ? r4(biais) : 0, updates: cur.updates + 1 };
+    this.state.set(key(d), s);
+    this.persist(d, s, source, null);
   }
 
   /** Sortie du perceptron : probabilité (classe) ou valeur bornée (régression). */
@@ -223,7 +284,8 @@ export class PerceptronBank {
     // Classe : cible 0 → 1 (les réponses nuancées, ex. « légèrement floue », donnent une cible intermédiaire).
     const t = d.role === 'regression' ? Math.max(d.min ?? -Infinity, Math.min(d.max ?? Infinity, target)) : Math.max(0, Math.min(1, target));
     const err = t - before;
-    const xs = s.poids.map((_, i) => (Number.isFinite(x[i]) ? x[i] : 0));
+    const xe = this.entrees(d, x);
+    const xs = s.poids.map((_, i) => (Number.isFinite(xe[i]) ? xe[i] : 0));
     const norm = 1 + xs.reduce((a, v) => a + v * v, 0);
     // Pas normalisé (NLMS) : stable quelle que soit l'échelle des entrées.
     const step = (d.lr * err) / norm;
@@ -275,10 +337,12 @@ export class PerceptronBank {
         nom: p.nom,
         role: p.role,
         description: p.description,
-        entrees: LABELS[p.entree],
+        entrees: s.poids.length > N[p.entree] ? etiquettesEtendues(LABELS[p.entree]) : LABELS[p.entree],
         poids: s.poids,
         biais: s.biais,
         updates: s.updates,
+        // Taille du modèle : simple (un poids par entrée) ou étendu (carrés et produits des entrées en plus).
+        taille: s.poids.length > N[p.entree] ? ('etendu' as const) : ('simple' as const),
         sortie: x ? r4(this.predict(p.outil, p.nom, x)) : null,
       };
     });

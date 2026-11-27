@@ -252,6 +252,8 @@ export interface PerceptronInfo {
   biais: number;
   updates: number;
   sortie: number | null;
+  /** Taille du modèle : simple (un poids par entrée) ou étendu (carrés et produits des entrées en plus). */
+  taille?: 'simple' | 'etendu';
 }
 export const modelStats = () => request<ModelStats>('/api/learning/stats');
 
@@ -313,9 +315,24 @@ export interface BaseInfo {
   stockage?: {
     originaux: number; apercus: number; sansImage: number; originauxMo: number; apercusMo: number;
     gardeOriginaux: number; gardeApercus: number; archives: number; questionnairesArchives: number; scansTotal: number;
+    /** Capacité estimée : scans enregistrables en tout, et encore enregistrables, avant que les plus anciens ne soient résumés. */
+    scansMax?: number; scansRestants?: number;
   };
+  reentrainement?: Reentrainement | null;
 }
 export const baseCounts = () => request<BaseInfo>('/api/learning/base');
+/** Modèle réadapté sur les scans corrigés par leur formulaire : résumé, perceptron par perceptron. */
+export interface Reentrainement {
+  date: string;
+  scans: number;
+  exemples: number;
+  remplaces: number;
+  etendus: number;
+  dureeMs: number;
+  perceptrons: Array<{ cle: string; exemples: number; decision: 'garde' | 'simple' | 'etendu'; perteAvant: number; perteApres: number; taille: 'simple' | 'etendu'; raison: string }>;
+}
+/** Réadapte maintenant le modèle sur tous les scans corrigés (peut prendre quelques secondes). */
+export const reentrainer = () => request<{ reentrainement: Reentrainement | null }>('/api/learning/reentrainer', { method: 'POST' });
 
 /** Marque et référence gravées sur la clé (OCR local comparé au petit JSON des marques et références). */
 export interface Marquage {
