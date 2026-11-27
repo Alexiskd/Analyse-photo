@@ -561,6 +561,32 @@ export class ImageStoreService {
   }
 
   /**
+   * Outil de l'app pour reconnaître l'ébauche par son contour : références de cleservia les plus ressemblantes (signature
+   * de forme, proportions de la lame, cran de butée, bout), avec l'axe X et la largeur de lame qui ont servi. null si la
+   * clé n'est pas placée.
+   */
+  async contourMatch(id: string) {
+    const image = this.get(id);
+    const axe = this.axeOf(id);
+    const f = keyFrame(this.segmentation(id));
+    if (!axe || !f) return null;
+    const W = bladeWidthPx(this.segmentation(id), f.componentId, axe.origin, axe.u, axe.n, axe.lengthPx);
+    const e = image.ends?.res;
+    const m = await references.match({
+      signature: this.signatureOf(id),
+      ratio: Number.isFinite(W) && axe.lengthPx > 0 ? W / axe.lengthPx : null,
+      profil: null,
+      cleType: null,
+      longueurMm: null,
+      largeurMm: null,
+      creux: null,
+      cran: e?.cran?.features ?? null,
+      bout: e?.bout ?? null,
+    });
+    return { ...m, axe, W };
+  }
+
+  /**
    * Lot 8 — échelle en mm calculée avec le placement : référence reconnue (signature, proportions, cran, bout), puis
    * deux cotes (butée → pointe sur l'axe X, plat → dent perpendiculairement à la lame) ; écart X / Y signalé ;
    * facteur appris de la référence × perceptron « echelle/correction ». null si aucune référence n'est reconnue.
@@ -569,24 +595,11 @@ export class ImageStoreService {
     const image = this.get(id);
     if (image.echelle?.version === image.version) return image.echelle.e;
     const version = image.version;
-    const axe = this.axeOf(id);
-    const f = keyFrame(this.segmentation(id));
+    const c = await this.contourMatch(id);
     let out: (Echelle & { score: number }) | null = null;
-    if (axe && f) {
-      const W = bladeWidthPx(this.segmentation(id), f.componentId, axe.origin, axe.u, axe.n, axe.lengthPx);
-      const e = image.ends?.res;
-      const m = await references.match({
-        signature: this.signatureOf(id),
-        ratio: Number.isFinite(W) && axe.lengthPx > 0 ? W / axe.lengthPx : null,
-        profil: null,
-        cleType: null,
-        longueurMm: null,
-        largeurMm: null,
-        creux: null,
-        cran: e?.cran?.features ?? null,
-        bout: e?.bout ?? null,
-      });
-      const r = m.recognized;
+    if (c) {
+      const { axe, W } = c;
+      const r = c.recognized;
       if (r && (r.longueurMm || r.largeurMm)) {
         const cle = this.descriptors(id).cle;
         const corr = cle && perceptrons.updates('echelle', 'correction') ? perceptrons.predict('echelle', 'correction', cle) : 0;

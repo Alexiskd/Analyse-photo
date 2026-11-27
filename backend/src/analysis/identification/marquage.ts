@@ -7,6 +7,7 @@
 import { EQUIVALENCES, Equivalence, MARQUES, Marque } from './marques-references';
 import { CATALOGUE_EBAUCHES } from '../references/ebauches-catalogue';
 import { classify, normalize } from './ocr-text';
+import type { Essai } from './service-externe';
 
 export interface MotLu {
   text: string;
@@ -30,6 +31,18 @@ export interface MarquageResult {
   /** Confiance globale 0 → 1. */
   confiance: number;
   message: string;
+  /** Source qui a reconnu la marque et la référence : Google Cloud Vision, Claude, ou l'outil de l'app. */
+  moteur?: Essai['source'];
+  /** contour : reconnue par la forme de l'ébauche ; texte : lue sur le marquage gravé (dernier recours de l'outil de l'app). */
+  methode?: 'contour' | 'texte';
+  /** Essais faits dans l'ordre (Google, Claude, outil de l'app) et ce que chacun a donné. */
+  essais?: Essai[];
+  /** Un service externe n'a pas pu servir (limite du mois, clé refusée, panne) : raison lisible. */
+  avertissement?: string;
+  /** Lien direct de la console (Google Cloud ou Claude) qui règle l'avertissement. */
+  lien?: string;
+  /** Une limite mensuelle est atteinte : la source suivante a pris le relais. */
+  limiteAtteinte?: boolean;
 }
 
 /** Distance d'édition (Levenshtein). */
@@ -193,4 +206,29 @@ export function reconnaitreMarquage(mots: MotLu[]): MarquageResult {
       ? `Marquage lu (${lus.slice(0, 4).join(' ')}) mais ni marque ni référence connue.`
       : 'Aucun marquage lisible sur la clé.';
   return { marque, fabricant, reference: ref, serrure, equivalents: refEq?.refs ?? null, lus, confiance, message };
+}
+
+/** Marque connue portant exactement ce nom (ou un de ses alias) ; null sinon. Sert aux sources qui nomment la marque. */
+export function marqueConnue(text: string): Marque | null {
+  const b = marquePour({ text: normalize(text), confidence: 100, parts: 1 });
+  return b && b.score === 1 ? b.m : null;
+}
+
+/** Référence connue (équivalences ou catalogue) écrite ainsi, aux confusions lettre / chiffre près ; null sinon. */
+export function referenceConnue(text: string): string | null {
+  const r = referencePour({ text: normalize(text), confidence: 100, parts: 1 });
+  return r && r.score >= 0.9 ? r.r.texte : null;
+}
+
+/**
+ * Résultat à partir d'une marque et d'une référence déjà identifiées (par le contour : Google, Claude, base de l'app) :
+ * mêmes champs que la lecture du marquage (fabricant, serrure, équivalences). Une marque ou une référence absente des
+ * données connues est gardée telle qu'elle a été donnée.
+ */
+export function identifie(marque: string | null, reference: string | null, confiance: number, message: string, lus: string[] = []): MarquageResult {
+  const r = reconnaitreMarquage([marque, reference].filter((t): t is string => !!t?.trim()).map((text) => ({ text, confidence: 100 })));
+  const score = Math.round(Math.min(1, Math.max(0, confiance)) * 100) / 100;
+  const ref = reference?.trim() ? (r.reference ?? { texte: reference.trim(), lu: reference.trim(), score, source: 'motif' as const }) : null;
+  const m = marque?.trim() ? (r.marque && r.marque.lu ? r.marque : { nom: marque.trim().toUpperCase(), type: 'serrure' as const, lu: marque.trim(), score }) : ref ? r.marque : null;
+  return { ...r, marque: m, reference: ref, fabricant: ref || m ? r.fabricant : null, lus, confiance: score, message };
 }
