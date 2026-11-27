@@ -10,6 +10,7 @@ import { dirname, join } from 'node:path';
 import { SHADOW_OPTIONS, ShadowOptions } from '../detourage/shadow-cut';
 import { Descripteurs, perceptrons } from './perceptrons';
 import { typeFromStats, typeRule } from '../mesure/type-cle';
+import { PROFONDEUR_OUTILS } from '../mesure/sous-outils';
 
 export type Verdict = 'ok' | 'ombre' | 'rogne';
 /** Ampleur d'une erreur signalée : multiplie le pas de correction (× 0,5, × 1, × 2). */
@@ -58,6 +59,8 @@ export interface ScanForm {
   echelleEcart?: '1' | '3' | '5';
   /** Note globale du scan (1 → 5). */
   note?: number | null;
+  /** Profondeurs réelles des creux (mm, du fond au bas de la clé), dans l'ordre butée → pointe ; null = non mesurée. */
+  profondeursReelles?: Array<number | null>;
   qualite?: 'bonne' | 'floue' | 'sombre' | 'reflets';
   /** Orientation affichée : juste, en miroir (tête à droite) ou retournée (dents en bas). */
   orientation?: 'ok' | 'miroir' | 'retournee' | 'pointe-haute' | 'pointe-basse';
@@ -504,6 +507,23 @@ class LearningStore {
       t('reperes', 'accroche', cle, r.reperes === 'faux' || r.positionCreux === 'vers-tete' || r.positionCreux === 'vers-pointe' ? 0 : 1);
     }
     if ((r.cleTypeReel === 'taillee' || r.cleTypeReel === 'ebauche') && d.type) t('type', 'taillee', d.type, r.cleTypeReel === 'taillee' ? 1 : 0);
+    // Profondeur réelle des creux : chaque creux mesuré entraîne les 13 perceptrons « profondeur/<outil> » (modèle
+    // additif en log) vers ln(réelle ÷ mesurée) ; l'écart restant est réparti entre les outils.
+    const po = d.po;
+    if (po && r.profondeursReelles?.length) {
+      const pred = (o: string, x: number[]) => perceptrons.predict('profondeur', o, x);
+      const ecarts: number[] = [];
+      po.creux.forEach((c, i) => {
+        const real = r.profondeursReelles![i], mes = c.mesureMm;
+        if (!(typeof real === 'number' && real > 0 && typeof mes === 'number' && mes > 0)) return;
+        const xs: Record<string, number[]> = { ...po.photo, creux: c.creux, reperes: c.reperes };
+        const total = PROFONDEUR_OUTILS.reduce((s, o) => s + pred(o, xs[o] ?? []), 0);
+        const err = Math.log(real / mes) - total;
+        ecarts.push((real / (mes * Math.exp(total)) - 1) * 100);
+        for (const o of PROFONDEUR_OUTILS) perceptrons.train('profondeur', o, xs[o] ?? [], pred(o, xs[o] ?? []) + err / 4, 'profondeur-reelle', id);
+      });
+      if (ecarts.length) out.push(`profondeurs réelles : ${ecarts.length} creux appris (écart moyen ${(ecarts.reduce((a, b) => a + Math.abs(b), 0) / ecarts.length).toFixed(1)} %)`);
+    }
     if (r.orientation) {
       // Horizontalité (dos de la lame) : pointe trop haute → rotation horaire (+), trop basse → antihoraire (−).
       const tilt = r.orientation === 'pointe-haute' ? 1 : r.orientation === 'pointe-basse' ? -1 : 0;

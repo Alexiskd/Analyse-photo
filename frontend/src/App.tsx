@@ -396,7 +396,8 @@ export default function App() {
     const flatMm = flatPx * mmPerPxY;
     // Lot 11 : repères automatiques des creux → hauteur du fond au-dessus de la droite du dos, mesurée par le serveur.
     const key = (p: Point) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`;
-    const fromServer = new Map(dense.creux.filter((c) => c.hauteurDosMm != null).map((c) => [key(c.bottom), c.hauteurDosMm as number]));
+    // Profondeur réelle calibrée (130 sous-outils, 13 perceptrons) si disponible, sinon hauteur mesurée au-dessus du dos.
+    const fromServer = new Map(dense.creux.filter((c) => (c.profondeurReelleMm ?? c.hauteurDosMm) != null).map((c) => [key(c.bottom), (c.profondeurReelleMm ?? c.hauteurDosMm) as number]));
     return annotations.map((a) => {
       const s = fromServer.get(key(a[1]));
       if (s !== undefined) return Math.round(s * 10) / 10;
@@ -1767,7 +1768,7 @@ export default function App() {
         <ScanForm
           key={image?.id}
           mobile
-          detected={{ kind: keyKind.kind, creux: keyKind.creux }}
+          detected={{ kind: keyKind.kind, creux: keyKind.creux, profondeurs: dense?.creux.map((c) => c.profondeurReelleMm ?? c.hauteurDosMm ?? null) }}
           onSubmit={submitScanForm}
           references={refSuggest}
           onDims={calibrateFromForm}
@@ -1832,7 +1833,7 @@ export default function App() {
           </SwipeableDrawer>
         </>
       )}
-      {!mobile && formOpen && keyKind && <ScanForm key={image?.id} mobile={false} detected={{ kind: keyKind.kind, creux: keyKind.creux }} onSubmit={submitScanForm} references={refSuggest} onDims={calibrateFromForm} onClose={() => setFormOpen(false)} />}
+      {!mobile && formOpen && keyKind && <ScanForm key={image?.id} mobile={false} detected={{ kind: keyKind.kind, creux: keyKind.creux, profondeurs: dense?.creux.map((c) => c.profondeurReelleMm ?? c.hauteurDosMm ?? null) }} onSubmit={submitScanForm} references={refSuggest} onDims={calibrateFromForm} onClose={() => setFormOpen(false)} />}
       {dashboardOpen && <ModelDashboard onClose={() => setDashboardOpen(false)} />}
       {scanLogOpen && <ScanLog onClose={() => setScanLogOpen(false)} />}
       {depthsOpen && <DepthsDialog onClose={() => setDepthsOpen(false)} />}

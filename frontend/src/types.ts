@@ -304,6 +304,9 @@ export interface Creux {
   pied?: Point;
   hauteurDosPx?: number;
   hauteurDosMm?: number | null;
+  /** Profondeur réelle estimée (mm) : hauteur au-dessus du dos × correction des 13 perceptrons « profondeur/* ». */
+  profondeurReelleMm?: number | null;
+  correctionPct?: number;
 }
 export interface DenseStats {
   count: number;

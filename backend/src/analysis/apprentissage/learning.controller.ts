@@ -191,6 +191,9 @@ export class LearningController {
       axeIncline: pick(r.axeIncline, ['oui', 'non'] as const),
       echelleEcart: pick(r.echelleEcart, ['1', '3', '5'] as const),
       note: typeof r.note === 'number' && r.note >= 1 && r.note <= 5 ? Math.round(r.note) : null,
+      profondeursReelles: Array.isArray(r.profondeursReelles)
+        ? r.profondeursReelles.slice(0, 20).map((v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= 20 ? Math.round(v * 1000) / 1000 : null))
+        : undefined,
       qualite: pick(r.qualite, ['bonne', 'floue', 'sombre', 'reflets'] as const),
       orientation: pick(r.orientation, ['ok', 'miroir', 'retournee', 'pointe-haute', 'pointe-basse'] as const),
       orientationEcart: pick(r.orientationEcart, ECARTS),

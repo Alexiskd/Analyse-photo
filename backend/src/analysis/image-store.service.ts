@@ -20,6 +20,7 @@ import { AxeX, axeX } from './mesure/axe-x';
 import { Echelle, bladeWidthPx, echelle } from './mesure/echelle';
 import { lameDescriptor } from './mesure/creux-check';
 import { typeRule, typeSignature } from './mesure/type-cle';
+import { PROFONDEUR_OUTILS, ProfondeurContexte, creuxMesures, gradientAt, grayStats, imageStats, photoMesures } from './mesure/sous-outils';
 import { BlankSignature, blankSignature } from './references/blank-signature';
 import { references } from './references/reference-store';
 import { refKey } from './references/reference-model';
@@ -76,7 +77,9 @@ interface StoredImage {
   work?: { mask: Uint8Array; width: number; height: number; scale: number };
   detourageMs?: Record<string, number>;
   /** Cran de butée et pointe affinés (repère aligné sur le dos de la lame) de la version courante. */
-  ends?: { version: number; res: KeyEnds | null; al?: BottomAlign | null; axe?: AxeX | null };
+  ends?: { version: number; res: KeyEnds | null; al?: BottomAlign | null; axe?: AxeX | null; orient?: { angle: number; miroir: boolean; retournee: boolean; correctionRad: number } };
+  /** Mesures rapides de l'image (sous-outils de la profondeur) de la version courante. */
+  po?: { version: number; image: ReturnType<typeof imageStats>; gris: ReturnType<typeof grayStats> };
   /** Signature de forme (référence) et échelle de la version courante. */
   sig?: { version: number; s: BlankSignature | null };
   echelle?: { version: number; e: (Echelle & { score: number }) | null };
@@ -456,6 +459,7 @@ export class ImageStoreService {
    * Résultat enregistré dans cleservia (rendu.orientation).
    */
   orientation(id: string, ends: KeyEnds | null) {
+    const image0 = this.get(id);
     const seg = this.segmentation(id);
     const f = keyFrame(seg);
     if (!f) return null;
@@ -492,6 +496,7 @@ export class ImageStoreService {
       correctionRad: pc ?? 0,
       alignement: al ? { correctionDeg: al.correctionDeg, residuPx: al.residuPx, points: al.points } : null,
     };
+    if (image0.ends) image0.ends.orient = { angle, miroir, retournee, correctionRad: res.correctionRad };
     void learning.annotate(id, {
       orientation: { angleDeg: Math.round((angle * 180) / Math.PI * 100) / 100, flip: base.flip, miroir, retournee, correctionRad: res.correctionRad, alignement: res.alignement },
     });
@@ -578,6 +583,7 @@ export class ImageStoreService {
       const xOf = (p: Point) => (p[0] - f.origin[0]) * f.u[0] + (p[1] - f.origin[1]) * f.u[1];
       const xb = xOf(res.butee), xt = xOf(res.tip), L = Math.abs(xt - xb);
       const al = cache.al ?? (L > 30 ? bottomAlign(seg, f, Math.min(xb, xt) + 0.08 * L, Math.max(xb, xt) - 0.06 * L) : null);
+      cache.al = al;
       if (al) {
         // Dos orienté vers la pointe trouvée.
         const tipward = (res.tip[0] - res.butee[0]) * al.u[0] + (res.tip[1] - res.butee[1]) * al.u[1] >= 0;
@@ -637,12 +643,101 @@ export class ImageStoreService {
     const proba = Math.round((pt ?? regle) * 1000) / 1000;
     const type: TypeCle = { kind: proba >= 0.5 ? 'taillee' : 'ebauche', creux: res.creux.length, proba, source: pt === null ? 'regle' : 'perceptron' };
     perceptrons.remember(id, { type: sig });
+    // Sous-outils (10 par outil) → perceptrons « profondeur/<outil> » → profondeur réelle estimée de chaque creux.
+    this.calibrerProfondeurs(id, res, { sig, proba, perceptron: pt !== null }, Math.round(performance.now() - t0));
     const out = { ...res, perceptrons: { creuxFiabilite: fiab }, type };
     image.denseCache.map.set(key, out);
     if (image.denseCache.map.size > 8) image.denseCache.map.delete(image.denseCache.map.keys().next().value as string);
     const ms = Math.round(performance.now() - t0);
     void learning.annotate(id, { profil: { ms, lignes: res.lines.length, creux: res.creux.length, ecartes: res.ecartes?.length ?? 0, dosUtilise: dosT !== null } });
     return out;
+  }
+
+  /**
+   * Profondeur réelle des creux (fond → bas de la clé) : 130 sous-outils (10 par outil) mesurent ce qui peut fausser la
+   * profondeur ; chaque outil a un perceptron « profondeur/<outil> » qui en tire un terme de correction (log). Profondeur
+   * réelle = hauteur au-dessus du dos (mm) × exp(Σ des termes), bornée à ± 40 %. Termes nuls tant que rien n'est appris.
+   */
+  private calibrerProfondeurs(id: string, res: DenseProfile, type: { sig: number[]; proba: number; perceptron: boolean }, ms: number) {
+    const image = this.get(id);
+    try {
+      const seg = this.segmentation(id), gray = this.gray(id), f = keyFrame(seg);
+      if (image.po?.version !== image.version) image.po = { version: image.version, image: imageStats(image.rgb, image.width, image.height), gris: grayStats(gray) };
+      const cache = image.ends, e = cache?.res ?? null, axe = cache?.axe ?? null, al = cache?.al ?? null, ech = image.echelle?.e ?? null;
+      const key = f ? seg.components.find((c) => c.id === f.componentId) : undefined;
+      const sc2 = seg.scale * seg.scale || 1;
+      const keyArea = (key?.area ?? 0) / sc2;
+      const W = f ? f.yMax - f.yMin : 0;
+      const nLines = res.lines.length;
+      const sampleTops = res.lines.filter((_, i) => i % Math.max(1, Math.floor(nLines / 100)) === 0);
+      const n: Point = axe ? axe.n : [0, -1];
+      const mean = (v: number[]) => (v.length ? v.reduce((a, b) => a + b, 0) / v.length : 0);
+      const bord = mean(sampleTops.map((l) => gradientAt(gray, l.top, n)));
+      const fondG = res.creux.map((c) => gradientAt(gray, c.bottom, n));
+      const ctx: ProfondeurContexte = {
+        width: image.width,
+        height: image.height,
+        version: image.version,
+        image: image.po.image,
+        gris: image.po.gris,
+        stats: this.stats(id),
+        detourage: {
+          surfaceCle: keyArea / (image.width * image.height || 1),
+          composantes: seg.components.length,
+          ombre: !!seg.shadow?.present,
+          ombreSurface: keyArea ? (seg.shadow?.areaPx ?? 0) / keyArea : 0,
+          compacite: f && W ? keyArea / (f.lengthPx * W) : 0,
+          contrasteBord: bord,
+          objetsRetires: Math.max(0, seg.components.length - 1),
+          msGomme: image.detourageMs?.gomme ?? 0,
+          msOmbre: image.detourageMs?.ombre ?? 0,
+          cadre: f ? f.lengthPx / Math.hypot(image.width, image.height) : 0,
+        },
+        orientation: al
+          ? { correctionDeg: al.correctionDeg, residuPx: al.residuPx, partGardee: al.attendus ? al.points / al.attendus : 0, miroir: !!cache?.orient?.miroir, retournee: !!cache?.orient?.retournee, angle: cache?.orient?.angle ?? 0, correctionRad: cache?.orient?.correctionRad ?? 0, portion: f ? (al.attendus / seg.scale) / f.lengthPx : 0 }
+          : null,
+        butee: e ? { score: e.cran?.score ?? 0, confiance: e.confidence, epaulement: e.shoulderFound, marche: e.cran?.features ?? null, crans: (e.marches ?? []).filter((m) => m.kind === 'cran').length, dents: (e.marches ?? []).filter((m) => m.kind === 'dent').length } : null,
+        pointe: e ? { bout: e.bout ?? null, longueurDiag: Math.hypot(e.tip[0] - e.butee[0], e.tip[1] - e.butee[1]) / Math.hypot(image.width, image.height), deplacementPx: Math.abs((e.bout?.[5] ?? 0) * Math.hypot(e.tip[0] - e.butee[0], e.tip[1] - e.butee[1])) } : null,
+        axe: axe ? { dos: axe.features, tete: axe.teteOffsetPx, dosOffset: axe.dosOffsetPx, appris: axe.apprisPx, W, yMax: axe.yMax, L: axe.lengthPx } : null,
+        reference: ech
+          ? { reconnue: true, score: ech.score, aLongueur: ech.longueurPx > 0, aLargeur: ech.ecartPct !== null, signature: !!image.sig?.s, ratio: axe && axe.lengthPx ? W / axe.lengthPx : 0, cran: !!e?.cran, bout: !!e?.bout, facteur: ech.facteur }
+          : { reconnue: false, score: 0, aLongueur: false, aLargeur: false, signature: !!image.sig?.s, ratio: axe && axe.lengthPx ? W / axe.lengthPx : 0, cran: !!e?.cran, bout: !!e?.bout, facteur: 1 },
+        echelle: ech ? { mmPerPx: ech.mmPerPx, mmPerPxY: ech.mmPerPxY, ecartPct: ech.ecartPct, coherente: ech.coherente, facteur: ech.facteur, longueurPx: ech.longueurPx, largeurPx: ech.largeurPx } : null,
+        profil: { lignes: nLines, L: axe?.lengthPx ?? res.lines[nLines - 1]?.x ?? 0, nominal: res.stats.unit === 'mm' && ech ? res.stats.nominal / ech.mmPerPxY : res.stats.nominal, meanHeight: res.stats.unit === 'mm' && ech ? res.stats.meanHeight / ech.mmPerPxY : res.stats.meanHeight, removedPercent: res.stats.removedPercent, dosUtilise: !!axe, step: res.stepPx, ms, ecartes: res.ecartes?.length ?? 0, bladeH: res.bladeHPx ?? 0 },
+        type: { signature: type.sig, proba: type.proba, perceptron: type.perceptron },
+        qualite: { bord, fond: mean(fondG) },
+      };
+      const photo = photoMesures(ctx);
+      const nominalPx = ctx.profil.nominal;
+      const parCreux = creuxMesures(
+        res.creux.map((c, i) => ({
+          features: c.features ?? [],
+          score: c.score ?? 0,
+          xb: c.xBottomPx,
+          depthPx: c.depthPx,
+          widthPx: c.widthPx,
+          hauteurDosPx: c.hauteurDosPx ?? 0,
+          footT: c.calib?.footT ?? 0,
+          shift: c.calib?.shift ?? 0,
+          slopeL: c.calib?.slopeL ?? 0,
+          slopeR: c.calib?.slopeR ?? 0,
+          fondNettete: fondG[i] ?? 0,
+        })),
+        nominalPx,
+        res.bladeHPx ?? nominalPx,
+        ctx.profil.L,
+      );
+      const pred = (o: string, x: number[]) => (perceptrons.updates('profondeur', o) ? perceptrons.predict('profondeur', o, x) : 0);
+      const base = PROFONDEUR_OUTILS.filter((o) => o !== 'creux' && o !== 'reperes').reduce((s, o) => s + pred(o, photo[o as keyof typeof photo]), 0);
+      res.creux.forEach((c, i) => {
+        const corr = Math.max(-0.4, Math.min(0.4, base + pred('creux', parCreux[i].creux) + pred('reperes', parCreux[i].reperes)));
+        c.correctionPct = Math.round((Math.exp(corr) - 1) * 1000) / 10;
+        c.profondeurReelleMm = c.hauteurDosMm != null ? Math.round(c.hauteurDosMm * Math.exp(corr) * 1000) / 1000 : null;
+      });
+      perceptrons.remember(id, { po: { photo, creux: parCreux.map((m, i) => ({ ...m, mesureMm: res.creux[i].hauteurDosMm ?? null })) } });
+    } catch (err) {
+      console.warn(`[profondeur] calibrage impossible : ${(err as Error).message}`);
+    }
   }
 
   /**

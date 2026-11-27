@@ -653,3 +653,13 @@ avec la photo (`POST /api/learning/:id/qualite` → `photos.rendu.qualiteNavigat
 (`GET /api/learning/seuils-photo`, `shadow_model` « seuils_photo », historique dans `ponderations`) sont ajustés quand
 l'avis « Netteté » / « Éclairage » du questionnaire contredit le contrôle. Les perceptrons `photo/nettete` et
 `photo/eclairage` (côté serveur) continuent d'apprendre des mêmes avis.
+
+### Calibrage de la profondeur réelle : 130 sous-outils, 13 perceptrons
+
+Objectif : la **profondeur réelle** de chaque creux, distance du fond au bas de la clé (mm). Chaque outil a 10
+sous-outils (`mesure/sous-outils.ts` › `SOUS_OUTILS`) qui mesurent ce qui peut fausser la profondeur à son étape ;
+chaque outil a un perceptron `profondeur/<outil>` (régression, 10 entrées) qui en tire un terme de correction (log).
+Profondeur réelle = hauteur du fond au-dessus du dos × exp(Σ des 13 termes), bornée à ± 40 % (`profondeurReelleMm`,
+`correctionPct` de chaque creux). Les outils 10 (creux) et 11 (repères) mesurent chaque creux, les autres la photo.
+Apprentissage : question « Profondeurs réelles des creux (mm) » du questionnaire (une case par creux) → modèle
+additif en log, écart réparti entre les outils. Termes nuls (profondeur inchangée) tant que rien n'est appris.
