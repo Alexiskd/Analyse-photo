@@ -363,6 +363,8 @@ export default function App() {
   };
   // Reconnaissance de l'ébauche dans la base des références dès que le questionnaire s'ouvre (pré-remplit la fiche).
   const [refSuggest, setRefSuggest] = useState<{ matches: api.RefMatch[]; recognized: api.RefMatch | null } | null>(null);
+  /** Échelle saisie dans les repères (seule saisie autorisée) : libellé affiché avec les profondeurs en mm. */
+  const [refScale, setRefScale] = useState<{ imageId: string; libelle: string } | null>(null);
   /**
    * Profondeur de chaque repère de creux en mm : hauteur du côté plat de la clé jusqu'au point le plus bas du creux
    * (le long de Y), et non plus depuis la dent la plus haute. Conversion px → mm enregistrée selon l'échelle
