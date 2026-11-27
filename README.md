@@ -730,3 +730,18 @@ Le profil dense rend `nbProfils` (1 ou 2) et `profils` (`['haut']` ou `['haut', 
 profil. Les repères sont calculés uniquement d'après ce nombre : **1 profil** → creux du haut seulement, repères du côté
 plat (droite du dos) au contour du haut ; **2 profils** → creux des deux bords, pied de chaque repère sur le contour du
 bas (plus de rappel sur la droite du dos), profondeur jusqu'à la dent la plus haute du bord opposé.
+
+### Détourage et profils robustes (toutes les clés)
+
+Corrigé à partir de trois photos qui échouaient (clé JPM argentée sur fond blanc, clé CES grise scannée, clé City) :
+- **Complément par les contours** (`detourage/edge-complete.ts`) : métal brillant de la couleur du fond (tête ronde,
+  flanc de lame) récupéré par le contour fermé de la clé (Canny à seuils bas + barrière + remplissage), avec garde-fous
+  (fond chargé, zone ouverte, croissance > 3×, ouverture qui retire liserés et angles rentrants).
+- **Fond uni clair** (`detourage/border-flood.ts`) : fond relié au bord retiré par diffusion et ajouté au masque de la
+  gomme (gomme en miettes sur une clé grise de catalogue) ; trou d'anneau rendu au fond.
+- **Bord des repères** (`refineEdgeBehind`) : un flanc clair sur fond blanc n'est plus traversé comme une ombre (une
+  ombre est plus sombre que le fond) ; la rainure du milieu n'est plus prise pour le bord.
+- **Creux** : le dernier creux avant la pointe et le premier après l'épaulement sont gardés dès que le profil remonte
+  vraiment (avant : comparés à la hauteur nominale, faussée par l'épaulement).
+- **Double profil** : en bas, seuls comptent les creux d'au moins 60 % de la profondeur médiane du haut ; il faut au
+  moins 2 creux en haut et en bas — plus de faux double profil sur le dos plat.

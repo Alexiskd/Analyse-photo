@@ -313,11 +313,18 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
   const lowCands = build(lowSm, -1, 'bas', null).filter((c) => (c.score ?? 1) >= 0.25);
   // Outil « double profil » : même détection qu'en haut, appliquée au bas → caractéristiques, règle, perceptron.
   const topCands = build(sm, 1, 'haut', null).filter((c) => (c.score ?? 1) >= 0.25);
-  const dFeat = doubleFeatures(topCands, lowCands, bladeH, L);
+  // Un vrai second bord à dent a des creux comparables à ceux du haut : en bas, seuls comptent les creux d'au moins
+  // 60 % de la profondeur médiane du haut (et 8 % de la hauteur de lame). Les petites marches du dos plat (épaulement,
+  // rainure, crénelage d'une petite photo) ne font plus un faux double profil.
+  const medTop = topCands.length ? percentile(topCands.map((c) => c.depthPx), 0.5) : 0;
+  const minLow = Math.max(0.08 * bladeH, 0.6 * medTop, thr);
+  const lowStrong = lowCands.filter((c) => c.depthPx >= minLow);
+  const dFeat = doubleFeatures(topCands, lowStrong, bladeH, L);
   const dRule = doubleRule(dFeat);
   const dP = req.doubleScorer?.(dFeat) ?? null;
   const doubleProba = Math.round((dP === null ? dRule : 0.5 * dRule + 0.5 * dP) * 1000) / 1000;
-  const doubleProfil = doubleProba >= 0.5 && lowCands.length >= 1;
+  // Il faut aussi des creux en haut : des creux seulement en bas = clé retournée (dents en bas), pas un double profil.
+  const doubleProfil = doubleProba >= 0.5 && topCands.length >= 2 && lowStrong.length >= 2 && lowStrong.length >= 0.5 * topCands.length;
   // Nombre de profils : 1 (haut seulement) ou 2 (haut et bas). Les repères sont calculés uniquement d'après lui.
   const nbProfils: 1 | 2 = doubleProfil ? 2 : 1;
   const profils: Array<'haut' | 'bas'> = nbProfils === 2 ? ['haut', 'bas'] : ['haut'];
@@ -466,8 +473,12 @@ export function findCreux(sm: number[], useTo: number, nominal: number, thr: num
     for (; r < useTo && sm[r] >= v; r++) rp = Math.max(rp, sm[r]);
     // Ouvert (n'atteint pas un point plus bas ni le bout avec une remontée) : la remontée de ce côté compte telle quelle.
     const prom = Math.min(lp, rp) - v;
-    if (r >= useTo && rp < nominal - thr) continue; // biseau de la pointe : ne remonte pas
-    if (l < 0 && lp < nominal - thr) continue; // épaulement : ne remonte pas
+    // Côté ouvert (jusqu'au bout du profil sans point plus bas) : creux seulement si le profil y REMONTE vraiment.
+    // Le biseau de la pointe (qui descend sans remonter) est écarté ; un dernier creux avant la pointe, dont la dent
+    // suivante est plus basse que l'épaulement de la tête, est gardé (avant : comparé à la hauteur nominale, faussée
+    // par l'épaulement → derniers creux perdus).
+    if (r >= useTo && rp - v < minProm) continue; // biseau de la pointe : ne remonte pas
+    if (l < 0 && lp - v < minProm) continue; // épaulement : ne remonte pas
     if (prom >= minProm) cands.push({ i, prom });
   }
   // Fusion des minima trop proches (le plus bas gagne).

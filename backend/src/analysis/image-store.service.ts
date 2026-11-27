@@ -202,7 +202,7 @@ export class ImageStoreService {
       .load()
       // Seuils d'ombre ajustés par les perceptrons du détourage (descripteur de la photo).
       .then(() => removeBackgroundDetailed(rgb, width, height, learning.shadowOptions(this.photoDescr(image))))
-      .then(async ({ alpha, shadow, thumbnail, work, ms }) => {
+      .then(async ({ alpha, shadow, complement, thumbnail, work, ms }) => {
         if (image.rgb === rgb) {
           image.alpha = alpha;
           image.work = work;
@@ -235,7 +235,7 @@ export class ImageStoreService {
           height,
           params: { version: image.version, options: learning.shadowOptions(this.photoDescr(image)), features: shadow.features, columns: shadow.columns },
           // Rendu + mesures du détourage pour l'affinage (durées, surface de la clé, objets retirés).
-          rendu: { sides: shadow.sides, removedPx: shadow.removedPx, detourage: this.detourageStats(image, ms) },
+          rendu: { sides: shadow.sides, removedPx: shadow.removedPx, complementContour: complement, detourage: this.detourageStats(image, ms) },
           thumbnail,
           image: photo,
         });

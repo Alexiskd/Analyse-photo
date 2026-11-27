@@ -10,6 +10,8 @@ import { resizeArea, rgbToGray } from '../mesure/vision';
 import { workChannels } from '../mesure/segmentation';
 import { filterSurface, refineMaskEdges } from './surface-filter';
 import { cutShadow, ShadowOptions, ShadowReport } from './shadow-cut';
+import { EdgeCompleteReport, completeFromEdges } from './edge-complete';
+import { FloodReport, borderFloodMask } from './border-flood';
 
 const WORK_EDGE = 1200;
 
@@ -20,6 +22,10 @@ export interface BackgroundResult {
   /** Durées des étapes (ms) : gomme, bord + surface, ombre, agrandissement, total. */
   ms: Record<string, number>;
   shadow: ShadowReport;
+  /** Complément du masque par les contours (métal brillant sur fond clair). */
+  complement: EdgeCompleteReport;
+  /** Détourage de secours « fond uni clair » (diffusion depuis le bord). */
+  flood: FloodReport;
   /** Vignette PNG du détourage (rendu enregistré pour l'apprentissage), en data URL. */
   thumbnail: string;
 }
@@ -36,7 +42,14 @@ export async function removeBackgroundDetailed(rgb: Uint8Array, width: number, h
   const t0 = performance.now();
   const scale = Math.min(1, WORK_EDGE / Math.max(width, height));
   const gray = resizeArea(rgbToGray(rgb, width, height), scale);
-  const { mask } = eraseBackground(workChannels(rgb, width, height, scale), gray);
+  const channels = workChannels(rgb, width, height, scale);
+  const { mask } = eraseBackground(channels, gray);
+  // Métal brillant sur fond clair (tête ronde, flanc de lame perdus) : complété par le contour fermé de la clé.
+  const complement = completeFromEdges(mask, gray);
+  // Fond uni clair (photo de catalogue, scan) : le fond relié au bord est retiré par diffusion ; ce masque est ajouté à
+  // celui de la gomme (clé grise ou argentée de la couleur du fond, gomme en miettes). Les îlots sont retirés ensuite.
+  const flood = borderFloodMask(channels, gray);
+  if (flood.mask) for (let i = 0; i < mask.length; i++) if (flood.mask[i]) mask[i] = 1;
   const t1 = performance.now();
   // Bord affiné au mi-niveau métal / fond (même méthode que les repères), puis filtre de surface : trous bouchés,
   // îlots retirés, contour dé-crénelé (surface de la tête mieux détectée).
@@ -71,6 +84,8 @@ export async function removeBackgroundDetailed(rgb: Uint8Array, width: number, h
   return {
     alpha,
     shadow,
+    complement,
+    flood: flood.report,
     thumbnail,
     work: { mask, width: gray.width, height: gray.height, scale },
     ms: { gomme: r(t1 - t0), bord: r(t2 - t1), ombre: r(t3 - t2), masque: r(t4 - t3), total: r(performance.now() - t0) },
