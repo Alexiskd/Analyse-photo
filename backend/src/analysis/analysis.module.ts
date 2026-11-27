@@ -1,5 +1,5 @@
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
-import { AnalysisController, MeasureController } from './analysis.controller';
+import { AnalysisController, MeasureController, MarquageController } from './analysis.controller';
 import { IdentifyController } from './identification/identify.controller';
 import { CatalogController } from './catalogue/catalog.controller';
 import { BlanksController } from './references/blanks.controller';
@@ -11,7 +11,7 @@ import { BackgroundRemovalModule } from './background-removal/background-removal
 
 @Module({
   imports: [BackgroundRemovalModule],
-  controllers: [AnalysisController, MeasureController, IdentifyController, CatalogController, BlanksController, LearningController, ReferencesController],
+  controllers: [AnalysisController, MarquageController, MeasureController, IdentifyController, CatalogController, BlanksController, LearningController, ReferencesController],
   providers: [ImageStoreService],
 })
 export class AnalysisModule implements NestModule {

@@ -21,6 +21,12 @@ import type { Response } from 'express';
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 const imageCache = (res: Response, _v?: string) => res.setHeader('Cache-Control', 'no-store');
 import { ImageStoreService } from './image-store.service';
+import { readFace } from './identification/ocr';
+import { MarquageResult, reconnaitreMarquage } from './identification/marquage';
+import { MARQUAGE_DONNEES } from './identification/marques-references';
+
+/** Marquage déjà lu, par photo et version. */
+const marquageCache = new Map<string, MarquageResult>();
 import { analyze, detectCoin } from './analysis.logic';
 import { Blank, extractBlank } from './references/blank';
 import { Bitting, readBitting } from './mesure/bitting';
@@ -127,6 +133,30 @@ export class AnalysisController {
       this.store.warm(info.id);
       return info;
     });
+  }
+
+  /**
+   * Marque et référence gravées sur la clé : lecture OCR locale de la photo affichée (4 orientations, repère de la
+   * clé), comparée et ajustée sur le petit JSON des marques et références ; résultat gardé par version et noté dans
+   * cleservia.
+   */
+  @Get(':id/marquage')
+  async marquage(@Param('id', ParseUUIDPipe) id: string): Promise<MarquageResult> {
+    const img = this.store.get(id);
+    const key = `${id}:${img.version}`;
+    const hit = marquageCache.get(key);
+    if (hit) return hit;
+    let words: Awaited<ReturnType<typeof readFace>> = [];
+    try {
+      words = await readFace({ face: 'recto', rgb: img.rgb, width: img.width, height: img.height, seg: this.store.segmentation(id) });
+    } catch (e) {
+      throw new UnprocessableEntityException(`Lecture du marquage impossible : ${(e as Error).message}`);
+    }
+    const res = reconnaitreMarquage(words.filter((w) => w.confidence >= 40));
+    marquageCache.set(key, res);
+    if (marquageCache.size > 50) marquageCache.delete(marquageCache.keys().next().value as string);
+    void learning.annotate(id, { marquage: { marque: res.marque?.nom ?? null, reference: res.reference?.texte ?? null, lu: res.lus.slice(0, 12), confiance: res.confiance } });
+    return res;
   }
 
   /** Palette couleur clé / ombre / fond et booléen « ombre présente ». */
@@ -374,5 +404,14 @@ export class AnalysisController {
   analyze(@Param('id', ParseUUIDPipe) id: string, @Body() body: Record<string, unknown>): AnalyzeResult {
     const request = parseAnalyze(body);
     return analyze(this.store.gray(id), this.store.stats(id), request);
+  }
+}
+
+/** Petit JSON des marques et références servant à comparer et ajuster le marquage lu. */
+@Controller('api/marquage')
+export class MarquageController {
+  @Get('donnees')
+  donnees() {
+    return MARQUAGE_DONNEES;
   }
 }

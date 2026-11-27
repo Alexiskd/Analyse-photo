@@ -256,6 +256,19 @@ export const scanDetail = (id: string) => request<ScanDetail>(`/api/learning/sca
 /** Nombre de lignes de chaque table de la base cleservia. */
 export const baseCounts = () => request<Record<string, number>>('/api/learning/base');
 
+/** Marque et référence gravées sur la clé (OCR local comparé au petit JSON des marques et références). */
+export interface Marquage {
+  marque: { nom: string; type: 'serrure' | 'ebauche'; lu: string; score: number } | null;
+  fabricant: string | null;
+  reference: { texte: string; lu: string; score: number; source: 'equivalence' | 'catalogue' | 'motif' } | null;
+  serrure: string | null;
+  equivalents: Record<string, string[]> | null;
+  lus: string[];
+  confiance: number;
+  message: string;
+}
+export const marquage = (img: ImageInfo) => request<Marquage>(`/api/images/${img.id}/marquage?v=${img.version}`);
+
 /** Derniers scans enregistrés (plus récents d'abord). */
 export const recentScans = (limit = 20) => request<ScanRecord[]>(`/api/learning/photos?limit=${limit}`);
 
