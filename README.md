@@ -663,3 +663,13 @@ Profondeur réelle = hauteur du fond au-dessus du dos × exp(Σ des 13 termes), 
 `correctionPct` de chaque creux). Les outils 10 (creux) et 11 (repères) mesurent chaque creux, les autres la photo.
 Apprentissage : question « Profondeurs réelles des creux (mm) » du questionnaire (une case par creux) → modèle
 additif en log, écart réparti entre les outils. Termes nuls (profondeur inchangée) tant que rien n'est appris.
+
+### Adaptation au rapport des scans (27 nov. 2026 : 64 photos, 41 questionnaires)
+
+- Creux exacts 17 / 41, presque toujours **manqués** (24 cas) et rarement en trop (2) ; sensibilité bloquée à sa
+  borne 0,5 → borne abaissée à 0,3 (réglages, `findCreux`, recalibrage) ; seuil de contrôle des creux 0,35 → 0,25.
+- Butée : 16 « trop vers la tête » contre 4 « trop vers la pointe », décalage bloqué à + 8 % → bornes ± 15 %
+  (réglage et perceptron `butee/decalage`).
+- Recalibrage v5 au démarrage : sensibilité et décalage recalculés sur toute la table des questionnaires.
+- « Certaines photos ont déjà un fond détouré » : canal alpha (PNG / WebP transparents, 3 % à 97 % transparents)
+  utilisé directement comme détourage, sans gomme ; le navigateur garde la transparence (PNG).

@@ -79,7 +79,7 @@ export interface ScanForm {
 }
 
 /** Version du calibrage (stockée en [3] des réglages) : un calibrage plus récent est rejoué au démarrage. */
-export const CALIBRATION_VERSION = 4;
+export const CALIBRATION_VERSION = 5;
 /** Pas de correction de la butée par avis (fraction de la longueur butée → pointe). */
 const BUTEE_STEP = 0.015;
 /** Pas de correction de la pointe par avis (fraction de la longueur butée → pointe). */
@@ -338,6 +338,12 @@ class LearningStore {
       const stored = reg.rows[0] ? (reg.rows[0].weights as number[]) : null;
       if (stored && !(Number(stored[3]) >= 3)) await this.recalibrateV3();
       if (stored && !(Number(stored[3]) >= 4)) await this.recalibrateV4();
+      // v5 (rapport des 41 questionnaires) : creux sous-détectés (sensibilité bloquée à 0,5) et butée trop vers la tête
+      // (décalage bloqué à + 8 %) → bornes élargies (0,3 et ± 15 %), sensibilité et décalage recalculés sur toute la table.
+      if (stored && !(Number(stored[3]) >= 5)) {
+        await this.recalibrateV3();
+        await this.recalibrateV4();
+      }
       void this.prune();
     } else {
       const path = filePath();
@@ -414,7 +420,7 @@ class LearningStore {
         if (real > 0 && det > 0) logs.push(Math.log(det / real));
       }
       if (logs.length) {
-        sens = Math.max(0.5, Math.min(2, Math.exp((0.6 * logs.reduce((a, b) => a + b, 0)) / logs.length)));
+        sens = Math.max(0.3, Math.min(2, Math.exp((0.6 * logs.reduce((a, b) => a + b, 0)) / logs.length)));
         n = logs.length;
       }
     }
@@ -568,7 +574,7 @@ class LearningStore {
       const before = this.creuxSensitivity();
       // Correction proportionnelle à l'écart (au lieu de ±6 % fixes) : 3 creux vus sur 6 → × 0,78 ; 6 sur 5 → × 1,07.
       const ratio = real > 0 && det > 0 ? det / real : det > real ? 1.5 : 0.5;
-      const after = Math.max(0.5, Math.min(2, before * Math.pow(ratio, CREUX_EXPONENT)));
+      const after = Math.max(0.3, Math.min(2, before * Math.pow(ratio, CREUX_EXPONENT)));
       this.reglages.weights = [r3(after), this.reglages.weights[1], this.reglages.weights[2], this.reglages.weights[3], this.reglages.weights[4] ?? 0];
       this.reglages.updates++;
       effets.push(`sensibilité des creux ${before.toFixed(3)} → ${after.toFixed(3)} (${det} détectés, ${real} réels)`);
@@ -1015,11 +1021,12 @@ class LearningStore {
 function sanitizeReglages(m: Model): Model {
   const w = Array.isArray(m.weights) ? m.weights.map(Number) : [];
   const at = (i: number, lo: number, hi: number) => (Number.isFinite(w[i]) ? Math.max(lo, Math.min(hi, w[i])) : REGLAGES_PRIOR[i]);
-  return { weights: [at(0, 0.5, 2), at(1, 0.05, 0.8), at(2, 0.15, 0.6), Number.isFinite(w[3]) ? w[3] : 0, Number.isFinite(w[4]) ? clampOffset(w[4]) : 0], updates: Number.isFinite(m.updates) ? m.updates : 0 };
+  return { weights: [at(0, 0.3, 2), at(1, 0.05, 0.8), at(2, 0.15, 0.6), Number.isFinite(w[3]) ? w[3] : 0, Number.isFinite(w[4]) ? clampOffset(w[4]) : 0], updates: Number.isFinite(m.updates) ? m.updates : 0 };
 }
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
 /** Décalage de butée borné à ± 8 % de la longueur. */
-const clampOffset = (v: number) => Math.max(-0.08, Math.min(0.08, r3(v)));
+/** Décalage de butée borné à ± 15 % de la longueur (rapport des scans : ± 8 % était atteint, butée encore trop vers la tête). */
+const clampOffset = (v: number) => Math.max(-0.15, Math.min(0.15, r3(v)));
 
 const filePath = () => process.env.CLESERVIA_FILE || join(process.cwd(), 'data', 'cleservia.json');
 

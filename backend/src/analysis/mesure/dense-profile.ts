@@ -262,8 +262,9 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
     };
   });
   // Lot 10 : contrôle « creux ou pas » ; les candidats écartés sont rendus à part et renumérotés.
-  const creux = candidates.filter((c) => (c.score ?? 1) >= 0.35).map((c, k) => ({ ...c, index: k + 1 }));
-  const ecartes = candidates.filter((c) => (c.score ?? 1) < 0.35);
+  // Seuil 0,25 (rapport des scans : 24 questionnaires sur 41 avec des creux manqués, 2 seulement avec un creux en trop).
+  const creux = candidates.filter((c) => (c.score ?? 1) >= 0.25).map((c, k) => ({ ...c, index: k + 1 }));
+  const ecartes = candidates.filter((c) => (c.score ?? 1) < 0.25);
 
   const unit: 'mm' | 'px' = mmX ? 'mm' : 'px';
   const kx = mmX ?? 1, ky = mmY ?? 1;
@@ -372,7 +373,8 @@ function midLevelCrossing(gray: Gray, axis: Point, n: Point, tEdge: number, scal
  */
 export function findCreux(sm: number[], useTo: number, nominal: number, thr: number, step: number, bladeH = nominal, sensitivity = 1) {
   // Sensibilité apprise (questionnaire des scans) : > 1 = seuil plus haut (moins de faux creux), < 1 = plus de creux.
-  const minProm = Math.max(thr, 0.06 * bladeH) * Math.max(0.5, Math.min(2, sensitivity));
+  // Borne basse 0,3 (rapport des scans : creux manqués bien plus souvent qu'en trop).
+  const minProm = Math.max(thr, 0.06 * bladeH) * Math.max(0.3, Math.min(2, sensitivity));
   const cands: Array<{ i: number; prom: number }> = [];
   for (let i = 1; i < useTo - 1; i++) {
     const v = sm[i];
@@ -393,7 +395,7 @@ export function findCreux(sm: number[], useTo: number, nominal: number, thr: num
   // Fusion des minima trop proches (le plus bas gagne).
   // L'écart minimal entre deux creux suit aussi la sensibilité apprise : des creux manqués (fusionnés car trop proches)
   // rapprochent l'écart autorisé.
-  const minSep = Math.max(3, (0.3 * bladeH * Math.max(0.5, Math.min(1.5, sensitivity))) / step);
+  const minSep = Math.max(3, (0.3 * bladeH * Math.max(0.3, Math.min(1.5, sensitivity))) / step);
   const kept: Array<{ i: number; prom: number }> = [];
   for (const c of cands) {
     const prev = kept[kept.length - 1];
