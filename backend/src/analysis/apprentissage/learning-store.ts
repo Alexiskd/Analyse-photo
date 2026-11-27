@@ -12,7 +12,7 @@ import { Descripteurs, perceptrons } from './perceptrons';
 import { typeFromStats, typeRule } from '../mesure/type-cle';
 import { PROFONDEUR_OUTILS } from '../mesure/sous-outils';
 import { capaciteStockage, paliersStockage } from './stockage';
-import { Verdict as VerdictModele, echantillonsClasse, reentrainerPerceptron } from './reentrainement';
+import { Verdict as VerdictModele, echantillonsClasse, empreinte, reentrainerPerceptron, reentrainerRegression } from './reentrainement';
 import { DonneesCorrigees, DonneesMesurees, corrigerDonnees, fusionnerReponses } from './correction';
 import { EchelleEstimee, EchelleQuery, EchelleSaisie, coteAttendue, estimerEchelle, plausible, zoomFeatures } from '../mesure/echelle-estimee';
 
@@ -90,14 +90,24 @@ export interface Reentrainement {
   /** Scans corrigés utilisés (avec leurs descripteurs) et exemples tirés de leurs réponses. */
   scans: number;
   exemples: number;
+  /** Scans enregistrés, scans corrigés par un formulaire, et échelles saisies reprises. */
+  scansTotal?: number;
+  scansCorriges?: number;
+  echelles?: number;
   /** Perceptrons remplacés par leur version réentraînée, et perceptrons en modèle étendu. */
   remplaces: number;
   etendus: number;
   dureeMs: number;
-  perceptrons: Array<{ cle: string; exemples: number; decision: 'garde' | 'simple' | 'etendu'; perteAvant: number; perteApres: number; taille: 'simple' | 'etendu'; raison: string }>;
+  perceptrons: Array<{
+    cle: string; exemples: number; decision: 'garde' | 'simple' | 'etendu'; perteAvant: number; perteApres: number; taille: 'simple' | 'etendu'; raison: string;
+    /** Empreinte des exemples : inchangée à la réadaptation suivante → perceptron non recalculé. */
+    empreinte?: string;
+    /** Mesure de l'erreur : perte logarithmique (reconnaissance) ou carré moyen de l'écart (réglage). */
+    mesure?: 'log' | 'carre';
+  }>;
 }
 /** Version du réentraînement : une version plus récente le rejoue une fois au démarrage. */
-const REENTRAINEMENT_VERSION = 1;
+const REENTRAINEMENT_VERSION = 2;
 /** Réentraînement automatique tous les N questionnaires. */
 const REENTRAINEMENT_TOUS_LES = 10;
 /**
@@ -745,12 +755,13 @@ class LearningStore {
    * cela calibre nettement mieux. Les anciens poids restent dans l'historique des pondérations. Un seul
    * réentraînement à la fois.
    */
-  reentrainer(source = 'reentrainement'): Promise<Reentrainement | null> {
-    this.reentrainementEnCours ??= this.doReentrainer(source).finally(() => (this.reentrainementEnCours = null));
+  reentrainer(source = 'reentrainement', complet = false): Promise<Reentrainement | null> {
+    this.reentrainementEnCours ??= this.doReentrainer(source, complet).finally(() => (this.reentrainementEnCours = null));
     return this.reentrainementEnCours;
   }
 
-  private async doReentrainer(source: string): Promise<Reentrainement | null> {
+  /** `complet` : tout est recalculé, même les perceptrons sans nouvel exemple depuis la dernière réadaptation. */
+  private async doReentrainer(source: string, complet: boolean): Promise<Reentrainement | null> {
     await this.load();
     if (!this.pg) return null;
     const t0 = Date.now();
@@ -778,26 +789,61 @@ class LearningStore {
         parCle.set(k, [...(parCle.get(k) ?? []), { x: e.x, y: e.y }]);
       }
     const lignes: Reentrainement['perceptrons'] = [];
-    for (const [k, ex] of parCle) {
+    // Rend la main entre deux calculs : le serveur continue de répondre.
+    const pause = () => new Promise<void>((r) => setImmediate(r));
+    const dernier = !complet && this.dernierReentrainement?.version === REENTRAINEMENT_VERSION ? this.dernierReentrainement : null;
+    const traiter = async (k: string, ex: Array<{ x: number[]; y: number }>, regression: boolean) => {
       const [outil, nom] = k.split('/');
-      let v: VerdictModele;
+      // 600 exemples les plus récents au plus (calcul borné).
+      const lot = ex.slice(-600);
+      const sig = empreinte(lot);
+      const deja = dernier?.perceptrons.find((l) => l.cle === k);
       try {
-        if (perceptrons.def(outil, nom).role !== 'classe') continue;
-        // 600 exemples les plus récents au plus (calcul borné).
-        v = reentrainerPerceptron(ex.slice(-600), perceptrons.nombreEntrees(outil, nom), perceptrons.etat(outil, nom));
-      } catch {
-        continue;
+        const def = perceptrons.def(outil, nom);
+        if ((def.role === 'regression') !== regression) return;
+        // Aucun nouvel exemple depuis la dernière réadaptation : rien à recalculer.
+        if (deja?.empreinte === sig) {
+          lignes.push({ ...deja, decision: 'garde', perteAvant: deja.perteApres, taille: perceptrons.taille(outil, nom), raison: 'aucun nouvel exemple depuis la dernière réadaptation' });
+          return;
+        }
+        const n = perceptrons.nombreEntrees(outil, nom), actuel = perceptrons.etat(outil, nom);
+        const v: VerdictModele = regression
+          ? await reentrainerRegression(lot, n, actuel, [def.min ?? -Infinity, def.max ?? Infinity], pause)
+          : await reentrainerPerceptron(lot, n, actuel, pause);
+        // Un perceptron de réglage réadapté compte autant d'apprentissages que d'exemples (il s'applique dès 3).
+        if (v.modele) perceptrons.remplacer(outil, nom, v.modele.poids, v.modele.biais, source, regression ? v.exemples : 0);
+        lignes.push({ cle: k, exemples: v.exemples, decision: v.decision, perteAvant: v.perteAvant, perteApres: v.perteApres, taille: perceptrons.taille(outil, nom), raison: v.raison, empreinte: sig, mesure: regression ? 'carre' : 'log' });
+      } catch (e) {
+        console.warn(`[cleservia] perceptron ${k} non réadapté : ${(e as Error).message}`);
       }
-      if (v.modele) perceptrons.remplacer(outil, nom, v.modele.poids, v.modele.biais, source);
-      lignes.push({ cle: k, exemples: v.exemples, decision: v.decision, perteAvant: v.perteAvant, perteApres: v.perteApres, taille: perceptrons.taille(outil, nom), raison: v.raison });
-      // Rend la main entre deux perceptrons : le serveur continue de répondre.
-      await new Promise((r) => setImmediate(r));
+      await pause();
+    };
+    for (const [k, ex] of parCle) await traiter(k, ex, false);
+    // Échelle estimée : chaque échelle saisie sur un scan donne la bonne valeur du perceptron de son axe — log de la
+    // cote réelle ÷ la cote attendue d'après les échelles des AUTRES scans (comme pour une clé jamais vue).
+    const saisies = await this.echelles();
+    for (const [nom, axe] of [['longueur', 'x'], ['hauteur', 'y']] as const) {
+      const ex: Array<{ x: number[]; y: number }> = [];
+      saisies.forEach((e, i) => {
+        const mm = axe === 'x' ? e.longueurMm : e.largeurMm;
+        if (!(typeof mm === 'number' && mm > 0) || !(e.longueurPx > 0) || (axe === 'y' && !(Number(e.largeurPx) > 0))) return;
+        const attendu = coteAttendue(saisies.filter((_, j) => j !== i), e, axe);
+        if (attendu > 0) ex.push({ x: zoomFeatures(e), y: Math.log(mm / attendu) });
+      });
+      if (ex.length) await traiter(`echelle-estimee/${nom}`, ex, true);
     }
+    const tot = await this.pg
+      .query('SELECT (SELECT count(*) FROM photos)::int AS photos, (SELECT count(DISTINCT photo_id) FROM scan_feedback)::int AS corriges')
+      .then((r) => r.rows[0] as { photos: number; corriges: number })
+      .catch(() => null);
     const res: Reentrainement = {
       version: REENTRAINEMENT_VERSION,
       date: new Date().toISOString(),
       scans: scans.size,
       exemples: [...parCle.values()].reduce((s, v) => s + v.length, 0),
+      scansTotal: tot ? Number(tot.photos) : undefined,
+      scansCorriges: tot ? Number(tot.corriges) : undefined,
+      echelles: saisies.length,
       remplaces: lignes.filter((l) => l.decision !== 'garde').length,
       etendus: lignes.filter((l) => l.taille === 'etendu').length,
       dureeMs: Date.now() - t0,
@@ -812,7 +858,7 @@ class LearningStore {
         [JSON.stringify(res)],
       )
       .catch((e: Error) => console.warn(`[cleservia] résumé du réentraînement non enregistré : ${e.message}`));
-    console.log(`[cleservia] modèle réadapté sur ${res.scans} scans corrigés (${res.exemples} exemples) : ${res.remplaces} perceptrons remplacés sur ${lignes.length}, ${res.etendus} en modèle étendu, ${res.dureeMs} ms.`);
+    console.log(`[cleservia] modèle réadapté sur ${res.scans} scans corrigés (${res.exemples} exemples, ${res.echelles} échelles saisies) : ${res.remplaces} perceptrons remplacés sur ${lignes.length}, ${res.etendus} en modèle étendu, ${res.dureeMs} ms.`);
     return res;
   }
 
@@ -823,7 +869,7 @@ class LearningStore {
       const { rows } = await this.pg.query(`SELECT weights FROM shadow_model WHERE name = 'reentrainement'`);
       const r = rows[0]?.weights as Reentrainement | undefined;
       if (r?.version === REENTRAINEMENT_VERSION) this.dernierReentrainement = r;
-      else await this.reentrainer('reentrainement-initial');
+      else await this.reentrainer('reentrainement-initial', true);
     } catch (e) {
       console.warn(`[cleservia] réentraînement du modèle impossible : ${(e as Error).message}`);
     }

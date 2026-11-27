@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { echantillonsClasse, entrainer, perte, reentrainerPerceptron, validationCroisee } from '../src/analysis/apprentissage/reentrainement';
+import { echantillonsClasse, empreinte, entrainer, perte, reentrainerPerceptron, reentrainerRegression, validationCroisee } from '../src/analysis/apprentissage/reentrainement';
 import { PerceptronBank, etendre, etiquettesEtendues, tailleEtendue } from '../src/analysis/apprentissage/perceptrons';
 import { capaciteStockage, paliersStockage } from '../src/analysis/apprentissage/stockage';
 
@@ -27,34 +27,34 @@ test('réentraînement : exemples « oui / non » tirés des descripteurs et des
   assert.equal(echantillonsClasse({ photo: [1, 2, 3, 4] }, { butee: 'ok', doubleProfil: 'oui' }).length, 0);
 });
 
-test('réentraînement : le modèle réentraîné remplace un modèle en service moins bon, pas un modèle déjà bon', () => {
+test('réentraînement : le modèle réentraîné remplace un modèle en service moins bon, pas un modèle déjà bon', async () => {
   const r = alea();
   // Vraie règle : oui quand x0 > 0,5.
   const samples = Array.from({ length: 60 }, () => {
     const x = [r(), r(), r()];
     return { x, y: x[0] > 0.5 ? 1 : 0 };
   });
-  const neutre = reentrainerPerceptron(samples, 3, { poids: [0, 0, 0], biais: 0 });
+  const neutre = await reentrainerPerceptron(samples, 3, { poids: [0, 0, 0], biais: 0 });
   assert.equal(neutre.decision, 'simple');
   assert.ok(Math.abs(neutre.perteAvant - 0.6931) < 0.001, 'modèle neutre : pile ou face');
   assert.ok(neutre.perteApres < 0.45, `perte ${neutre.perteApres}`);
   assert.ok(neutre.modele!.poids[0] > 2 * Math.abs(neutre.modele!.poids[1]), 'le poids de x0 domine');
   // Modèle en service déjà excellent : gardé.
-  const bon = reentrainerPerceptron(samples, 3, { poids: [40, 0, 0], biais: -20 });
+  const bon = await reentrainerPerceptron(samples, 3, { poids: [40, 0, 0], biais: -20 });
   assert.equal(bon.decision, 'garde');
   assert.equal(bon.modele, null);
   // Trop peu d'exemples : rien ne change.
-  assert.equal(reentrainerPerceptron(samples.slice(0, 5), 3, { poids: [0, 0, 0], biais: 0 }).decision, 'garde');
+  assert.equal((await reentrainerPerceptron(samples.slice(0, 5), 3, { poids: [0, 0, 0], biais: 0 })).decision, 'garde');
 });
 
-test('réentraînement : la taille du modèle n’augmente que si l’étendu calibre mieux sur des scans non vus', () => {
+test('réentraînement : la taille du modèle n’augmente que si l’étendu calibre mieux sur des scans non vus', async () => {
   const r = alea(5);
   // Règle qu'un modèle simple ne peut pas apprendre : oui quand x0 et x1 sont du même côté de 0,5 (produit).
   const produit = Array.from({ length: 120 }, () => {
     const x = [r(), r()];
     return { x, y: (x[0] - 0.5) * (x[1] - 0.5) > 0 ? 1 : 0 };
   });
-  const v = reentrainerPerceptron(produit, 2, { poids: [0, 0], biais: 0 });
+  const v = await reentrainerPerceptron(produit, 2, { poids: [0, 0], biais: 0 });
   assert.equal(v.decision, 'etendu', `simple ${v.perteSimple}, étendu ${v.perteEtendu}`);
   assert.equal(v.modele!.poids.length, tailleEtendue(2));
   assert.ok(v.perteEtendu! < v.perteSimple! - 0.02);
@@ -63,18 +63,73 @@ test('réentraînement : la taille du modèle n’augmente que si l’étendu ca
     const x = [r(), r()];
     return { x, y: x[0] > 0.5 ? 1 : 0 };
   });
-  assert.equal(reentrainerPerceptron(lineaire, 2, { poids: [0, 0], biais: 0 }).decision, 'simple');
+  assert.equal((await reentrainerPerceptron(lineaire, 2, { poids: [0, 0], biais: 0 })).decision, 'simple');
   // Moins de 40 exemples : l'étendu n'est même pas essayé.
-  assert.equal(reentrainerPerceptron(produit.slice(0, 30), 2, { poids: [0, 0], biais: 0 }).perteEtendu, null);
+  assert.equal((await reentrainerPerceptron(produit.slice(0, 30), 2, { poids: [0, 0], biais: 0 })).perteEtendu, null);
 });
 
-test('réentraînement : outils — perte, entraînement, validation croisée', () => {
+test('réentraînement : outils — perte, entraînement, validation croisée', async () => {
   const X = [[0], [0.1], [0.9], [1]], y = [0, 0, 1, 1];
   assert.ok(Math.abs(perte(X, y, { poids: [0], biais: 0 }) - Math.log(2)) < 1e-9);
   const m = entrainer(X, y, { l2: 0 });
   assert.ok(perte(X, y, m) < 0.3);
-  assert.ok(validationCroisee([...X, ...X, ...X], [...y, ...y, ...y]).perte < 0.6);
+  const cv = await validationCroisee([...X, ...X, ...X], [...y, ...y, ...y]);
+  assert.ok(cv.perte < 0.6);
+  // Taux de base (moitié de oui : pile ou face au mieux) : le modèle fait mieux que lui.
+  assert.ok(cv.base > 0.65 && cv.base > cv.perte, `base ${cv.base}`);
+  // Les pauses sont bien rendues entre les calculs.
+  let pauses = 0;
+  await validationCroisee([...X, ...X, ...X], [...y, ...y, ...y], { pause: async () => void pauses++ });
+  assert.ok(pauses >= 6, `pauses ${pauses}`);
   assert.deepEqual(entrainer([], []), { poids: [], biais: 0 });
+});
+
+test('réentraînement : un modèle qui fait pire que la moyenne des réponses revient à cette moyenne', async () => {
+  const r = alea(23);
+  // Réponses sans lien avec les entrées : 70 % de oui.
+  const hasard = Array.from({ length: 50 }, () => ({ x: [r(), r(), r()], y: r() < 0.7 ? 1 : 0 }));
+  // Modèle en service trompé (pire que pile ou face).
+  const v = await reentrainerPerceptron(hasard, 3, { poids: [3, -3, 2], biais: -1 });
+  assert.ok(v.perteAvant > 0.7, `avant ${v.perteAvant}`);
+  assert.equal(v.decision, 'simple');
+  assert.deepEqual(v.modele!.poids, [0, 0, 0]);
+  const taux = hasard.filter((e) => e.y).length / hasard.length;
+  assert.ok(Math.abs(1 / (1 + Math.exp(-v.modele!.biais)) - taux) < 1e-9, 'le biais donne le taux de oui');
+  assert.ok(v.perteApres < v.perteAvant);
+  // Modèle neutre et réponses sans lien : la moyenne fait mieux que pile ou face, sans aucun poids.
+  const neutre = await reentrainerPerceptron(hasard, 3, { poids: [0, 0, 0], biais: 0 });
+  assert.equal(neutre.decision, 'simple');
+  assert.deepEqual(neutre.modele!.poids, [0, 0, 0]);
+});
+
+test('réentraînement : perceptron de réglage à valeur connue (régression), sortie bornée', async () => {
+  const r = alea(3);
+  // Vraie règle : y = 0,2 × x0 − 0,05.
+  const ex = Array.from({ length: 30 }, () => {
+    const x = [r(), r()];
+    return { x, y: 0.2 * x[0] - 0.05 + (r() - 0.5) * 0.004 };
+  });
+  const v = await reentrainerRegression(ex, 2, { poids: [0, 0], biais: 0 }, [-0.3, 0.3]);
+  assert.equal(v.decision, 'simple');
+  assert.ok(Math.abs(v.modele!.poids[0] - 0.2) < 0.03, `poids ${v.modele!.poids[0]}`);
+  assert.ok(Math.abs(v.modele!.poids[1]) < 0.03);
+  assert.ok(v.perteApres < v.perteAvant * 0.2, `${v.perteAvant} → ${v.perteApres}`);
+  // Modèle en service déjà juste : gardé. Trop peu d'exemples : gardé.
+  assert.equal((await reentrainerRegression(ex, 2, { poids: [0.2, 0], biais: -0.05 }, [-0.3, 0.3])).decision, 'garde');
+  assert.equal((await reentrainerRegression(ex.slice(0, 5), 2, { poids: [0, 0], biais: 0 }, [-0.3, 0.3])).decision, 'garde');
+  // Écarts constants sans lien avec les entrées : correction moyenne seule.
+  const constant = Array.from({ length: 12 }, () => ({ x: [r(), r()], y: 0.04 + (r() - 0.5) * 0.002 }));
+  const c = await reentrainerRegression(constant, 2, { poids: [0, 0], biais: 0 }, [-0.3, 0.3]);
+  assert.equal(c.decision, 'simple');
+  assert.ok(Math.abs(c.modele!.poids[0] * 0.5 + c.modele!.poids[1] * 0.5 + c.modele!.biais - 0.04) < 0.005);
+});
+
+test('réentraînement : empreinte des exemples — inchangée tant que rien de nouveau', () => {
+  const a = [{ x: [0.1, 0.2], y: 1 }, { x: [0.3, 0.4], y: 0 }];
+  assert.equal(empreinte(a), empreinte(a.map((e) => ({ ...e, x: [...e.x] }))));
+  assert.notEqual(empreinte(a), empreinte([...a, { x: [0.5, 0.6], y: 1 }]));
+  assert.notEqual(empreinte(a), empreinte([{ x: [0.1, 0.2], y: 0 }, a[1]]));
+  assert.ok(empreinte(a).startsWith('2:'));
 });
 
 test('banque de perceptrons : modèle étendu chargé, utilisé, entraîné en service et sauvegardé', () => {
@@ -99,9 +154,14 @@ test('banque de perceptrons : modèle étendu chargé, utilisé, entraîné en s
   assert.equal(info.taille, 'etendu');
   assert.equal(info.entrees.length, info.poids.length);
   assert.deepEqual(etiquettesEtendues(['a', 'b']), ['a', 'b', 'a²', 'a × b', 'b²']);
+  // Réadaptation d'un perceptron de réglage : compte autant d'apprentissages que d'exemples.
+  const n2 = bank.nombreEntrees('echelle-estimee', 'longueur');
+  bank.remplacer('echelle-estimee', 'longueur', new Array(n2).fill(0), 0.05, 'test', 12);
+  assert.equal(bank.updates('echelle-estimee', 'longueur'), 12);
+  assert.ok(Math.abs(bank.predict('echelle-estimee', 'longueur', new Array(n2).fill(0.3)) - 0.05) < 1e-9);
   // Sauvegarde et restauration gardent la taille.
   const autre = new PerceptronBank();
-  assert.equal(autre.importState(bank.exportState()), 1);
+  assert.equal(autre.importState(bank.exportState()), 2);
   assert.equal(autre.taille('type', 'taillee'), 'etendu');
   assert.throws(() => bank.remplacer('type', 'taillee', [1, 2], 0), /taille de modèle/);
   // Remise à zéro : retour au modèle simple.
@@ -121,4 +181,15 @@ test('stockage : paliers dimensionnés sur la taille maximale de la base', () =>
   const petit = capaciteStockage(50, 3000, 10000, 0);
   assert.ok(petit.scansMax >= 600 && petit.scansMax < 630, `scans max ${petit.scansMax}`);
   assert.equal(capaciteStockage(750, 3000, 10000, 1e6).scansRestants, 0);
+});
+
+test('descripteurs : en mémoire sans base, les parties reçues s’ajoutent', async () => {
+  const bank = new PerceptronBank();
+  bank.remember('a', { type: [1, 2] });
+  bank.remember('a', { bout: [3] });
+  const d = await bank.descripteurs('a');
+  assert.deepEqual(d?.type, [1, 2]);
+  assert.deepEqual(d?.bout, [3]);
+  assert.equal(d?.photo.length, bank.nombreEntrees('photo', 'nettete'));
+  assert.equal(await bank.descripteurs('inconnu'), null);
 });

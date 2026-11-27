@@ -38,6 +38,9 @@ function toCsv(all: api.ScanDepths[]): string {
   return '﻿' + [head, ...lines].join('\r\n');
 }
 
+/** Erreur d'un perceptron : perte logarithmique (reconnaissance) ou écart type en % (réglage : carré moyen de l'écart en log). */
+const erreurModele = (v: number, mesure?: 'log' | 'carre') => (mesure === 'carre' ? `± ${(Math.sqrt(Math.max(0, v)) * 100).toFixed(1)} %` : v.toFixed(3));
+
 /** Profondeur des creux, en millimètres, de toutes les clés scannées (base cleservia) ; export CSV. */
 export function DepthsDialog({ onClose }: { onClose: () => void }) {
   const theme = useTheme();
@@ -170,7 +173,11 @@ export function DepthsDialog({ onClose }: { onClose: () => void }) {
               <b className="text-slate-900">Modèle réadapté sur les scans corrigés</b>
               {re && (
                 <span>
-                  {re.scans} scan{re.scans > 1 ? 's' : ''} · {re.exemples} exemples · {re.remplaces} perceptron{re.remplaces > 1 ? 's' : ''} amélioré{re.remplaces > 1 ? 's' : ''}
+                  {re.scans} scan{re.scans > 1 ? 's' : ''} utilisé{re.scans > 1 ? 's' : ''}
+                  {re.scansCorriges !== undefined && <> sur {re.scansCorriges} corrigé{re.scansCorriges > 1 ? 's' : ''}</>}
+                  {re.scansTotal !== undefined && <> ({re.scansTotal} enregistrés)</>} · {re.exemples} exemples
+                  {!!re.echelles && <> · {re.echelles} échelle{re.echelles > 1 ? 's' : ''} saisie{re.echelles > 1 ? 's' : ''}</>} · {re.remplaces} perceptron
+                  {re.remplaces > 1 ? 's' : ''} amélioré{re.remplaces > 1 ? 's' : ''}
                   {re.etendus > 0 && <> · {re.etendus} en modèle étendu</>}
                 </span>
               )}
@@ -189,8 +196,10 @@ export function DepthsDialog({ onClose }: { onClose: () => void }) {
               {re
                 ? `Dernière réadaptation le ${new Date(re.date).toLocaleString('fr-FR')}. `
                 : 'Pas encore de réadaptation enregistrée. '}
-              Chaque outil de reconnaissance est réentraîné sur tous les scans corrigés par leur formulaire ; il n'est remplacé que s'il se trompe moins sur des scans
-              qu'il n'a pas vus, et son modèle n'est agrandi que si cela le rend nettement plus juste. Refait automatiquement tous les 10 formulaires.
+              Chaque outil de reconnaissance est réentraîné sur tous les scans corrigés par leur formulaire, et l'échelle estimée sur toutes les échelles saisies ;
+              un outil n'est remplacé que s'il se trompe moins sur des scans qu'il n'a pas vus, et son modèle n'est agrandi que si cela le rend nettement plus juste.
+              Un scan sans formulaire ni échelle saisie ne donne pas de bonne réponse : il ne peut rien apprendre au modèle. Refait automatiquement tous les 10
+              formulaires.
             </p>
             {retrain.error && <p className="m-0 mt-1.5 text-rose-700">Réadaptation impossible : {retrain.error}</p>}
             {re && retrain.detail && (
@@ -210,8 +219,8 @@ export function DepthsDialog({ onClose }: { onClose: () => void }) {
                       <tr key={p.cle} className="border-t border-slate-100" title={p.raison}>
                         <td className="py-1 pr-2 font-mono text-slate-800">{p.cle}</td>
                         <td className="py-1 pr-2">{p.exemples}</td>
-                        <td className="py-1 pr-2">{p.perteAvant.toFixed(3)}</td>
-                        <td className="py-1 pr-2">{p.perteApres.toFixed(3)}</td>
+                        <td className="py-1 pr-2">{erreurModele(p.perteAvant, p.mesure)}</td>
+                        <td className="py-1 pr-2">{erreurModele(p.perteApres, p.mesure)}</td>
                         <td className="py-1 pr-2">
                           {p.decision === 'garde' ? (
                             <span className="text-slate-500">gardé ({p.raison})</span>
@@ -225,7 +234,9 @@ export function DepthsDialog({ onClose }: { onClose: () => void }) {
                     ))}
                   </tbody>
                 </table>
-                <p className="m-0 mt-1 text-[11px] text-slate-500">Erreur : perte logarithmique moyenne (0 = toujours juste, 0,69 = au hasard).</p>
+                <p className="m-0 mt-1 text-[11px] text-slate-500">
+                  Erreur : perte logarithmique moyenne (0 = toujours juste, 0,69 = au hasard) ; pour l'échelle, écart type en % entre la cote estimée et la cote saisie.
+                </p>
               </div>
             )}
           </div>

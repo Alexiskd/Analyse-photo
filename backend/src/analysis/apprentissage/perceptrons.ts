@@ -252,14 +252,15 @@ export class PerceptronBank {
 
   /**
    * Remplace les poids d'un perceptron par ceux d'un réentraînement (taille simple ou étendue) ; l'ancien état reste
-   * dans l'historique des pondérations.
+   * dans l'historique des pondérations. `appris` : nombre d'exemples du réentraînement, quand il doit compter comme
+   * autant d'apprentissages (perceptron qui ne s'applique qu'après quelques apprentissages).
    */
-  remplacer(outil: string, nom: string, poids: number[], biais: number, source = 'reentrainement') {
+  remplacer(outil: string, nom: string, poids: number[], biais: number, source = 'reentrainement', appris = 0) {
     const d = this.def(outil, nom);
     const n = N[d.entree];
     if (poids.length !== n && poids.length !== tailleEtendue(n)) throw new Error(`taille de modèle inattendue pour ${key(d)} : ${poids.length}`);
     const cur = this.state.get(key(d))!;
-    const s: PerceptronState = { poids: poids.map((w) => (Number.isFinite(w) ? r4(w) : 0)), biais: Number.isFinite(biais) ? r4(biais) : 0, updates: cur.updates + 1 };
+    const s: PerceptronState = { poids: poids.map((w) => (Number.isFinite(w) ? r4(w) : 0)), biais: Number.isFinite(biais) ? r4(biais) : 0, updates: Math.max(cur.updates + 1, Math.round(appris) || 0) };
     this.state.set(key(d), s);
     this.persist(d, s, source, null);
   }
@@ -300,30 +301,58 @@ export class PerceptronBank {
   /** Descripteurs d'une photo (mémoire, puis cleservia). */
   async descripteurs(id: string): Promise<Descripteurs | null> {
     const m = this.descr.get(id);
-    if (m) return m;
-    if (!this.pg) return null;
+    // En mémoire et complet (scan fait depuis le démarrage, ou déjà relu de la base).
+    if (m && !this.partiels.has(id)) return m;
+    if (!this.pg) return m ?? null;
     try {
+      // Écritures en attente d'abord : la base contient alors tout ce qui est connu de ce scan.
+      await this.saving;
       const { rows } = await this.pg.query('SELECT descripteurs FROM photos WHERE id = $1', [id]);
       const d = rows[0]?.descripteurs as Descripteurs | undefined;
-      if (d?.photo) this.descr.set(id, d);
-      return d ?? null;
+      if (d?.photo) {
+        this.descr.set(id, d);
+        this.partiels.delete(id);
+        return d;
+      }
+      return m ?? d ?? null;
     } catch {
-      return null;
+      return m ?? null;
     }
   }
 
+  /**
+   * Scans dont la mémoire ne connaît peut-être qu'une partie des descripteurs (scan relu après un redémarrage, dont
+   * seules certaines étapes ont été refaites) → parties reçues depuis le démarrage. Le reste est en base et ne doit
+   * pas être écrasé.
+   */
+  private partiels = new Map<string, Partial<Descripteurs>>();
+
   /** Mémorise (et enregistre dans cleservia) une partie des descripteurs d'une photo. */
   remember(id: string, part: Partial<Descripteurs>) {
-    const prev = this.descr.get(id) ?? { photo: new Array(N.photo).fill(0) };
-    const next = { ...prev, ...part };
-    this.descr.set(id, next);
-    if (this.descr.size > 500) this.descr.delete(this.descr.keys().next().value as string);
+    const connu = this.descr.get(id);
     const pg = this.pg;
-    if (pg)
-      this.saving = this.saving
-        .then(() => pg.query('UPDATE photos SET descripteurs = $2::jsonb WHERE id = $1', [id, JSON.stringify(next)]))
-        .then(() => undefined)
-        .catch(() => undefined);
+    const vide = { photo: new Array(N.photo).fill(0) };
+    // Premier passage depuis le démarrage : ce qui est en base pour ce scan n'est pas en mémoire.
+    if (!connu && pg) this.partiels.set(id, {});
+    const recu = this.partiels.get(id);
+    if (recu) Object.assign(recu, part);
+    const next = { ...(connu ?? vide), ...part };
+    this.descr.set(id, next);
+    if (this.descr.size > 500) {
+      const vieux = this.descr.keys().next().value as string;
+      this.descr.delete(vieux);
+      this.partiels.delete(vieux);
+    }
+    if (!pg) return;
+    // Scan partiel : fusion en base (seules les parties reçues depuis le démarrage sont remplacées). Un scan relu après
+    // un redémarrage garde ainsi les descripteurs de son premier passage, qui servent à l'apprentissage.
+    const [sql, params] = recu
+      ? [`UPDATE photos SET descripteurs = $3::jsonb || COALESCE(descripteurs, '{}'::jsonb) || $2::jsonb WHERE id = $1`, [id, JSON.stringify(recu), JSON.stringify(vide)]]
+      : ['UPDATE photos SET descripteurs = $2::jsonb WHERE id = $1', [id, JSON.stringify(next)]];
+    this.saving = this.saving
+      .then(() => pg.query(sql, params))
+      .then(() => undefined)
+      .catch(() => undefined);
   }
 
   /** Tableau de la banque : chaque outil, ses perceptrons, leurs poids et (si une photo est donnée) leur sortie. */

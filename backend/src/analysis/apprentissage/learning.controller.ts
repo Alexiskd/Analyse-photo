@@ -260,7 +260,7 @@ export class LearningController {
   /** Réadapte maintenant le modèle sur tous les scans corrigés par leur formulaire ; rend le résumé. */
   @Post('reentrainer')
   async reentrainer() {
-    return { reentrainement: await learning.reentrainer('reentrainement-manuel') };
+    return { reentrainement: await learning.reentrainer('reentrainement-manuel', true) };
   }
 
   /**

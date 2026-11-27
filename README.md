@@ -935,3 +935,22 @@ poids restent dans l'historique des pondérations ; un modèle étendu continue 
 750 Mo) : photo complète pour les 3 000 derniers scans (150 avant), photo ou aperçu et données d'apprentissage pour
 les 10 000 derniers (3 000 avant) ; au-delà, vignette et mesures. Estimation : environ 30 000 scans avant que les plus
 anciens ne soient résumés par jour. Le rapport affiche la place estimée restante.
+
+### Réadaptation complète : échelles saisies, retour à la moyenne, calcul qui ne bloque plus
+
+Première réadaptation en service (27 nov.) : 61 scans corrigés utilisés, 743 exemples, 8 perceptrons remplacés sur
+18 — mais 112 s de calcul pendant lesquelles le serveur répondait mal. Corrigé et complété :
+
+- **Calcul découpé et quatre fois plus court** (`reentrainement.ts` : matrices à plat, arrêt dès que le gradient est
+  négligeable, pause entre deux calculs) : le serveur répond pendant la réadaptation. Un perceptron sans nouvel
+  exemple depuis la dernière fois n'est pas recalculé (empreinte de ses exemples), sauf réadaptation demandée.
+- **Échelle estimée réadaptée sur toutes les échelles saisies** : pour chaque échelle saisie, la bonne valeur du
+  perceptron de l'axe est connue (log de la cote réelle ÷ la cote attendue d'après les échelles des autres scans) ;
+  régression jugée en validation croisée, mêmes règles de remplacement.
+- **Retour à la moyenne** : un perceptron qui fait pire que la simple moyenne des réponses (aucune entrée ne distingue
+  les cas) est ramené à cette moyenne au lieu de garder des poids trompeurs.
+- **Descripteurs préservés** (`perceptrons.remember`) : un scan relu après un redémarrage ne perd plus les
+  descripteurs de son premier passage (fusion en base au lieu d'un remplacement) — ils servent à l'apprentissage.
+- Le rapport indique les scans utilisés sur les scans corrigés et enregistrés. Un scan sans formulaire ni échelle
+  saisie ne donne pas de bonne réponse : il ne peut rien apprendre au modèle. Le calibrage de la profondeur réelle
+  n'apprend que des profondeurs réelles saisies dans le formulaire.
