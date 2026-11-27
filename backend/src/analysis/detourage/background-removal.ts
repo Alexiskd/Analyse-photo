@@ -15,6 +15,10 @@ const WORK_EDGE = 1200;
 
 export interface BackgroundResult {
   alpha: Uint8Array;
+  /** Masque binaire à la taille de travail (segmentation directe, masque d'affichage). */
+  work: { mask: Uint8Array; width: number; height: number; scale: number };
+  /** Durées des étapes (ms) : gomme, bord + surface, ombre, agrandissement, total. */
+  ms: Record<string, number>;
   shadow: ShadowReport;
   /** Vignette PNG du détourage (rendu enregistré pour l'apprentissage), en data URL. */
   thumbnail: string;
@@ -29,16 +33,20 @@ export async function removeBackground(rgb: Uint8Array, width: number, height: n
 export async function removeBackgroundDetailed(rgb: Uint8Array, width: number, height: number, opts?: ShadowOptions): Promise<BackgroundResult> {
   // Calcul lourd (~0,5 s) laissé après l'envoi de la réponse : la photo s'affiche d'abord.
   await new Promise((r) => setImmediate(r));
+  const t0 = performance.now();
   const scale = Math.min(1, WORK_EDGE / Math.max(width, height));
   const gray = resizeArea(rgbToGray(rgb, width, height), scale);
   const { mask } = eraseBackground(workChannels(rgb, width, height, scale), gray);
+  const t1 = performance.now();
   // Bord affiné au mi-niveau métal / fond (même méthode que les repères), puis filtre de surface : trous bouchés,
   // îlots retirés, contour dé-crénelé (surface de la tête mieux détectée).
   refineMaskEdges(mask, gray, gray.width, gray.height);
   filterSurface(mask, gray.width, gray.height);
+  const t2 = performance.now();
   // Ombre portée collée à la clé (bande lisse d'épaisseur régulière) : retirée, puis contour re-filtré.
   const shadow = cutShadow(mask, gray, opts);
   if (shadow.removedPx) filterSurface(mask, gray.width, gray.height);
+  const t3 = performance.now();
   const small = Buffer.alloc(mask.length);
   for (let i = 0; i < mask.length; i++) small[i] = mask[i] ? 255 : 0;
   const full = await sharp(small, { raw: { width: gray.width, height: gray.height, channels: 1 } })
@@ -48,6 +56,7 @@ export async function removeBackgroundDetailed(rgb: Uint8Array, width: number, h
     .toBuffer();
   if (full.length !== width * height) throw new Error('masque de taille inattendue');
   const alpha = new Uint8Array(full.buffer, full.byteOffset, full.length);
+  const t4 = performance.now();
   let fg = 0;
   for (let i = 0; i < alpha.length; i += 16) if (alpha[i] >= 128) fg++;
   if (fg === 0) throw new Error('Aucune clé trouvée par la gomme de fond.');
@@ -58,7 +67,14 @@ export async function removeBackgroundDetailed(rgb: Uint8Array, width: number, h
     .toBuffer()
     .then((b) => `data:image/png;base64,${b.toString('base64')}`)
     .catch(() => '');
-  return { alpha, shadow, thumbnail };
+  const r = (v: number) => Math.round(v);
+  return {
+    alpha,
+    shadow,
+    thumbnail,
+    work: { mask, width: gray.width, height: gray.height, scale },
+    ms: { gomme: r(t1 - t0), bord: r(t2 - t1), ombre: r(t3 - t2), masque: r(t4 - t3), total: r(performance.now() - t0) },
+  };
 }
 
 /** Rotation de 90° d'un masque d'un canal (même convention que ImageStoreService.rotate). */

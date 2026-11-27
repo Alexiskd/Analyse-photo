@@ -111,6 +111,10 @@ export default function App() {
   // affichée (pas de nouveau téléchargement depuis le serveur).
   const [preview, setPreview] = useState<ImageBitmap | null>(null);
   const preloaded = useRef(new Map<string, ImageBitmap>());
+  // Outil 2 : clé détourée composée dès que le masque est prêt, en parallèle du placement (clé « id:version »).
+  const cutoutCache = useRef(new Map<string, Promise<ImageBitmap>>());
+  // Début du chargement de la photo (mesure du temps d'affichage de la clé détourée).
+  const openedAt = useRef(0);
   const [calib, setCalib] = useState<Calibration>(EMPTY_CALIBRATION);
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   /** Écart réel saisi par l'utilisateur entre chaque repère et le précédent (le premier : la butée), en mm ; null = non saisi. */
@@ -519,12 +523,21 @@ export default function App() {
     if (!image || !showCutout || !bitmap) return;
     let cancelled = false;
     setInfo('Détourage de la clé (gomme locale)…');
-    // Masque léger du serveur posé sur la photo déjà chargée (pas de PNG détouré de toute la photo).
-    composeCutout(bitmap, api.maskUrl(image))
+    // Masque léger du serveur posé sur la photo déjà chargée (pas de PNG détouré de toute la photo) ; déjà composé
+    // pendant le placement quand la photo vient d'être envoyée.
+    const cached = bitmap === preloaded.current.get(image.id) ? cutoutCache.current.get(`${image.id}:${image.version}`) : undefined;
+    (cached ?? composeCutout(bitmap, api.maskUrl(image)))
       .then((bmp) => {
         if (cancelled) return;
         setCutout(bmp);
-        setInfo('Clé détourée : arrière-plan retiré automatiquement (gomme locale).');
+        const ms = image.detourageMs;
+        const total = openedAt.current ? Math.round(performance.now() - openedAt.current) : null;
+        openedAt.current = 0;
+        setInfo(
+          'Clé détourée : arrière-plan retiré automatiquement (gomme locale)' +
+            (ms?.total ? ` — détourage ${ms.total} ms, préparation ${ms.preparation ?? 0} ms` : '') +
+            (total ? `, affichée ${total} ms après l'ouverture.` : '.'),
+        );
       })
       .catch((e) => !cancelled && setInfo(errorText(e)));
     return () => {
@@ -617,12 +630,21 @@ export default function App() {
       if (preloaded.current.size > 4) preloaded.current.delete(preloaded.current.keys().next().value as string);
     }
     const img: LoadedImage = { ...uploaded, fileName: file.name };
+    // Détourage affiché sans attendre le placement : masque demandé et composé sur l'aperçu en parallèle.
+    if (p.preview) {
+      const k = `${img.id}:${img.version}`;
+      cutoutCache.current.set(k, composeCutout(p.preview, api.maskUrl(img)));
+      if (cutoutCache.current.size > 4) cutoutCache.current.delete(cutoutCache.current.keys().next().value as string);
+    }
     try {
-      const kf = await api.keyFrame(img);
+      // Étape 3 préparée côté serveur : repère de la clé + butée / pointe en un seul aller-retour.
+      const pl = await api.placementInit(img);
+      img.detourageMs = pl.detourageMs;
+      const kf = pl.frame;
       // Clé toujours placée comme sur le modèle du scan : TÊTE À GAUCHE, DENTS EN HAUT, sans que l'utilisateur la place.
       // n (vers les entailles) pointe vers le haut de l'écran ; si la pointe tombe alors à gauche, la photo est
       // affichée en miroir (une rotation seule ne peut pas changer ce sens). La photo elle-même n'est pas modifiée.
-      const ends = await api.autoKeyEnds(img).catch(() => null);
+      const ends = pl.ends;
       // s = −1 : clé retournée (les entailles sont du côté opposé à n).
       const angleFor = (flip: boolean, s = 1) => {
         const nx = flip ? -kf.n[0] : kf.n[0];
@@ -676,6 +698,7 @@ export default function App() {
       let uploaded;
       let angle: number | null = null;
       // Aperçu immédiat : la photo s'affiche pendant l'envoi, le détourage et le placement automatique.
+      openedAt.current = performance.now();
       const prepared = await preparePhoto(file);
       if (prepared.preview && prepared.width) {
         setImage(null);

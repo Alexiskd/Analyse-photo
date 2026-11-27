@@ -143,6 +143,24 @@ export class AnalysisController {
     return perceptrons.list(d);
   }
 
+  /**
+   * Préparation de l'étape 3 (orientation) en UN seul aller-retour : repère de la clé (avec le bas de la tête) et
+   * cran de butée / pointe automatiques (null si introuvables), calculés sur la segmentation déjà prête.
+   */
+  @Get(':id/placement')
+  placement(@Param('id', ParseUUIDPipe) id: string) {
+    const seg = this.store.segmentation(id);
+    const f = keyFrame(seg);
+    if (!f) throw new UnprocessableEntityException('Aucune clé détectée sur la photo.');
+    let ends: ReturnType<ImageStoreService['autoEnds']> | null = null;
+    try {
+      ends = this.store.autoEnds(id);
+    } catch {
+      ends = null;
+    }
+    return { frame: { ...f, headBottom: headBottomOffset(seg, f) }, ends, detourageMs: this.store.info(this.store.get(id)).detourageMs ?? null };
+  }
+
   /** Cran de butée et pointe placés automatiquement, avec les axes X,Y correspondants. */
   @Get(':id/key-ends')
   keyEnds(@Param('id', ParseUUIDPipe) id: string): KeyEnds {

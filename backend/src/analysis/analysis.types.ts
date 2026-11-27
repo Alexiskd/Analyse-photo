@@ -9,6 +9,8 @@ export interface ImageInfo {
   background?: 'removed-ai' | 'pending' | 'error';
   /** Message d'erreur du détourage. */
   backgroundError?: string;
+  /** Durées du détourage (ms), null tant qu'il n'est pas fini. */
+  detourageMs?: Record<string, number> | null;
   /** Jeton JWT chiffré (JWE) des facteurs d'échelle X / Y de la photo (équation du second degré). */
   factorsToken?: string;
 }
