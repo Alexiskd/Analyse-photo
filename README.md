@@ -954,3 +954,19 @@ Première réadaptation en service (27 nov.) : 61 scans corrigés utilisés, 743
 - Le rapport indique les scans utilisés sur les scans corrigés et enregistrés. Un scan sans formulaire ni échelle
   saisie ne donne pas de bonne réponse : il ne peut rien apprendre au modèle. Le calibrage de la profondeur réelle
   n'apprend que des profondeurs réelles saisies dans le formulaire.
+
+### Filigrane en travers de la clé (photo de banque d'images)
+
+Scan du 27 nov. (`vue-supérieure-principale-plate-carrée`, 1067 × 1600) : le filigrane pâle écrit en travers de la
+photo était pris pour du métal. Le complément par les contours refermait ses lettres en deux « ailes » accrochées à
+la lame (6 150 px ajoutés) ; la clé paraissait plus large au milieu, la pointe était placée sur la tête, la butée
+n'était pas trouvée et la clé restait penchée.
+
+`detourage/edge-complete.ts` écarte désormais une zone ajoutée quand elle réunit trois signes : elle ne tient à la
+clé que par un bout (moins du quart de son pourtour), son pourtour libre est presque partout aussi pâle que le fond,
+et elle est remplie de contours (`FILIGRANE`). Une tête brillante perdue ne les réunit pas (pourtour marqué,
+intérieur lisse) et reste complétée. Le rapport du détourage indique `filigranePx`.
+
+Sur cette photo : pointe et butée au bon endroit, cran de butée reconnu, 4 creux trouvés. Les 7 photos de référence
+donnent un masque identique, au pixel près. Limite : les bouts de lettres qui touchent la clé restent en petites
+bosses sur ses flancs à la hauteur du filigrane ; une photo sans filigrane reste préférable pour mesurer.
