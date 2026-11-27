@@ -329,7 +329,12 @@ export interface Reentrainement {
   remplaces: number;
   etendus: number;
   dureeMs: number;
-  perceptrons: Array<{ cle: string; exemples: number; decision: 'garde' | 'simple' | 'etendu'; perteAvant: number; perteApres: number; taille: 'simple' | 'etendu'; raison: string }>;
+  /** Scans enregistrés, scans corrigés par un formulaire, échelles saisies reprises. */
+  scansTotal?: number;
+  scansCorriges?: number;
+  echelles?: number;
+  /** mesure : perte logarithmique (reconnaissance) ou carré moyen de l'écart en log (réglage, ex. échelle). */
+  perceptrons: Array<{ cle: string; exemples: number; decision: 'garde' | 'simple' | 'etendu'; perteAvant: number; perteApres: number; taille: 'simple' | 'etendu'; raison: string; mesure?: 'log' | 'carre' }>;
 }
 /** Réadapte maintenant le modèle sur tous les scans corrigés (peut prendre quelques secondes). */
 export const reentrainer = () => request<{ reentrainement: Reentrainement | null }>('/api/learning/reentrainer', { method: 'POST' });

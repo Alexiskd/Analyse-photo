@@ -13,8 +13,10 @@
  * 3. modèle ÉTENDU (entrées + carrés + produits deux à deux), jugé de même, dès 40 exemples ;
  * 4. le modèle en service n'est remplacé que si le réentraîné fait mieux d'au moins 2 % ; la taille n'augmente que si
  *    l'étendu fait nettement mieux que le simple (5 % et 0,02 de perte au moins). Sinon rien ne change.
- * Les perceptrons de réglage (décalages appris pas à pas) ne sont pas réentraînés : leur cible n'est pas une valeur
- * connue mais « un peu plus » ou « un peu moins ». Partie pure, testable sans base.
+ * Un perceptron qui fait pire que la moyenne des réponses (aucune entrée ne distingue les cas) revient à cette moyenne.
+ * Les perceptrons de réglage dont la bonne valeur est connue (échelle estimée : cote réelle saisie) sont réentraînés de
+ * même, en régression. Ceux appris pas à pas (« un peu plus », « un peu moins ») ne le sont pas : leur cible n'est pas
+ * une valeur connue. Calcul découpé (pauses) pour que le serveur continue de répondre. Partie pure, testable sans base.
  */
 import type { ScanForm } from './learning-store';
 import { Descripteurs, etendre, tailleEtendue } from './perceptrons';
@@ -99,59 +101,148 @@ export function perte(X: number[][], y: number[], m: Modele): number {
   return s / X.length;
 }
 
+/** Entrées centrées et réduites, rangées à plat (calcul rapide) ; une entrée constante ne compte pas. */
+interface Lot {
+  Z: Float64Array;
+  y: Float64Array;
+  m: number;
+  n: number;
+  moy: Float64Array;
+  ect: Float64Array;
+}
+
+function lot(X: number[][], y: number[]): Lot {
+  const m = X.length, n = X[0]?.length ?? 0;
+  const moy = new Float64Array(n), ect = new Float64Array(n), Z = new Float64Array(m * n);
+  for (let j = 0; j < n; j++) {
+    let s = 0;
+    for (let i = 0; i < m; i++) s += X[i][j];
+    moy[j] = m ? s / m : 0;
+    let v = 0;
+    for (let i = 0; i < m; i++) v += (X[i][j] - moy[j]) ** 2;
+    ect[j] = m ? Math.sqrt(v / m) : 0;
+    if (ect[j] > 1e-9) for (let i = 0; i < m; i++) Z[i * n + j] = (X[i][j] - moy[j]) / ect[j];
+  }
+  return { Z, y: Float64Array.from(y), m, n, moy, ect };
+}
+
 /**
- * Régression logistique par descente de gradient sur le lot complet. Les entrées sont centrées et réduites le temps du
- * calcul (toutes pèsent pareil, la descente converge vite), puis les poids sont ramenés aux entrées d'origine ; une
- * légère pénalité sur les poids évite de coller à quelques exemples. Déterministe.
+ * Descente de gradient sur les lignes `rows` d'un lot (logistique ou linéaire), arrêtée dès que le gradient est
+ * négligeable. Rend les poids dans l'espace centré-réduit.
  */
-export function entrainer(X: number[][], y: number[], o: { epoques?: number; l2?: number } = {}): Modele {
-  const n = X[0]?.length ?? 0, m = X.length;
-  if (!m) return { poids: new Array(n).fill(0), biais: 0 };
-  const moy = Array.from({ length: n }, (_, j) => X.reduce((s, x) => s + x[j], 0) / m);
-  const ect = Array.from({ length: n }, (_, j) => Math.sqrt(X.reduce((s, x) => s + (x[j] - moy[j]) ** 2, 0) / m));
-  // Entrée constante : aucun poids (elle ne distingue rien).
-  const Z = X.map((x) => x.map((v, j) => (ect[j] > 1e-9 ? (v - moy[j]) / ect[j] : 0)));
-  const w = new Array(n).fill(0);
+function descente(L: Lot, rows: Int32Array, l2: number, logistique: boolean, epoques: number): { w: Float64Array; b: number } {
+  const { Z, y, n } = L, k = rows.length;
+  const w = new Float64Array(n), g = new Float64Array(n);
   let b = 0;
-  const l2 = o.l2 ?? 0.01;
-  const pas = Math.min(1, 4 / (1 + n));
-  for (let e = 0; e < (o.epoques ?? 600); e++) {
-    const g = new Array(n).fill(0);
+  if (!k) return { w, b };
+  // Pas sûr : la courbure est bornée par le nombre d'entrées (÷ 4 en logistique).
+  const pas = logistique ? Math.min(1, 4 / (1 + n)) : 1 / (1 + n);
+  for (let e = 0; e < epoques; e++) {
+    g.fill(0);
     let gb = 0;
-    for (let i = 0; i < m; i++) {
-      const err = sortie({ poids: w, biais: b }, Z[i]) - y[i];
-      for (let j = 0; j < n; j++) g[j] += err * Z[i][j];
+    for (let r = 0; r < k; r++) {
+      const o = rows[r] * n;
+      let z = b;
+      for (let j = 0; j < n; j++) z += w[j] * Z[o + j];
+      const err = (logistique ? 1 / (1 + Math.exp(-Math.max(-30, Math.min(30, z)))) : z) - y[rows[r]];
+      for (let j = 0; j < n; j++) g[j] += err * Z[o + j];
       gb += err;
     }
-    for (let j = 0; j < n; j++) w[j] -= pas * (g[j] / m + l2 * w[j]);
-    b -= pas * (gb / m);
+    let max = Math.abs(gb / k);
+    for (let j = 0; j < n; j++) {
+      const d = g[j] / k + l2 * w[j];
+      w[j] -= pas * d;
+      if (Math.abs(d) > max) max = Math.abs(d);
+    }
+    b -= pas * (gb / k);
+    if (max < 2e-4) break;
   }
-  const poids = w.map((v, j) => (ect[j] > 1e-9 ? v / ect[j] : 0));
-  return { poids, biais: b - poids.reduce((s, v, j) => s + v * moy[j], 0) };
+  return { w, b };
+}
+
+/** Erreur moyenne sur les lignes `rows` : perte logarithmique (logistique) ou carré de l'écart (linéaire). */
+function erreur(L: Lot, rows: Int32Array, w: Float64Array, b: number, logistique: boolean): number {
+  const { Z, y, n } = L;
+  let s = 0;
+  for (let r = 0; r < rows.length; r++) {
+    const o = rows[r] * n;
+    let z = b;
+    for (let j = 0; j < n; j++) z += w[j] * Z[o + j];
+    if (logistique) {
+      const p = Math.min(1 - 1e-6, Math.max(1e-6, 1 / (1 + Math.exp(-Math.max(-30, Math.min(30, z))))));
+      s -= y[rows[r]] * Math.log(p) + (1 - y[rows[r]]) * Math.log(1 - p);
+    } else s += (z - y[rows[r]]) ** 2;
+  }
+  return rows.length ? s / rows.length : 0;
+}
+
+/** Poids ramenés aux entrées d'origine. */
+function modeleDe(L: Lot, w: Float64Array, b: number): Modele {
+  const poids = Array.from(w, (v, j) => (L.ect[j] > 1e-9 ? v / L.ect[j] : 0));
+  return { poids, biais: b - poids.reduce((s, v, j) => s + v * L.moy[j], 0) };
+}
+
+const toutes = (m: number) => Int32Array.from({ length: m }, (_, i) => i);
+
+/**
+ * Régression logistique sur le lot complet. Les entrées sont centrées et réduites le temps du calcul (toutes pèsent
+ * pareil, la descente converge vite), puis les poids sont ramenés aux entrées d'origine ; une légère pénalité sur les
+ * poids évite de coller à quelques exemples. Déterministe.
+ */
+export function entrainer(X: number[][], y: number[], o: { epoques?: number; l2?: number; lineaire?: boolean } = {}): Modele {
+  const L = lot(X, y);
+  if (!L.m) return { poids: new Array(L.n).fill(0), biais: 0 };
+  const { w, b } = descente(L, toutes(L.m), o.l2 ?? 0.01, !o.lineaire, o.epoques ?? 600);
+  return modeleDe(L, w, b);
 }
 
 /** Pénalités essayées : la meilleure en validation croisée est gardée (modèle simple et modèle étendu jugés à armes égales). */
 const PENALITES = [0.03, 0.003, 0.0003];
+const PENALITES_LINEAIRE = [1, 0.1, 0.01];
+
+/** Pause rendue entre deux calculs : le serveur continue de répondre pendant une réadaptation. */
+export type Pause = () => Promise<void>;
 
 /**
- * Perte en validation croisée (k parts : un exemple sur k mis de côté à tour de rôle, le modèle ne l'a jamais vu), pour
- * la meilleure pénalité. Rend la perte et la pénalité retenue.
+ * Erreur en validation croisée (k parts : un exemple sur k mis de côté à tour de rôle, le modèle ne l'a jamais vu), pour
+ * la meilleure pénalité. Rend l'erreur, la pénalité retenue, et l'erreur du « taux de base » (aucune entrée : la
+ * moyenne des réponses), qui sert de plancher — un modèle qui fait pire que lui n'apprend rien.
  */
-export function validationCroisee(X: number[][], y: number[], k = 5): { perte: number; l2: number } {
-  const n = X.length;
-  const parts = Math.max(2, Math.min(k, n));
-  let best = { perte: Infinity, l2: PENALITES[0] };
-  for (const l2 of PENALITES) {
+export async function validationCroisee(X: number[][], y: number[], o: { k?: number; lineaire?: boolean; pause?: Pause } = {}): Promise<{ perte: number; l2: number; base: number }> {
+  const L = lot(X, y);
+  const logistique = !o.lineaire;
+  const parts = Math.max(2, Math.min(o.k ?? 5, L.m));
+  const dedans = (p: number) => Int32Array.from(toutes(L.m).filter((i) => i % parts !== p));
+  const dehors = (p: number) => Int32Array.from(toutes(L.m).filter((i) => i % parts === p));
+  const zero = new Float64Array(L.n);
+  let base = 0;
+  for (let p = 0; p < parts; p++) {
+    const tr = dedans(p), te = dehors(p);
+    let moy = 0;
+    for (const i of tr) moy += L.y[i];
+    moy = tr.length ? moy / tr.length : 0.5;
+    const b = logistique ? Math.log(Math.min(0.98, Math.max(0.02, moy)) / (1 - Math.min(0.98, Math.max(0.02, moy)))) : moy;
+    base += erreur(L, te, zero, b, logistique) * te.length;
+  }
+  let best = { perte: Infinity, l2: 0 };
+  for (const l2 of logistique ? PENALITES : PENALITES_LINEAIRE) {
     let s = 0;
     for (let p = 0; p < parts; p++) {
-      const test = (i: number) => i % parts === p;
-      const m = entrainer(X.filter((_, i) => !test(i)), y.filter((_, i) => !test(i)), { l2, epoques: 300 });
-      const Xt = X.filter((_, i) => test(i)), yt = y.filter((_, i) => test(i));
-      s += perte(Xt, yt, m) * Xt.length;
+      const { w, b } = descente(L, dedans(p), l2, logistique, 300);
+      const te = dehors(p);
+      s += erreur(L, te, w, b, logistique) * te.length;
+      await o.pause?.();
     }
-    if (s / n < best.perte) best = { perte: s / n, l2 };
+    if (s / L.m < best.perte) best = { perte: s / L.m, l2 };
   }
-  return best;
+  return { ...best, base: base / L.m };
+}
+
+/** Modèle « taux de base » : aucun poids, le biais donne la moyenne des réponses. */
+function tauxDeBase(y: number[], n: number, logistique: boolean): Modele {
+  const moy = y.reduce((a, b) => a + b, 0) / Math.max(1, y.length);
+  const p = Math.min(0.98, Math.max(0.02, moy));
+  return { poids: new Array(n).fill(0), biais: logistique ? Math.log(p / (1 - p)) : moy };
 }
 
 /** Exemples minimum pour réentraîner un perceptron, et pour essayer le modèle étendu. */
@@ -162,36 +253,78 @@ export interface Verdict {
   /** garde : modèle en service gardé ; simple / etendu : remplacé par le modèle réentraîné de cette taille. */
   decision: 'garde' | 'simple' | 'etendu';
   exemples: number;
-  /** Perte du modèle en service, du simple et de l'étendu (validation croisée) ; null : non essayé. */
+  /** Erreur du modèle en service, du simple et de l'étendu (validation croisée) ; null : non essayé. */
   perteAvant: number;
   perteSimple: number | null;
   perteEtendu: number | null;
-  /** Perte du modèle retenu. */
+  /** Erreur du modèle retenu. */
   perteApres: number;
   modele: Modele | null;
   raison: string;
 }
 
+const r4 = (v: number) => Math.round(v * 10000) / 10000;
+
 /**
  * Réentraîne un perceptron de reconnaissance. `n` : nombre d'entrées ; `actuel` : poids en service (n poids, ou
  * n + carrés et produits pour un modèle déjà étendu).
  */
-export function reentrainerPerceptron(samples: Array<{ x: number[]; y: number }>, n: number, actuel: Modele): Verdict {
-  const r4 = (v: number) => Math.round(v * 10000) / 10000;
+export async function reentrainerPerceptron(samples: Array<{ x: number[]; y: number }>, n: number, actuel: Modele, pause?: Pause): Promise<Verdict> {
   const X = samples.map((s) => clean(s.x, n)), y = samples.map((s) => Math.max(0, Math.min(1, s.y)));
-  const XE = X.map((x) => etendre(x, n));
   const dejaEtendu = actuel.poids.length === tailleEtendue(n);
+  const XE = X.length >= MIN_EXEMPLES_ETENDU || dejaEtendu ? X.map((x) => etendre(x, n)) : [];
   const perteAvant = r4(perte(dejaEtendu ? XE : X, y, actuel));
   const base = { exemples: X.length, perteAvant, perteSimple: null, perteEtendu: null, perteApres: perteAvant, modele: null };
   if (X.length < MIN_EXEMPLES) return { ...base, decision: 'garde', raison: `trop peu d'exemples (${X.length} sur ${MIN_EXEMPLES})` };
-  const vs = validationCroisee(X, y);
-  const ve = X.length >= MIN_EXEMPLES_ETENDU ? validationCroisee(XE, y) : null;
-  const perteSimple = r4(vs.perte), perteEtendu = ve ? r4(ve.perte) : null;
+  const vs = await validationCroisee(X, y, { pause });
+  // Aucune entrée ne distingue les cas mieux que la moyenne des réponses : le modèle simple est le taux de base.
+  const plancher = vs.base <= vs.perte;
+  const perteSimple = r4(Math.min(vs.perte, vs.base));
+  // Modèle étendu essayé seulement s'il reste de l'erreur à gagner (40 exemples au moins).
+  const ve = X.length >= MIN_EXEMPLES_ETENDU && perteSimple > 0.05 ? await validationCroisee(XE, y, { pause }) : null;
+  const perteEtendu = ve ? r4(ve.perte) : null;
   // Le simple doit faire mieux que le modèle en service ; l'étendu doit en plus faire nettement mieux que le simple
   // (5 % et 0,02 de perte au moins : un gain infime ne justifie pas un modèle plus gros).
   const mieuxSimple = perteSimple < perteAvant * 0.98;
   const mieuxEtendu = perteEtendu !== null && perteEtendu < perteSimple * 0.95 && perteEtendu < perteSimple - 0.02 && perteEtendu < perteAvant * 0.98;
   if (mieuxEtendu) return { ...base, perteSimple, perteEtendu, decision: 'etendu', perteApres: perteEtendu!, modele: entrainer(XE, y, { l2: ve!.l2 }), raison: 'le modèle étendu calibre mieux que le simple sur des scans non vus' };
+  if (mieuxSimple && plancher) return { ...base, perteSimple, perteEtendu, decision: 'simple', perteApres: perteSimple, modele: tauxDeBase(y, n, true), raison: 'aucune entrée ne distingue les cas : retour à la moyenne des réponses (le modèle en service faisait pire)' };
   if (mieuxSimple) return { ...base, perteSimple, perteEtendu, decision: 'simple', perteApres: perteSimple, modele: entrainer(X, y, { l2: vs.l2 }), raison: 'le modèle réentraîné fait mieux que celui en service' };
   return { ...base, perteSimple, perteEtendu, decision: 'garde', raison: 'le modèle en service fait déjà aussi bien' };
+}
+
+/**
+ * Réentraîne un perceptron de réglage dont la bonne valeur est connue (ex. échelle : log de la cote réelle ÷ la cote
+ * attendue). Régression linéaire, jugée par le carré moyen de l'écart en validation croisée ; `bornes` : sortie bornée
+ * du perceptron. Modèle simple seulement.
+ */
+export async function reentrainerRegression(samples: Array<{ x: number[]; y: number }>, n: number, actuel: Modele, bornes: [number, number], pause?: Pause): Promise<Verdict> {
+  const borne = (v: number) => Math.max(bornes[0], Math.min(bornes[1], v));
+  const X = samples.map((s) => clean(s.x, n)), y = samples.map((s) => borne(s.y));
+  const avant = X.reduce((s, x, i) => s + (borne(actuel.poids.slice(0, n).reduce((a, w, j) => a + w * x[j], actuel.biais)) - y[i]) ** 2, 0) / Math.max(1, X.length);
+  // Erreurs en millièmes près (les écarts d'échelle sont petits) : six décimales gardées.
+  const r6 = (v: number) => Math.round(v * 1e6) / 1e6;
+  const perteAvant = r6(avant);
+  const base = { exemples: X.length, perteAvant, perteSimple: null, perteEtendu: null, perteApres: perteAvant, modele: null };
+  if (X.length < MIN_EXEMPLES) return { ...base, decision: 'garde', raison: `trop peu d'exemples (${X.length} sur ${MIN_EXEMPLES})` };
+  const v = await validationCroisee(X, y, { lineaire: true, pause });
+  const plancher = v.base <= v.perte;
+  const perteSimple = r6(Math.min(v.perte, v.base));
+  if (!(perteSimple < perteAvant * 0.98)) return { ...base, perteSimple, decision: 'garde', raison: 'le modèle en service fait déjà aussi bien' };
+  if (plancher) return { ...base, perteSimple, decision: 'simple', perteApres: perteSimple, modele: tauxDeBase(y, n, false), raison: 'aucune entrée n’explique les écarts : correction moyenne seule' };
+  return { ...base, perteSimple, decision: 'simple', perteApres: perteSimple, modele: entrainer(X, y, { l2: v.l2, lineaire: true }), raison: 'le modèle réentraîné fait mieux que celui en service' };
+}
+
+/** Empreinte d'un jeu d'exemples : inchangée → rien de nouveau à apprendre depuis la dernière réadaptation. */
+export function empreinte(samples: Array<{ x: number[]; y: number }>): string {
+  let h = 2166136261;
+  const mix = (v: number) => {
+    h ^= Math.round((Number.isFinite(v) ? v : 0) * 1e4) | 0;
+    h = Math.imul(h, 16777619);
+  };
+  for (const s of samples) {
+    mix(s.y);
+    for (const v of s.x) mix(v);
+  }
+  return `${samples.length}:${(h >>> 0).toString(16)}`;
 }
