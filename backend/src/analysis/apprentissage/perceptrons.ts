@@ -19,9 +19,10 @@ import { MARCHE_FEATURES } from '../mesure/cran';
 import { BOUT_FEATURES } from '../mesure/pointe';
 import { DOS_FEATURES } from '../mesure/axe-x';
 import { REF_FEATURES } from '../references/reference-model';
+import { CREUX_FEATURES, LAME_FEATURES } from '../mesure/creux-check';
 
 export type Role = 'classe' | 'regression';
-export type Entree = 'photo' | 'cle' | 'type' | 'marche' | 'bout' | 'dos' | 'ref';
+export type Entree = 'photo' | 'cle' | 'type' | 'marche' | 'bout' | 'dos' | 'ref' | 'creux' | 'lame';
 
 export interface PerceptronDef {
   outil: string;
@@ -43,8 +44,8 @@ export const CLE_FEATURES = [...PHOTO_FEATURES, 'longueur / diagonale', 'largeur
 /** Entrées du type de clé : descripteur clé + profil des creux. */
 export const TYPE_FEATURES = [...CLE_FEATURES, 'creux / 10', 'profondeur max / nominale', 'écart-type profondeur / nominale', 'surface retirée %'];
 
-const N: Record<Entree, number> = { photo: PHOTO_FEATURES.length, cle: CLE_FEATURES.length, type: TYPE_FEATURES.length, marche: MARCHE_FEATURES.length, bout: BOUT_FEATURES.length, dos: DOS_FEATURES.length, ref: REF_FEATURES.length };
-const LABELS: Record<Entree, string[]> = { photo: PHOTO_FEATURES, cle: CLE_FEATURES, type: TYPE_FEATURES, marche: MARCHE_FEATURES, bout: BOUT_FEATURES, dos: DOS_FEATURES, ref: [...REF_FEATURES] };
+const N: Record<Entree, number> = { photo: PHOTO_FEATURES.length, cle: CLE_FEATURES.length, type: TYPE_FEATURES.length, marche: MARCHE_FEATURES.length, bout: BOUT_FEATURES.length, dos: DOS_FEATURES.length, ref: REF_FEATURES.length, creux: CREUX_FEATURES.length, lame: LAME_FEATURES.length };
+const LABELS: Record<Entree, string[]> = { photo: PHOTO_FEATURES, cle: CLE_FEATURES, type: TYPE_FEATURES, marche: MARCHE_FEATURES, bout: BOUT_FEATURES, dos: DOS_FEATURES, ref: [...REF_FEATURES], creux: CREUX_FEATURES, lame: LAME_FEATURES };
 
 /** Un ou deux perceptrons par outil. */
 export const OUTILS: PerceptronDef[] = [
@@ -56,8 +57,8 @@ export const OUTILS: PerceptronDef[] = [
   { outil: 'reference', nom: 'correspondance', role: 'classe', entree: 'ref', lr: 0.4, description: 'Probabilité qu’une référence soit la bonne, d’après ses distances par critère (poids appris à chaque référence confirmée).' },
   { outil: 'pointe', nom: 'fiabilite', role: 'classe', entree: 'bout', lr: 0.3, description: 'Probabilité que la pointe automatique soit juste.' },
   { outil: 'pointe', nom: 'decalage', role: 'regression', entree: 'bout', min: -0.05, max: 0.05, lr: 0.3, description: 'Décalage de la pointe le long de la clé (fraction de la longueur, + au-delà de la pointe).' },
-  { outil: 'creux', nom: 'sensibilite', role: 'regression', entree: 'cle', min: -0.7, max: 0.7, lr: 0.4, description: 'Log du facteur de sensibilité des creux (> 0 : moins de creux, < 0 : plus de creux).' },
-  { outil: 'creux', nom: 'fiabilite', role: 'classe', entree: 'cle', lr: 0.3, description: 'Probabilité que les repères de creux automatiques soient justes.' },
+  { outil: 'creux', nom: 'sensibilite', role: 'regression', entree: 'lame', min: -0.7, max: 0.7, lr: 0.4, description: 'Log du facteur de sensibilité des creux (> 0 : moins de creux, < 0 : plus de creux).' },
+  { outil: 'creux', nom: 'fiabilite', role: 'classe', entree: 'creux', lr: 0.3, description: 'Lot 10 : probabilité qu’un creux trouvé soit un vrai creux de taille (jugé creux par creux).' },
   { outil: 'type', nom: 'taillee', role: 'classe', entree: 'type', lr: 0.3, description: 'Probabilité que la clé soit taillée (sinon ébauche), après 5 questionnaires.' },
   { outil: 'reperes', nom: 'accroche', role: 'classe', entree: 'cle', lr: 0.3, description: 'Probabilité que l’accrochage des repères au contour soit juste.' },
   { outil: 'orientation', nom: 'miroir', role: 'classe', entree: 'cle', lr: 0.3, description: 'Probabilité que la clé soit affichée en miroir (tête à droite) : l’affichage est inversé.' },
@@ -90,6 +91,10 @@ export interface Descripteurs {
   dos?: number[];
   /** Distances par critère de la référence (outil 7), calculées à la volée. */
   ref?: number[];
+  /** Lot 10 : moyenne des caractéristiques des creux, liste [caractéristiques…, score] par creux, forme de lame. */
+  creux?: number[];
+  creuxListe?: number[][];
+  lame?: number[];
 }
 
 const sigmoid = (z: number) => 1 / (1 + Math.exp(-z));

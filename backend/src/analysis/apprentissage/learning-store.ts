@@ -432,9 +432,10 @@ class LearningStore {
   }
 
   /** Facteur appliqué au seuil de proéminence des creux (> 1 : moins de creux) × exp(perceptron « creux/sensibilite »). */
-  creuxSensitivity(cle?: number[]): number {
+  creuxSensitivity(lame?: number[] | null): number {
     const g = this.reglages.weights[0];
-    return cle ? Math.max(0.3, Math.min(3, r3(g * Math.exp(perceptrons.predict('creux', 'sensibilite', cle))))) : g;
+    // Lot 10 : sensibilité apprise par forme de lame (hauteur, bout, cran, dos).
+    return lame ? Math.max(0.3, Math.min(3, r3(g * Math.exp(perceptrons.predict('creux', 'sensibilite', lame))))) : g;
   }
 
   /**
@@ -466,12 +467,20 @@ class LearningStore {
         t('pointe', 'decalage', d.bout, perceptrons.predict('pointe', 'decalage', d.bout ?? []) + (r.pointe === 'courte' ? 1 : -1) * POINTE_STEP * m(r.pointeEcart));
     }
     const real = r.creuxReel, det = r.creuxDetectes;
-    if (cle && typeof real === 'number' && typeof det === 'number' && real >= 0 && det >= 0) {
+    if (d.lame && typeof real === 'number' && typeof det === 'number' && real >= 0 && det >= 0) {
       const ratio = real > 0 && det > 0 ? det / real : det > real ? 1.5 : real > det ? 0.5 : 1;
-      t('creux', 'sensibilite', cle, perceptrons.predict('creux', 'sensibilite', cle) + CREUX_EXPONENT * Math.log(ratio));
+      t('creux', 'sensibilite', d.lame, perceptrons.predict('creux', 'sensibilite', d.lame) + CREUX_EXPONENT * Math.log(ratio));
+    }
+    // Lot 10 : chaque creux trouvé juge son perceptron. Trop de creux → les (détectés − réels) plus faibles scores sont
+    // faux (0), les autres vrais (1) ; sinon tous vrais, sauf réponse « certains faux » (le plus faible à 0).
+    const liste = d.creuxListe ?? [];
+    if (liste.length && (typeof real === 'number' || r.reperes)) {
+      const order = liste.map((v, i) => ({ i, score: v[v.length - 1] })).sort((a, b) => a.score - b.score);
+      const extra = typeof real === 'number' ? Math.max(0, liste.length - real) : r.reperes === 'faux' || r.reperes === 'trop' ? 1 : 0;
+      const wrong = new Set(order.slice(0, extra).map((o) => o.i));
+      liste.forEach((v, i) => t('creux', 'fiabilite', v.slice(0, -1), wrong.has(i) ? 0 : 1));
     }
     if (r.reperes) {
-      t('creux', 'fiabilite', cle, r.reperes === 'ok' ? 1 : 0);
       t('reperes', 'accroche', cle, r.reperes === 'faux' || r.positionCreux === 'vers-tete' || r.positionCreux === 'vers-pointe' ? 0 : 1);
     }
     if ((r.cleTypeReel === 'taillee' || r.cleTypeReel === 'ebauche') && d.type) t('type', 'taillee', d.type, r.cleTypeReel === 'taillee' ? 1 : 0);

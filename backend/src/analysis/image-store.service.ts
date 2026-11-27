@@ -18,6 +18,7 @@ import { BottomAlign, bottomAlign, displayPlacement } from './mesure/bottom-alig
 import { refineTip } from './mesure/pointe';
 import { AxeX, axeX } from './mesure/axe-x';
 import { Echelle, bladeWidthPx, echelle } from './mesure/echelle';
+import { lameDescriptor } from './mesure/creux-check';
 import { BlankSignature, blankSignature } from './references/blank-signature';
 import { references } from './references/reference-store';
 import { refKey } from './references/reference-model';
@@ -596,8 +597,8 @@ export class ImageStoreService {
     const hit = image.denseCache.map.get(key);
     if (hit) return hit;
     const t0 = performance.now();
-    // Sensibilité des creux : questionnaires (cleservia) × perceptron « creux/sensibilite » de la photo.
-    const cle = this.descriptors(id).cle;
+    // Descripteurs préparés (cran, bout, dos) : la forme de lame et le contrôle des creux en dépendent.
+    this.descriptors(id);
     // Droite du dos (outil 6) : pied des repères ramené dessus quand l'axe demandé suit la lame.
     let dosT: number | null = null;
     const axe = image.ends?.axe;
@@ -607,14 +608,23 @@ export class ImageStoreService {
         dosT = ((axe.dosPoint[0] - req.origin[0]) * req.n[0] + (axe.dosPoint[1] - req.origin[1]) * req.n[1]) / ln;
       }
     }
-    const res = denseProfile(this.segmentation(id), this.gray(id), { ...req, dosT, creuxSensitivity: learning.creuxSensitivity(cle) });
+    // Lot 10 : forme de lame (bout, cran, dos) → sensibilité ; perceptron « creux/fiabilite » → contrôle de chaque creux.
+    const e = image.ends?.res;
+    const lame = lameDescriptor(e?.bout, e?.cran?.features, axe?.features);
+    const creuxScorer = (x: number[]) => (perceptrons.updates('creux', 'fiabilite') ? perceptrons.predict('creux', 'fiabilite', x) : null);
+    const res = denseProfile(this.segmentation(id), this.gray(id), { ...req, dosT, creuxScorer, creuxSensitivity: learning.creuxSensitivity(lame) });
     if (!res) throw new UnprocessableEntityException('Profil dense impossible : clé ou axes X,Y introuvables.');
-    const fiab = cle && perceptrons.updates('creux', 'fiabilite') ? Math.round(perceptrons.predict('creux', 'fiabilite', cle) * 1000) / 1000 : null;
+    const scores = res.creux.map((c) => c.score ?? 0);
+    const fiab = scores.length && perceptrons.updates('creux', 'fiabilite') ? Math.round((scores.reduce((a, b) => a + b, 0) / scores.length) * 1000) / 1000 : null;
+    // Caractéristiques des creux gardées pour l'apprentissage (questionnaire : nombre réel de creux, repères).
+    const liste = res.creux.filter((c) => c.features).map((c) => [...c.features!, c.score ?? 0]);
+    const mean = liste.length ? liste[0].slice(0, -1).map((_, j) => Math.round((liste.reduce((a, v) => a + v[j], 0) / liste.length) * 1000) / 1000) : undefined;
+    perceptrons.remember(id, { creuxListe: liste, ...(mean ? { creux: mean } : {}), ...(lame ? { lame } : {}) });
     const out = { ...res, perceptrons: { creuxFiabilite: fiab } };
     image.denseCache.map.set(key, out);
     if (image.denseCache.map.size > 8) image.denseCache.map.delete(image.denseCache.map.keys().next().value as string);
     const ms = Math.round(performance.now() - t0);
-    void learning.annotate(id, { profil: { ms, lignes: res.lines.length, creux: res.creux.length, dosUtilise: dosT !== null } });
+    void learning.annotate(id, { profil: { ms, lignes: res.lines.length, creux: res.creux.length, ecartes: res.ecartes?.length ?? 0, dosUtilise: dosT !== null } });
     return out;
   }
 

@@ -614,3 +614,14 @@ résultat enregistré dans `photos.rendu.echelle`.
 - Cache par version de la photo (8 profils) et profil préparé côté serveur juste après le placement, avec le même axe
   et la même échelle que le navigateur : la requête `dense-profile` qui suit répond sans calcul. Durée, nombre de
   repères et de creux enregistrés dans `photos.rendu.profil`.
+
+### Outil 10 — détection des creux (v2)
+
+- Chaque creux candidat est contrôlé (`mesure/creux-check.ts`, même principe que l'outil « à cran ») : profondeur,
+  largeur, proéminence, symétrie des flancs, position, pente. Score = règle fixe, mélangée au perceptron
+  `creux/fiabilite` (entrées « creux », jugé creux par creux) ; sous 0,35 le candidat est écarté (`ecartes`).
+- Bornes (début / fin) et largeur au sous-pixel (passage interpolé au niveau des trois quarts de la proéminence).
+- Sensibilité apprise par forme de lame : `creux/sensibilite` prend les descripteurs « lame » (hauteur ÷ longueur,
+  bout, cran, dos) des outils 4, 5 et 6.
+- Apprentissage : nombre réel de creux du questionnaire → les creux en trop les plus faibles sont appris faux, les
+  autres vrais. Tout est calculé dans le même passage que le profil dense (lot 9, mis en cache).
