@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { CssBaseline, ThemeProvider, createTheme } from '@mui/material';
 import { frFR } from '@mui/material/locale';
 import App from './App';
+import { AccesProtege } from './components/Connexion';
 import './styles.css';
 
 const theme = createTheme(
@@ -28,7 +29,9 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ThemeProvider theme={theme}>
       <CssBaseline />
-      <App />
+      <AccesProtege>
+        <App />
+      </AccesProtege>
     </ThemeProvider>
   </StrictMode>,
 );

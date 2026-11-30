@@ -39,6 +39,8 @@ async function appel(url: string, init: RequestInit): Promise<Response> {
     const again = i < essais - 1 && (!res || res.status === 502 || res.status === 503 || res.status === 504);
     if (!again) {
       if (i > 0) onAttente?.(null);
+      // Session expirée ou fermée : retour à la page de connexion.
+      if (res?.status === 401 && !url.startsWith('/api/auth')) window.location.reload();
       if (res) return res;
       throw new ApiError(err instanceof Error ? err.message : 'Failed to fetch', 0, url);
     }

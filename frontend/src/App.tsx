@@ -7,6 +7,8 @@ import {
 } from '@mui/material';
 import AddPhotoAlternateIcon from '@mui/icons-material/AddPhotoAlternate';
 import KeyIcon from '@mui/icons-material/Key';
+import LogoutIcon from '@mui/icons-material/Logout';
+import { deconnexion } from './lib/auth';
 import LinearScaleIcon from '@mui/icons-material/LinearScale';
 import StraightenIcon from '@mui/icons-material/Straighten';
 import AssessmentIcon from '@mui/icons-material/Assessment';
@@ -1585,6 +1587,14 @@ export default function App() {
           <h1 className="m-0 truncate text-base font-bold tracking-wide sm:text-lg">Analyse Photo clé plate</h1>
           <p className="m-0 truncate text-[11px] text-sky-100/80">Profondeur des creux à l’échelle réelle</p>
         </div>
+        <button
+          type="button"
+          title="Se déconnecter"
+          onClick={() => void deconnexion().finally(() => window.location.reload())}
+          className="order-last grid h-8 w-8 shrink-0 place-items-center rounded-full bg-white/10 ring-1 ring-white/25 transition hover:bg-white/20"
+        >
+          <LogoutIcon sx={{ fontSize: 17 }} />
+        </button>
         {keyKind && (
           <span
             className={`shrink-0 rounded-full px-3 py-1 text-xs font-bold shadow ring-1 ${kindCut ? 'bg-emerald-500 text-white ring-emerald-300/60' : 'bg-amber-400 text-amber-950 ring-amber-200/70'}`}
