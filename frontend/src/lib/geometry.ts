@@ -264,7 +264,7 @@ export function teethAndFlatGuides(
   f: KeyFrame,
   lines: { x: number; base: Point; heightPx: number }[],
   mmPerPxY?: number | null,
-  double = false,
+  _double = false,
   /** Lignes des deux bords calculées par le serveur (dix sous-outils, point isolé écarté) ; sinon maximum / minimum. */
   niveaux?: { haut: number; bas: number } | null,
 ): Guide[] {
