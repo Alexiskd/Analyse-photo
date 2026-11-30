@@ -728,7 +728,7 @@ export default function App() {
   }, [dense]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /**
-   * Corrections faites à la main (outils replacés), cumulées par photo puis envoyées à cleservia 2 s après le dernier
+   * Corrections faites à la main (outils replacés), cumulées par photo puis envoyées à cleservia 8 s après le dernier
    * glissement, à la place du questionnaire : elles recalibrent le modèle (butée, pointe, axe, creux, profondeurs) et
    * sont enregistrées en base avec le placement corrigé.
    */
@@ -783,7 +783,8 @@ export default function App() {
     if (c.double !== null || validation) r.doubleProfil = (c.double ?? double) ? 'oui' : 'non';
     if (validation && axes.unit === 'mm' && markerDepthsRef.current?.length) r.profondeursReelles = markerDepthsRef.current;
     if (c.reperes) {
-      r.reperes = 'faux';
+      // Repère replacé : sa POSITION était fausse, le creux est bien réel (plus « repères faux », qui marquait à tort un
+      // creux comme inexistant à chaque glissement).
       const moy = c.creux.length ? c.creux.reduce((a, b) => a + b, 0) / c.creux.length : 0;
       // Repères ramenés vers la pointe (+X) : les creux automatiques étaient placés trop vers la tête.
       r.positionCreux = Math.abs(moy) < 1 ? 'ok' : moy > 0 ? 'vers-tete' : 'vers-pointe';
@@ -809,6 +810,20 @@ export default function App() {
   };
   const sendCorrectionsRef = useRef(sendCorrections);
   sendCorrectionsRef.current = sendCorrections;
+  // Photo quittée (nouvelle photo, autre scan) : les corrections en attente partent avec la photo et les axes qu'elle
+  // avait (fonction de ce rendu), au lieu d'être perdues.
+  // Mis à jour APRÈS chaque rendu (les nettoyages passent avant) : au changement de photo, il vaut encore la fonction
+  // du rendu précédent.
+  const envoiPhotoQuittee = useRef(sendCorrections);
+  useEffect(() => {
+    envoiPhotoQuittee.current = sendCorrections;
+  });
+  useEffect(() => {
+    const id = image?.id;
+    return () => {
+      if (id && corr.current?.imageId === id && corr.current.timer != null) void envoiPhotoQuittee.current();
+    };
+  }, [image?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Valide le placement : il est fixé (plus rien ne se replace) et enregistré dans cleservia ; un second appui le libère. */
   const valider = () => {
@@ -839,7 +854,8 @@ export default function App() {
     const c = corrOf(image.id);
     apply(c);
     if (c.timer != null) window.clearTimeout(c.timer);
-    c.timer = window.setTimeout(() => void sendCorrectionsRef.current(), 2000);
+    // Envoi après 8 s sans nouvelle correction : une série de glissements part en un seul questionnaire.
+    c.timer = window.setTimeout(() => void sendCorrectionsRef.current(), 8000);
   };
   const buteeFromDense = dense?.lines.length && dense.lines[0].x < 1 ? dense.lines[0].heightPx : undefined;
   // Lot 11 : objets passés à la visionneuse mémorisés : un rendu sans changement ne redessine rien.
@@ -889,7 +905,7 @@ export default function App() {
         if (bas) c.teteBas += dy;
         else c.teteHaut += dy;
       });
-      setInfo(`${bas ? 'Bas tête (et axe X)' : 'Haut tête'} replacé à la main de ${dy >= 0 ? '+' : ''}${dy.toFixed(1)} px. Correction envoyée à cleservia dans 2 s.`);
+      setInfo(`${bas ? 'Bas tête (et axe X)' : 'Haut tête'} replacé à la main de ${dy >= 0 ? '+' : ''}${dy.toFixed(1)} px. Correction envoyée à cleservia après 8 s sans autre correction.`);
       return;
     }
     if (e.kind === 'axes') {
@@ -916,7 +932,7 @@ export default function App() {
         butee: 'Cran de butée replacé à la main (la pointe ne bouge pas).',
         'hauteur-butee': 'Repère Butée étendu à la main.',
       } as const;
-      setInfo(`${msg[e.what]} Correction envoyée à cleservia dans 2 s.`);
+      setInfo(`${msg[e.what]} Correction envoyée à cleservia après 8 s sans autre correction.`);
       return;
     }
     if (e.kind === 'annotation') {
@@ -1693,7 +1709,7 @@ export default function App() {
                   ? undefined
                   : (outil, v) => {
                       noteCorrection((c) => Object.assign(c, { [outil]: v }));
-                      setInfo(`Avis « ${outil === 'reperage' ? 'repérage' : 'ombre'} » noté : envoyé à cleservia dans 2 s (affine l’outil sur les prochaines photos).`);
+                      setInfo(`Avis « ${outil === 'reperage' ? 'repérage' : 'ombre'} » noté : envoyé à cleservia après 8 s (affine l’outil sur les prochaines photos).`);
                     }
               }
             />

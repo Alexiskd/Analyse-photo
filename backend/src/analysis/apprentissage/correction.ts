@@ -132,3 +132,32 @@ export function corrigerDonnees(m: DonneesMesurees, r: ScanForm, questionnaires 
     date, questionnaires, facteurEchelle: Math.round(k * 10000) / 10000, sourcesProfondeurs, corrections, confirmes, placements, mesure: m,
   };
 }
+
+/** Réponses qui décrivent l'état du scan (et non un déplacement) : apprises une seule fois par scan. */
+const ETATS: Array<keyof ScanForm> = [
+  'cleTypeReel', 'creuxReel', 'reperes', 'doubleProfil', 'profondeursReelles', 'profondeurs', 'reperage', 'ombre', 'tete',
+  'orientation', 'nettete', 'eclairage', 'qualite', 'echelle', 'pointeForme', 'marque',
+];
+
+/**
+ * Un même scan corrigé à la main envoie plusieurs questionnaires de suite (un toutes les quelques secondes) : sans
+ * filtre, la même réponse (« 4 creux réels », « repères faux »…) réentraînait les outils à chaque envoi et poussait
+ * les réglages bien au-delà de la correction (sensibilité des creux 0,59 → 0,84 sur un seul scan). Ne garde que ce qui
+ * est NOUVEAU par rapport aux réponses déjà apprises pour ce scan ; les déplacements (butée, pointe, axe, repères,
+ * tête) restent, chacun étant un nouveau pas. Nombre de creux réels changé : seul l'écart à la réponse précédente est
+ * appris (creux « détectés » remplacés par la réponse précédente).
+ */
+export function nouvellesReponses(r: ScanForm, deja: ScanForm | null): { a: ScanForm; ignorees: string[] } {
+  if (!deja) return { a: r, ignorees: [] };
+  const a: ScanForm = { ...r };
+  const ignorees: string[] = [];
+  for (const k of ETATS) {
+    if (vide(r[k])) continue;
+    if (JSON.stringify(r[k]) === JSON.stringify(deja[k])) {
+      delete a[k];
+      ignorees.push(k);
+    }
+  }
+  if (typeof a.creuxReel === 'number' && typeof deja.creuxReel === 'number' && deja.creuxReel >= 0) a.creuxDetectes = deja.creuxReel;
+  return { a, ignorees };
+}
