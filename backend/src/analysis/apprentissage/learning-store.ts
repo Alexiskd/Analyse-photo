@@ -1007,10 +1007,10 @@ class LearningStore {
     const pg = this.pg;
     if (!pg) return;
     this.saving = this.saving
-      .then(() => pg.query(`UPDATE photos SET rendu = COALESCE(rendu, '{}'::jsonb) || $2::jsonb WHERE id = $1`, [id, JSON.stringify(info)]))
+      .then(() => pg.query(`UPDATE photos SET rendu = COALESCE(rendu, '{}'::jsonb) || $2::jsonb WHERE id = $1 RETURNING id`, [id, JSON.stringify(info)]))
       .then((r) => {
         // Scan pas encore inséré (photo encore en cours d'enregistrement) : infos gardées et ajoutées à l'insertion.
-        if (!r.rowCount) this.renduEnAttente.set(id, { ...(this.renduEnAttente.get(id) ?? {}), ...info });
+        if (!r.rows.length) this.renduEnAttente.set(id, { ...(this.renduEnAttente.get(id) ?? {}), ...info });
       })
       .catch((e: Error) => console.warn(`[cleservia] rendu non complété : ${e.message}`));
   }
