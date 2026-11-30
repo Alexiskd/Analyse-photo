@@ -37,7 +37,7 @@
     "mac": {
       "target": [{ "target": "dmg", "arch": ["arm64"] }],
       "category": "public.app-category.productivity",
-      "identity": null,
+      "identity": "-",
       "artifactName": "Analyse-Photo-${version}-mac.${ext}"
     }
   }

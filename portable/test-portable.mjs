@@ -65,6 +65,8 @@ const photo = await sharp({ create: { width: 900, height: 400, channels: 3, back
 let serveur = demarrer();
 try {
   await pret(serveur);
+  // Message écrit au chargement de cleservia (peut suivre de peu le démarrage du serveur).
+  for (let i = 0; i < 60 && !/base chargée/.test(serveur.journal()); i++) await new Promise((r) => setTimeout(r, 500));
   assert.match(serveur.journal(), /base chargée \(postgres\)/, 'la base compilée (PGlite) doit être utilisée');
 
   const form = new FormData();

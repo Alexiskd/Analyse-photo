@@ -65,7 +65,9 @@ jobs:
         working-directory: desktop/dist
         shell: bash
         run: |
-          f=$(ls *.exe *.dmg 2>/dev/null | grep -v blockmap | head -1)
+          f=$(find . -maxdepth 1 \( -name '*.exe' -o -name '*.dmg' \) ! -name '*blockmap*' | head -1)
+          f=${f#./}
+          test -n "$f"
           cp ../../portable/LISEZ-MOI-LOGICIEL.txt LISEZ-MOI.txt
           if [ "${{ matrix.cible }}" = win ]; then 7z a -tzip ../../${{ matrix.zip }} "$f" LISEZ-MOI.txt; else zip -q ../../${{ matrix.zip }} "$f" LISEZ-MOI.txt; fi
           ls -la ../../${{ matrix.zip }}
