@@ -46,7 +46,6 @@ export interface EraserOptions {
  * et puits) et coûts de frontière symétriques. Optimal (maxflow), aucun réglage de seuil.
  */
 class GridCut {
-  private readonly w: number;
   private readonly n: number;
   private readonly sCap: Float64Array;
   private readonly tCap: Float64Array;
@@ -69,7 +68,6 @@ class GridCut {
 
   constructor(w: number, h: number, cap: Float64Array) {
     const n = w * h;
-    this.w = w;
     this.n = n;
     this.sCap = new Float64Array(n);
     this.tCap = new Float64Array(n);
