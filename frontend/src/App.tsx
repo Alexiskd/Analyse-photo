@@ -45,6 +45,7 @@ import {
   type Axes,
   type Bitting,
   type Calibration,
+  type Creux,
   type DenseProfile,
   type KeyFrame,
   type LoadedImage,
@@ -381,6 +382,56 @@ export default function App() {
   };
   /** Échelle saisie dans les repères (seule saisie autorisée) : libellé affiché avec les profondeurs en mm. */
   const [refScale, setRefScale] = useState<{ imageId: string; libelle: string } | null>(null);
+  /** Fond d'un creux du serveur sous l'une des extrémités du repère (repère automatique) : indice de cette extrémité. */
+  const creuxEnd = useMemo(() => {
+    const key = (p: Point) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`;
+    const fonds = new Map((dense?.creux ?? []).map((c) => [key(c.bottom), c]));
+    return (a: Annotation): { i: 0 | 1; c: Creux } | null => {
+      const c1 = fonds.get(key(a[1]));
+      if (c1) return { i: 1, c: c1 };
+      const c0 = fonds.get(key(a[0]));
+      return c0 ? { i: 0, c: c0 } : null;
+    };
+  }, [dense]);
+  /** Bord de chaque repère de creux (double profil) : celui du creux du serveur, sinon selon sa hauteur entre les barres. */
+  const markerProfils = useMemo((): Array<'haut' | 'bas'> | null => {
+    if (!double || !axes) return null;
+    const n = yDir(axes.frame);
+    const y = (p: Point) => (p[0] - axes.frame.origin[0]) * n[0] + (p[1] - axes.frame.origin[1]) * n[1];
+    const g = editedGuides;
+    const mid = g && g.length === 2 ? (y(g[0].seg[0]) + y(g[1].seg[0])) / 2 : (axes.frame.yMin + axes.frame.yMax) / 2;
+    return annotations.map((a) => creuxEnd(a)?.c.profil ?? (Math.max(y(a[0]), y(a[1])) >= mid ? 'haut' : 'bas'));
+  }, [double, axes, creuxEnd, editedGuides, annotations]);
+  const markerProfilsRef = useRef(markerProfils);
+  markerProfilsRef.current = markerProfils;
+  const annotationColors = useMemo(() => markerProfils?.map((p) => (p === 'bas' ? '#b388ff' : '#ffd500')) ?? null, [markerProfils]);
+  /**
+   * Repères de creux affichés et mesurés : le fond du creux ne bouge pas, le pied est toujours collé sur la barre
+   * horizontale du bord opposé (parallèle à Y) — côté plat pour un seul profil ; en double profil, barre « dent la
+   * plus haute » de l'autre bord (bord du bas pour un creux du haut, bord du haut pour un creux du bas). Les barres
+   * suivant l'échelle, les pieds la suivent aussi.
+   */
+  const gluedAnnotations = useMemo((): Annotation[] => {
+    const g = editedGuides;
+    if (!axes || !g || g.length < 2) return annotations;
+    const n = yDir(axes.frame);
+    const o = axes.frame.origin;
+    const y = (p: Point) => (p[0] - o[0]) * n[0] + (p[1] - o[1]) * n[1];
+    const yHaut = y(g[0].seg[0]), yBas = y(g[1].seg[0]);
+    return annotations.map((a, i) => {
+      const bas = markerProfils?.[i] === 'bas';
+      const cible = bas ? yHaut : yBas;
+      // Fond du creux : celui du serveur, sinon l'extrémité la plus éloignée de la barre où se pose le pied.
+      const ci = creuxEnd(a)?.i ?? (Math.abs(y(a[0]) - cible) >= Math.abs(y(a[1]) - cible) ? 0 : 1);
+      const c = a[ci];
+      const k = cible - y(c);
+      const out: Annotation = [a[0], a[1]];
+      out[ci === 0 ? 1 : 0] = [c[0] + k * n[0], c[1] + k * n[1]];
+      return out;
+    });
+  }, [axes, editedGuides, annotations, markerProfils, creuxEnd]);
+  const gluedRef = useRef(gluedAnnotations);
+  gluedRef.current = gluedAnnotations;
   /**
    * Profondeur de chaque repère de creux en mm : hauteur du côté plat de la clé jusqu'au point le plus bas du creux
    * (le long de Y), et non plus depuis la dent la plus haute. Conversion px → mm enregistrée selon l'échelle
@@ -400,13 +451,16 @@ export default function App() {
     const key = (p: Point) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`;
     // Profondeur réelle calibrée (130 sous-outils, 13 perceptrons) si disponible, sinon hauteur mesurée au-dessus du dos.
     const fromServer = new Map(flatEdited ? [] : dense.creux.filter((c) => (c.profondeurReelleMm ?? c.hauteurDosMm) != null).map((c) => [key(c.bottom), (c.profondeurReelleMm ?? c.hauteurDosMm) as number]));
-    return annotations.map((a) => {
-      const s = fromServer.get(key(a[1]));
+    const collee = editedGuides && editedGuides.length >= 2;
+    return gluedAnnotations.map((a) => {
+      const s = fromServer.get(key(a[1])) ?? fromServer.get(key(a[0]));
       if (s !== undefined) return Math.round(s * 10) / 10;
+      // Pied collé sur la barre du bord opposé : la profondeur est la longueur du repère (le long de Y).
+      if (collee) return Math.round(Math.abs((a[1][0] - a[0][0]) * n[0] + (a[1][1] - a[0][1]) * n[1]) * mmPerPxY * 10) / 10;
       const h = depthMm(a, axes);
       return h === null ? null : Math.round(Math.max(0, h - flatMm) * 10) / 10;
     });
-  }, [axes, dense, annotations, editedGuides, flatEdited]);
+  }, [axes, dense, gluedAnnotations, editedGuides, flatEdited]);
   const markerDepthsRef = useRef<Array<number | null> | null>(null);
   markerDepthsRef.current = markerDepths;
   /**
@@ -465,11 +519,12 @@ export default function App() {
     const key = (p: Point) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`;
     const fromServer = new Map<string, number>();
     if (!flatEdited) for (const c of dense.creux) if (typeof c.hauteurDosPx === 'number') fromServer.set(key(c.bottom), c.hauteurDosPx);
-    return annotations.map((a) => {
-      const px = fromServer.get(key(a[1])) ?? Math.max(0, Math.max(y(a[0]), y(a[1])) - flatPx);
+    const collee = editedGuides && editedGuides.length >= 2;
+    return gluedAnnotations.map((a) => {
+      const px = fromServer.get(key(a[1])) ?? fromServer.get(key(a[0])) ?? (collee ? Math.abs(y(a[1]) - y(a[0])) : Math.max(0, Math.max(y(a[0]), y(a[1])) - flatPx));
       return Math.round(px * estimation.mmPerPx * 10) / 10;
     });
-  }, [axes, dense, annotations, estimation, editedGuides, flatEdited]);
+  }, [axes, dense, gluedAnnotations, estimation, editedGuides, flatEdited]);
   // Profondeur de chaque repère de creux en mm (mêmes valeurs que sur la photo et dans le tableau), dès l'échelle posée.
   useEffect(() => {
     if (!image || !dense || refScale?.imageId !== image.id || dense.stats.unit !== 'mm' || !markerDepths?.length) return;
@@ -517,13 +572,13 @@ export default function App() {
             // Profondeur des repères (dent la plus haute → bas du repère), celle affichée sur la photo.
             profondeursReperesMm: markerDepthsRef.current,
             // Outils replacés à la main par l'utilisateur (remplacent le questionnaire) : déplacements en px.
-            ...(corrections ? { manuel: true, corrections, reperesManuels: annotations.map((a) => [a[0], a[1]]) } : {}),
+            ...(corrections ? { manuel: true, corrections, reperesManuels: gluedRef.current.map((a) => [a[0], a[1]]) } : {}),
             doubleProfil: double,
             // Barres du haut et du bas affichées (attachées à l'échelle) et bord de chaque repère de creux.
             barres: (editedGuides ?? []).map((b) => ({ libelle: b.label, seg: b.seg })),
             profilsReperes: markerProfilsRef.current,
             // Placement validé et fixé par l'utilisateur : repères, barres et profondeurs font foi.
-            ...(validation ? { valide: true, ...validation, reperesValides: annotations.map((a) => [a[0], a[1]]), profondeursValideesMm: markerDepthsRef.current } : {}),
+            ...(validation ? { valide: true, ...validation, reperesValides: gluedRef.current.map((a) => [a[0], a[1]]), profondeursValideesMm: markerDepthsRef.current } : {}),
           },
         })
         .catch(() => undefined);
@@ -628,20 +683,6 @@ export default function App() {
     noteCorrection((c) => (c.double = v));
     setInfo(v ? 'Double profil : creux du bord du haut en jaune, du bord du bas en violet.' : 'Un seul profil : côté dent en haut, côté plat en bas.');
   };
-  /** Bord de chaque repère de creux (double profil) : celui du creux du serveur, sinon selon sa hauteur entre les barres. */
-  const markerProfils = useMemo((): Array<'haut' | 'bas'> | null => {
-    if (!double || !axes) return null;
-    const key = (p: Point) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`;
-    const duServeur = new Map((dense?.creux ?? []).filter((c) => c.profil).map((c) => [key(c.bottom), c.profil as 'haut' | 'bas']));
-    const n = yDir(axes.frame);
-    const y = (p: Point) => (p[0] - axes.frame.origin[0]) * n[0] + (p[1] - axes.frame.origin[1]) * n[1];
-    const g = editedGuides;
-    const mid = g && g.length === 2 ? (y(g[0].seg[0]) + y(g[1].seg[0])) / 2 : (axes.frame.yMin + axes.frame.yMax) / 2;
-    return annotations.map((a) => duServeur.get(key(a[1])) ?? (Math.max(y(a[0]), y(a[1])) >= mid ? 'haut' : 'bas'));
-  }, [double, axes, dense, editedGuides, annotations]);
-  const markerProfilsRef = useRef(markerProfils);
-  markerProfilsRef.current = markerProfils;
-  const annotationColors = useMemo(() => markerProfils?.map((p) => (p === 'bas' ? '#b388ff' : '#ffd500')) ?? null, [markerProfils]);
   /** Ajoute une correction manuelle et (re)lance l'envoi différé. */
   const noteCorrection = (apply: (c: NonNullable<typeof corr.current>) => void) => {
     if (!image) return;
@@ -1036,7 +1077,7 @@ export default function App() {
         return Math.hypot(pt[0] - p0[0] - t * vx, pt[1] - p0[1] - t * vy);
       };
       let best = -1, bestD = Infinity;
-      annotations.forEach((a, i) => {
+      gluedAnnotations.forEach((a, i) => {
         const d = d2(a);
         if (d < bestD) (best = i), (bestD = d);
       });
@@ -1044,6 +1085,7 @@ export default function App() {
       if (best < 0 || bestD > seuil) return setInfo('Aucun repère de creux sous le clic : cliquez sur le trait du repère à retirer.');
       const key = (q: Point) => `${q[0].toFixed(1)},${q[1].toFixed(1)}`;
       autoTops.current.delete(key(annotations[best][1]));
+      autoTops.current.delete(key(annotations[best][0]));
       setAnnotations((prev) => prev.filter((_, i) => i !== best));
       noteCorrection((c) => c.retires++);
       setInfo(`Repère n°${best + 1} retiré. Cliquez sur un autre repère, ou Échap pour terminer.`);
@@ -1280,7 +1322,7 @@ export default function App() {
   const measure = (part: 'reperes' | 'echelle') => (
     <MeasureTable
       part={part}
-      annotations={annotations}
+      annotations={gluedAnnotations}
       onButeeAdjust={adjustButee}
       selected={selected}
       onSelect={setSelected}
@@ -1360,7 +1402,7 @@ export default function App() {
             onFit={() => fit()}
             mode={mode}
             pts={calib.pts}
-            annotations={annotations}
+            annotations={gluedAnnotations}
             annotationStart={annotationStart}
             axes={axes}
             butee={viewButee}
