@@ -166,3 +166,45 @@ test('outil tête : bords haut et bas de la tête, le bas donne l’inclinaison 
   // Hauteur de la tête : 280 px (y clé de −180 à 100).
   assert.ok(Math.abs(r.haut.a - r.bas.a - 280 / Math.cos((deg * Math.PI) / 180)) < 4, `hauteur ${(r.haut.a - r.bas.a).toFixed(1)}`);
 });
+
+test('outil tête : tête ronde, clé tournée de 25° → direction prise sur la lame, tangentes haute et basse parallèles', async () => {
+  const { bordsTete } = await import('../src/analysis/mesure/key-ends');
+  const [w, h] = [1600, 1200];
+  const [cx, cy] = [800, 600];
+  const deg = 25;
+  const a = (deg * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+  // Repère clé : tête ronde (centre (150, −35), rayon 165 → bas de la tête à y = 130, 30 px sous le dos de la lame),
+  // épaulement en x = 320, lame jusqu'à x = 1120 (dos en y = 100), entailles côté y = 0.
+  const toKey = (x: number, y: number): [number, number] => {
+    const X = x - cx, Y = y - cy;
+    return [X * c + Y * s + 560, -X * s + Y * c + 50];
+  };
+  const toImg = (kx: number, ky: number): [number, number] => {
+    const X = kx - 560, Y = ky - 50;
+    return [X * c - Y * s + cx, X * s + Y * c + cy];
+  };
+  const notch = (kx: number) => (kx > 420 && kx < 1060 ? Math.max(0, 18 - Math.abs(((kx - 420) % 80) - 40) * 0.9) : 0);
+  const inKey = (kx: number, ky: number) =>
+    ((kx - 150) ** 2 + (ky + 35) ** 2 < 165 ** 2 && (kx - 110) ** 2 + (ky + 60) ** 2 > 40 ** 2) || (kx >= 300 && kx < 1120 && ky >= notch(kx) && ky < 100);
+  const rgb = new Uint8Array(w * h * 3);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const [kx, ky] = toKey(x, y);
+      const v = inKey(kx, ky) ? 92 + 25 * Math.sin(kx / 11) : 205 - (x + y) * 0.02;
+      const i = (y * w + x) * 3;
+      rgb[i] = rgb[i + 1] = rgb[i + 2] = Math.round(v);
+    }
+  const seg = segment(maskOf(rgb, w, h), w, h);
+  // Axe de départ horizontal (mauvais de 25°), origine au cran sur le dos de la lame ; n vers les dents (haut).
+  const butee = toImg(320, 100);
+  const r = bordsTete(seg, butee, [1, 0], [0, -1])!;
+  assert.ok(r, 'tête détectée');
+  assert.equal(r.haut.b, r.bas.b, 'haut et bas de la tête parallèles');
+  assert.ok(Math.abs(r.lame.b + Math.tan(a)) < 0.01, `pente de la lame ${r.lame.b.toFixed(4)} (${(-Math.tan(a)).toFixed(4)} attendu)`);
+  // Écart haut / bas : diamètre de la tête (330 px) mesuré perpendiculairement à la clé, ramené le long de n.
+  const ecart = (r.haut.a - r.bas.a) * Math.cos(a);
+  assert.ok(Math.abs(ecart - 330) < 6, `hauteur de la tête ${ecart.toFixed(1)} px (330 attendu)`);
+  // Bas de la tête (y clé = 130) : 30 px sous le dos de la lame, perpendiculairement à la clé.
+  assert.ok(Math.abs(r.bas.a * Math.cos(a) + 30) < 3, `bas de la tête à ${(r.bas.a * Math.cos(a)).toFixed(1)} px du dos`);
+  assert.ok(Math.abs(r.debutTete + (320 - (150 - 165))) < 8, `bout de la tête à ${r.debutTete.toFixed(1)}`);
+});

@@ -1316,11 +1316,14 @@ export default function App() {
       const ub: Point = [(u[0] + r.bas.b * n[0]) / lb, (u[1] + r.bas.b * n[1]) / lb];
       let nb: Point = [-ub[1], ub[0]];
       if (nb[0] * n[0] + nb[1] * n[1] < 0) nb = [-nb[0], -nb[1]];
-      const origin: Point = [f.origin[0] + r.bas.a * n[0], f.origin[1] + r.bas.a * n[1]];
+      // Repère de mesure sur le dos de la lame (profil dense, côté bas lame, profondeurs) ; l'axe X de l'échelle est
+      // dessiné sur le bas de la tête (decalageX), indépendant du côté bas lame.
+      const origin: Point = [f.origin[0] + r.lame.a * n[0], f.origin[1] + r.lame.a * n[1]];
+      const decalageX = (r.bas.a - r.lame.a) / lb;
       // Axe X sur le bas de la tête, de son bout jusqu'à la pointe : longueur recalculée le long du nouvel axe.
       const along = (p: Point) => (p[0] - origin[0]) * ub[0] + (p[1] - origin[1]) * ub[1];
       const pointe = along([f.origin[0] + f.xMax * u[0], f.origin[1] + f.xMax * u[1]]);
-      const bout = r.debutTete * lb;
+      const bout = r.debutTete;
       const frame: KeyFrame = { ...f, origin, u: ub, n: nb, yMin: 0, xMin: Math.min(0, bout), xMax: pointe, lengthPx: pointe };
       setTeteBords({ imageId: img.id, haut: r.haut.seg, bas: r.bas.seg });
       // Bord bas de la tête horizontal à l'écran, pointe à droite.
@@ -1330,7 +1333,7 @@ export default function App() {
         const dx = pl.flip ? -ub[0] : ub[0];
         return { ...im, place: { ...pl, angle: -Math.atan2(ub[1], dx) } };
       });
-      setAxes((cur) => (cur && cur.frame === f ? { ...cur, frame } : cur));
+      setAxes((cur) => (cur && cur.frame === f ? { ...cur, frame, decalageX } : cur));
       const deg = (Math.atan(r.bas.b) * 180) / Math.PI;
       if (manuel || Math.abs(deg) >= 0.1 || Math.abs(r.bas.a) >= 0.5)
         setInfo(`Axe X posé sur le bord bas de la tête (inclinaison corrigée de ${deg >= 0 ? '+' : ''}${deg.toFixed(1)}°, décalage ${r.bas.a.toFixed(1)} px).`);

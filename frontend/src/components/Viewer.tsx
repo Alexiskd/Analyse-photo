@@ -107,11 +107,13 @@ function axesGeom(view: View, axes: Axes) {
   const ux = f.u[0] / lu, uy = f.u[1] / lu;
   const side = -uy * f.n[0] + ux * f.n[1] >= 0 ? 1 : -1;
   const nx = -uy * side, ny = ux * side;
-  const P = (x: number, y: number): Point => toScreen(view, [f.origin[0] + x * ux + y * nx, f.origin[1] + x * uy + y * ny]);
+  // Axe X dessiné sur le bas de la tête (decalageX le long de Y), le repère de mesure restant sur le dos de la lame.
+  const dX = axes.decalageX ?? 0;
+  const P = (x: number, y: number): Point => toScreen(view, [f.origin[0] + x * ux + (y + dX) * nx, f.origin[1] + x * uy + (y + dX) * ny]);
   /** Coordonnées (x le long de X, y le long de Y) d'un point de la photo dans ce repère. */
   const local = (q: Point): Point => {
     const dx = q[0] - f.origin[0], dy = q[1] - f.origin[1];
-    return [dx * ux + dy * uy, dx * nx + dy * ny];
+    return [dx * ux + dy * uy, dx * nx + dy * ny - dX];
   };
   const marginX = (f.xMax - f.xMin) * 0.04;
   const height = f.yMax - f.yMin;
@@ -122,7 +124,7 @@ function axesGeom(view: View, axes: Axes) {
     x0: Math.min(0, f.xMin) - marginX * 0.5,
     x1: f.xMax,
     y0: Math.min(f.yMin, 0) - height * 0.15,
-    y1: f.yMax + height * 0.35,
+    y1: f.yMax - dX + height * 0.35,
   };
 }
 

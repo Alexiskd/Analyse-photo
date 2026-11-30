@@ -210,7 +210,7 @@ export class AnalysisController {
    * droites t = a + b·s. Le bord bas donne l'axe X (inclinaison b, décalage a le long de n).
    */
   @Post(':id/head-edges')
-  async headEdges(@Param('id', ParseUUIDPipe) id: string, @Body() body: Record<string, unknown>): Promise<{ bas: BordTete; haut: BordTete; debutTete: number }> {
+  async headEdges(@Param('id', ParseUUIDPipe) id: string, @Body() body: Record<string, unknown>): Promise<{ bas: BordTete; haut: BordTete; debutTete: number; lame: { a: number; b: number; colonnes: number } }> {
     const pt = (v: unknown): v is Point => Array.isArray(v) && v.length === 2 && v.every((c) => typeof c === 'number' && Number.isFinite(c));
     const { origin, u, n } = body ?? {};
     if (!pt(origin) || !pt(u) || !pt(n)) throw new BadRequestException('origin, u, n ([x, y]) attendus.');
