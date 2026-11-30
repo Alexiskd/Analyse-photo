@@ -1,0 +1,44 @@
+{
+  "name": "analyse-photo-desktop",
+  "private": true,
+  "version": "3.2.0",
+  "description": "Analyse Photo clé plate — logiciel de bureau hors ligne (Windows, Mac)",
+  "author": "Maison Bouvet",
+  "scripts": {
+    "preparer": "node preparer.mjs",
+    "dist:win": "node preparer.mjs && electron-builder --win nsis --x64 --publish never",
+    "dist:mac": "node preparer.mjs && electron-builder --mac dmg --arm64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "latest",
+    "electron-builder": "latest"
+  },
+  "build": {
+    "appId": "fr.maisonbouvet.analysephoto",
+    "productName": "Analyse Photo clé plate",
+    "directories": { "app": "build-app", "output": "dist" },
+    "asar": false,
+    "npmRebuild": false,
+    "win": {
+      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "artifactName": "Analyse-Photo-Installation-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Analyse Photo clé plate",
+      "uninstallDisplayName": "Analyse Photo clé plate",
+      "language": "1036",
+      "installerLanguages": ["fr_FR"]
+    },
+    "mac": {
+      "target": [{ "target": "dmg", "arch": ["arm64"] }],
+      "category": "public.app-category.productivity",
+      "identity": null,
+      "artifactName": "Analyse-Photo-${version}-mac.${ext}"
+    }
+  }
+}

@@ -1,0 +1,85 @@
+name: Logiciel
+
+# Logiciel de bureau hors ligne avec installateur : Windows (.exe) et Mac Apple Silicon (.dmg).
+# Chaque installateur est testé (app installée démarrée sans fenêtre : base compilée, photo, références), puis zippé.
+# Sur main : publié dans la release « logiciel » (page Releases du dépôt). Sinon : onglet Actions → Artifacts.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    paths: ['desktop/**', 'backend/**', 'frontend/**', '.github/workflows/logiciel.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  installateur:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            cible: win
+            zip: Analyse-Photo-Windows.zip
+          - os: macos-latest
+            cible: mac
+            zip: Analyse-Photo-Mac.zip
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Compilation de l'app
+        run: |
+          npm install --no-audit --no-fund --onnxruntime-node-install-cuda=skip
+          npm run build
+      - name: Installateur
+        working-directory: desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          npm install --no-audit --no-fund
+          npm run dist:${{ matrix.cible }}
+      - name: Test du logiciel construit (Windows)
+        if: matrix.cible == 'win'
+        working-directory: desktop
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem dist/win-unpacked -Filter *.exe | Where-Object { $_.Name -notlike 'Uninstall*' } | Select-Object -First 1
+          $env:AUTOTEST_SORTIE = "$PWD/autotest.json"
+          $p = Start-Process -FilePath $exe.FullName -ArgumentList '--autotest' -Wait -PassThru
+          Get-Content autotest.json
+          if ($p.ExitCode -ne 0) { exit 1 }
+      - name: Test du logiciel construit (Mac)
+        if: matrix.cible == 'mac'
+        working-directory: desktop
+        run: |
+          app=$(ls -d dist/mac*/*.app | head -1)
+          bin="$app/Contents/MacOS/$(ls "$app/Contents/MacOS" | head -1)"
+          AUTOTEST_SORTIE="$PWD/autotest.json" "$bin" --autotest
+          cat autotest.json
+      - name: Zip de l'installateur
+        working-directory: desktop/dist
+        shell: bash
+        run: |
+          f=$(ls *.exe *.dmg 2>/dev/null | grep -v blockmap | head -1)
+          cp ../../portable/LISEZ-MOI-LOGICIEL.txt LISEZ-MOI.txt
+          if [ "${{ matrix.cible }}" = win ]; then 7z a -tzip ../../${{ matrix.zip }} "$f" LISEZ-MOI.txt; else zip -q ../../${{ matrix.zip }} "$f" LISEZ-MOI.txt; fi
+          ls -la ../../${{ matrix.zip }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.zip }}
+          path: ${{ matrix.zip }}
+          compression-level: 0
+          retention-days: 30
+      - name: Publication (release « logiciel »)
+        if: github.event_name != 'pull_request'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view logiciel >/dev/null 2>&1 || gh release create logiciel --title "Logiciel hors ligne" --notes "Installateurs du logiciel Analyse Photo clé plate (hors ligne, base cleservia intégrée). Windows : Analyse-Photo-Windows.zip ; Mac Apple Silicon : Analyse-Photo-Mac.zip."
+          gh release upload logiciel ${{ matrix.zip }} --clobber
