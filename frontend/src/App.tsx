@@ -16,6 +16,7 @@ import SwapVertIcon from '@mui/icons-material/SwapVert';
 import TaskAltIcon from '@mui/icons-material/TaskAlt';
 import LockIcon from '@mui/icons-material/Lock';
 import ContentCutIcon from '@mui/icons-material/ContentCut';
+import RotateRightIcon from '@mui/icons-material/RotateRight';
 import * as api from './lib/api';
 import { alignFrameToDisplay, alongY, teethAndFlatGuides, buteeHeightPx, buteeMarker, dist, fitPlaced, originAt, parallelToY, placeOf, toHeadBottom, yDir } from './lib/geometry';
 import { type PreparedPhoto, preparePhoto } from './lib/photo';
@@ -1155,6 +1156,30 @@ export default function App() {
       });
       return;
     }
+    if (mode === 'orient') {
+      // Orientation : deux points le long de la lame (bord bas, par exemple) → photo tournée pour que ce trait soit
+      // horizontal à l'écran. Seul l'affichage tourne (la photo n'est pas modifiée) ; tête et pointe gardent leur côté.
+      if (!annotationStart) {
+        setAnnotationStart(pt);
+        setInfo('Orientation : cliquez un second point le long de la lame (même bord), à l’autre bout.');
+        return;
+      }
+      const pl = placeOf(image);
+      const dx0 = pt[0] - annotationStart[0], dy = pt[1] - annotationStart[1];
+      setAnnotationStart(null);
+      setMode('pan');
+      if (Math.hypot(dx0, dy) < 5) return setInfo('Orientation : points trop proches, recommencez.');
+      const dx = pl.flip ? -dx0 : dx0;
+      const a0 = -Math.atan2(dy, dx);
+      // Des deux sens possibles, celui qui tourne le moins la photo affichée (la clé ne se retourne pas).
+      const ecart = (a: number) => Math.abs(Math.atan2(Math.sin(a - pl.angle), Math.cos(a - pl.angle)));
+      const angle = ecart(a0) <= ecart(a0 + Math.PI) ? a0 : a0 + Math.PI;
+      const delta = (Math.atan2(Math.sin(angle - pl.angle), Math.cos(angle - pl.angle)) * 180) / Math.PI;
+      const img = { ...image, place: { ...pl, angle } };
+      setImage(img);
+      setInfo(`Orientation corrigée de ${delta >= 0 ? '+' : ''}${delta.toFixed(1)}° : la lame est horizontale.`);
+      return;
+    }
     if (mode === 'remove') {
       // Retirer le repère de creux le plus proche du clic.
       const d2 = (a: Annotation) => {
@@ -1420,6 +1445,18 @@ export default function App() {
     { id: 'reperes', label: 'Repères profondeur', icon: <LinearScaleIcon fontSize="small" />, onClick: () => setPanel(panel === 'reperes' && mobile ? null : 'reperes'), active: panel === 'reperes', needsImage: true },
     { id: 'echelle', label: 'Échelle clé', icon: <StraightenIcon fontSize="small" />, onClick: () => setPanel(panel === 'echelle' && mobile ? null : 'echelle'), active: panel === 'echelle', needsImage: true },
     { id: 'lame', label: 'Lame seule', icon: <ContentCutIcon fontSize="small" />, onClick: () => void lameSeule(), needsImage: true },
+    {
+      id: 'orient',
+      label: 'Orientation',
+      icon: <RotateRightIcon fontSize="small" />,
+      onClick: () => {
+        setAnnotationStart(null);
+        setMode(mode === 'orient' ? 'pan' : 'orient');
+        setInfo(mode === 'orient' ? 'Orientation inchangée.' : 'Orientation : cliquez deux points le long de la lame (même bord, aux deux bouts) pour la remettre horizontale (Échap pour annuler).');
+      },
+      active: mode === 'orient',
+      needsImage: true,
+    },
     { id: 'rapport', label: 'Rapport des scans', icon: <AssessmentIcon fontSize="small" />, onClick: () => setDepthsOpen(true) },
     {
       id: 'ajout',
