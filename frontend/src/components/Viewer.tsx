@@ -37,6 +37,8 @@ interface Props {
   /** Affichage resserré (smartphone). */
   compact?: boolean;
   onImageClick: (p: Point, inside: boolean) => void;
+  /** Couleur de chaque repère de creux (double profil : bord du haut / bord du bas), même indice qu'annotations. */
+  annotationColors?: string[] | null;
   /** Outil replacé à la main (glisser le corps : déplacer ; glisser une extrémité : étendre), validé au relâcher. */
   onEdit?: (e: ToolEdit) => void;
 }
@@ -731,7 +733,7 @@ export function Viewer(p: Props) {
     annotations.forEach(([a, b], i) => {
       const [x1, y1] = toScreen(view, a);
       const [x2, y2] = toScreen(view, b);
-      ctx.strokeStyle = ctx.fillStyle = '#ffd500';
+      ctx.strokeStyle = ctx.fillStyle = latest.current.annotationColors?.[i] ?? '#ffd500';
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.moveTo(x1, y1);
@@ -858,7 +860,7 @@ export function Viewer(p: Props) {
     const prev = shown.current;
     const changed = prev.source !== p.source || prev.width !== p.width || prev.height !== p.height || prev.place !== p.place;
     shown.current = { source: p.source, width: p.width, height: p.height, place: p.place };
-    const deps = [p.annotations, p.pts, p.annotationStart, p.axes, p.dense, p.guides, p.bitting, p.depths, p.aiPoints, p.aiAxis, p.butee, p.compact, p.factorX, p.mode];
+    const deps = [p.annotations, p.pts, p.annotationStart, p.axes, p.dense, p.guides, p.bitting, p.depths, p.aiPoints, p.aiAxis, p.butee, p.compact, p.factorX, p.mode, p.annotationColors];
     const same = deps.length === drawn.current.length && deps.every((v, i) => v === drawn.current[i]);
     drawn.current = deps;
     // Outil replacé : l'aperçu gardé jusqu'ici laisse la place aux données de l'application.
