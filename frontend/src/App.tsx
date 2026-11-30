@@ -16,7 +16,7 @@ import SwapVertIcon from '@mui/icons-material/SwapVert';
 import TaskAltIcon from '@mui/icons-material/TaskAlt';
 import LockIcon from '@mui/icons-material/Lock';
 import * as api from './lib/api';
-import { alignFrameToDisplay, alongY, teethAndFlatGuides, bottomOnXAxis, buteeHeightPx, buteeMarker, dist, fitPlaced, originAt, parallelToY, placeOf, toHeadBottom, yDir } from './lib/geometry';
+import { alignFrameToDisplay, alongY, teethAndFlatGuides, buteeHeightPx, buteeMarker, dist, fitPlaced, originAt, parallelToY, placeOf, toHeadBottom, yDir } from './lib/geometry';
 import { type PreparedPhoto, preparePhoto } from './lib/photo';
 import { type QualitePhoto, SEUILS_DEFAUT, type SeuilsPhoto, assessPhoto } from './lib/quality';
 import { composeCutout } from './lib/cutout';
@@ -248,15 +248,8 @@ export default function App() {
     };
   }, [image?.id, image?.version]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Repères toujours parallèles à l'axe Y et posés sur l'axe X (bas de la tête de la clé, pas sur l'ombre) :
-  // recalés quand l'axe change.
-  const f0 = axes?.frame;
-  const yKey = f0 ? [f0.n[0], f0.n[1], f0.origin[0], f0.origin[1], f0.yMin].map((v) => v.toFixed(4)).join(',') : '';
-  useEffect(() => {
-    if (!axes) return;
-    setAnnotations((prev) => (prev.length ? prev.map((a) => bottomOnXAxis(a, axes.frame)) : prev));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [yKey]);
+  // Repères de creux : placés uniquement entre la barre « dent la plus haute » et la barre verte du côté plat
+  // (gluedAnnotations), jamais recalés sur l'axe X de l'échelle bleue.
 
   // Profil dense : dès que les axes X,Y (cran de butée → pointe) existent ou changent, à l'échelle de l'image.
   const denseKey = axes ? [axes.frame.origin[0], axes.frame.origin[1], axes.frame.u[0], axes.frame.u[1], axes.frame.xMax, axes.unit ?? 'mm', axes.mmPerPx, axes.mmPerPxY ?? ''].map(String).join(',') : '';
@@ -423,9 +416,14 @@ export default function App() {
       const cible = bas ? yHaut : yBas;
       // Fond du creux : celui du serveur, sinon l'extrémité la plus éloignée de la barre où se pose le pied.
       const ci = creuxEnd(a)?.i ?? (Math.abs(y(a[0]) - cible) >= Math.abs(y(a[1]) - cible) ? 0 : 1);
-      const c = a[ci];
+      // Fond du creux gardé entre les deux barres (dent la plus haute ↔ côté plat), jamais au-delà.
+      const lo = Math.min(yHaut, yBas), hi = Math.max(yHaut, yBas);
+      const yc = y(a[ci]);
+      const dc = Math.min(hi, Math.max(lo, yc)) - yc;
+      const c: Point = [a[ci][0] + dc * n[0], a[ci][1] + dc * n[1]];
       const k = cible - y(c);
       const out: Annotation = [a[0], a[1]];
+      out[ci] = c;
       out[ci === 0 ? 1 : 0] = [c[0] + k * n[0], c[1] + k * n[1]];
       return out;
     });
@@ -1120,8 +1118,8 @@ export default function App() {
       void withBusy(async () => {
         try {
           const snapped = await api.snapMarker(image.id, pt);
-          // Repère toujours parallèle à l'axe Y, bas posé sur l'axe X (bas de la tête, pas sur l'ombre).
-          const segment = axes ? bottomOnXAxis(snapped.segment, axes.frame) : parallelToY(snapped.segment, yDir(undefined));
+          // Repère parallèle à Y ; son pied est ensuite posé sur la barre du côté plat (gluedAnnotations).
+          const segment = parallelToY(snapped.segment, yDir(axes?.frame));
           // Mise à jour fonctionnelle : plusieurs clics rapides ne s'écrasent pas.
           noteCorrection((c) => c.ajoutes++);
           setAnnotations((prev) => {
