@@ -117,6 +117,8 @@ export interface Axes {
   mmPerPxY?: number;
   /** Hauteur du repère Butée (px), modifiable ; défaut : hauteur de la clé au cran de butée. */
   buteeHeightPx?: number;
+  /** Échelle posée automatiquement d'après l'échelle estimée (aucune distance saisie) : incertitude et origine. */
+  estimee?: { incertitudePct: number; source: 'apprise' | 'typique'; echantillons: number };
 }
 
 export interface View {
