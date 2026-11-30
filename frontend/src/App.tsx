@@ -1317,7 +1317,11 @@ export default function App() {
       let nb: Point = [-ub[1], ub[0]];
       if (nb[0] * n[0] + nb[1] * n[1] < 0) nb = [-nb[0], -nb[1]];
       const origin: Point = [f.origin[0] + r.bas.a * n[0], f.origin[1] + r.bas.a * n[1]];
-      const frame: KeyFrame = { ...f, origin, u: ub, n: nb, yMin: 0 };
+      // Axe X sur le bas de la tête, de son bout jusqu'à la pointe : longueur recalculée le long du nouvel axe.
+      const along = (p: Point) => (p[0] - origin[0]) * ub[0] + (p[1] - origin[1]) * ub[1];
+      const pointe = along([f.origin[0] + f.xMax * u[0], f.origin[1] + f.xMax * u[1]]);
+      const bout = r.debutTete * lb;
+      const frame: KeyFrame = { ...f, origin, u: ub, n: nb, yMin: 0, xMin: Math.min(0, bout), xMax: pointe, lengthPx: pointe };
       setTeteBords({ imageId: img.id, haut: r.haut.seg, bas: r.bas.seg });
       // Bord bas de la tête horizontal à l'écran, pointe à droite.
       setImage((im) => {

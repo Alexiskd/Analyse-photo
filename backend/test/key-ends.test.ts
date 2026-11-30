@@ -159,6 +159,9 @@ test('outil tête : bords haut et bas de la tête, le bas donne l’inclinaison 
   const t = Math.tan((deg * Math.PI) / 180);
   assert.ok(Math.abs(r.bas.b + t) < 0.006, `pente du bas ${r.bas.b.toFixed(4)} (${(-t).toFixed(4)} attendu)`);
   assert.ok(Math.abs(r.haut.b + t) < 0.006, `pente du haut ${r.haut.b.toFixed(4)}`);
+  assert.equal(r.haut.b, r.bas.b, 'haut et bas de la tête parallèles');
+  // Bout de la tête : 320 px avant le cran le long de l'axe (à l'inclinaison près).
+  assert.ok(Math.abs(r.debutTete + 320 / Math.cos((deg * Math.PI) / 180)) < 25, `bout de la tête à ${r.debutTete}`);
   assert.ok(Math.abs(r.bas.a - 30 / Math.cos((deg * Math.PI) / 180)) < 2, `décalage du bas ${r.bas.a.toFixed(2)}`);
   // Hauteur de la tête : 280 px (y clé de −180 à 100).
   assert.ok(Math.abs(r.haut.a - r.bas.a - 280 / Math.cos((deg * Math.PI) / 180)) < 4, `hauteur ${(r.haut.a - r.bas.a).toFixed(1)}`);
