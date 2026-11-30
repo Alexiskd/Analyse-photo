@@ -144,13 +144,14 @@ export default function App() {
     const io = frameIO(axes.frame);
     const segs = pins?.segs ?? {};
     // Profil en cours de recalcul : les barres attachées restent affichées.
-    const noms = double ? ['Bord à dent 1', 'Bord à dent 2 · 0'] : ['Dent la plus haute', 'Côté plat · 0'];
+    // Deux barres : côté haut lame et côté bas lame (un ou deux profils) ; les profils sont toujours entre les deux.
+    const noms = ['Côté haut lame', 'Côté bas lame · 0'];
     const out = [0, 1]
       .map((i) => {
         const pin = segs[i];
         const g = base[i] ?? (pin ? { seg: [pin[0], pin[1]] as Annotation, label: noms[i] } : null);
         if (!g) return null;
-        const label = double && i === 1 ? 'Bord à dent 2 · 0' : double ? g.label.replace('Dent la plus haute', 'Bord à dent 1') : g.label.replace('Bord à dent 1', 'Dent la plus haute').replace('Bord à dent 2', 'Côté plat');
+        const label = g.label;
         return { label, seg: pin ? ([io.world(pin[0]), io.world(pin[1])] as Annotation) : g.seg };
       })
       .filter((g): g is { label: string; seg: Annotation } => !!g);
@@ -537,7 +538,7 @@ export default function App() {
     const m = refMesures();
     if (!image || !axes || !m) return setInfo('Échelle impossible : la clé (butée, pointe, profil) n’est pas encore détectée.');
     const px = axis === 'x' ? m.longueurPx : m.largeurPx;
-    if (!px) return setInfo(axis === 'x' ? 'Butée → pointe non détectée.' : 'Côté plat → dent la plus haute non détecté.');
+    if (!px) return setInfo(axis === 'x' ? 'Butée → pointe non détectée.' : 'Côté bas lame → côté haut lame non détecté.');
     const k = mm / px;
     const isMm = axes.unit === 'mm';
     // Échelle estimée remplacée par une saisie : l'autre axe garde son estimation, corrigée du même rapport (zoom réel).
@@ -768,7 +769,7 @@ export default function App() {
     const v = !double;
     setDoubleChoix({ imageId: image.id, v });
     noteCorrection((c) => (c.double = v));
-    setInfo(v ? 'Double profil : creux du bord du haut en jaune, du bord du bas en violet.' : 'Un seul profil : côté dent en haut, côté plat en bas.');
+    setInfo(v ? 'Double profil : creux du côté haut lame en jaune, du côté bas lame en violet.' : 'Un seul profil : creux entre le côté haut lame et le côté bas lame.');
   };
   /** Ajoute une correction manuelle et (re)lance l'envoi différé. */
   const noteCorrection = (apply: (c: NonNullable<typeof corr.current>) => void) => {
@@ -851,7 +852,7 @@ export default function App() {
       });
     }
     pinGuides(axes.frame, editedGuides, e.index, e.seg);
-    const nom = double ? `Bord à dent ${e.index + 1}` : e.index === 0 ? 'Dent la plus haute' : 'Côté plat';
+    const nom = e.index === 0 ? 'Côté haut lame' : 'Côté bas lame';
     setInfo(`${nom} replacé à la main ; il suit maintenant l'échelle.`);
   };
   const viewPlace = useMemo(() => (image ? placeOf(image) : null), [image]);
@@ -1446,7 +1447,7 @@ export default function App() {
       estimate={estimation}
       measured={refMesures()}
       onRealDim={setRealDim}
-      bords={double ? ['Bord à dent 1', 'Bord à dent 2'] : ['Côté dent', 'Côté plat']}
+      bords={['Côté haut lame', 'Côté bas lame']}
     />
   );
   const panelBody =

@@ -290,7 +290,7 @@ export function teethAndFlatGuides(
   const fmt = (y: number) => (mmPerPxY && mmPerPxY > 0 ? `${(Math.round(y * mmPerPxY * 100) / 100).toFixed(2)} mm` : `${Math.round(y)} px`);
   return [
     // Double profil : deux bords à dent ; chaque ligne passe par la dent la plus haute de son bord.
-    { seg: [at(x0, top), at(x1, top)], label: double ? `Bord à dent 1 · ${fmt(top - flat)}` : `Dent la plus haute · ${fmt(top - flat)}` },
-    { seg: [at(x0, flat), at(x1, flat)], label: double ? 'Bord à dent 2 · 0' : 'Côté plat · 0' },
+    { seg: [at(x0, top), at(x1, top)], label: `Côté haut lame · ${fmt(top - flat)}` },
+    { seg: [at(x0, flat), at(x1, flat)], label: 'Côté bas lame · 0' },
   ];
 }

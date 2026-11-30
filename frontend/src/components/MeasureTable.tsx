@@ -28,15 +28,14 @@ interface Props {
   onRealDim?: (axis: 'x' | 'y', mm: number) => void;
   /** Partie affichée : « echelle » (distances réelles X / Y) ou « reperes » (profondeurs) ; les deux par défaut. */
   part?: 'echelle' | 'reperes';
-  /** Noms des deux bords parallèles (« Côté dent » / « Côté plat », ou « Bord à dent 1 » / « Bord à dent 2 »). */
+  /** Noms des deux bords parallèles (« Côté haut lame » / « Côté bas lame »). */
   bords?: [string, string];
 }
 
 const fr = (v: number) => v.toLocaleString('fr-FR', { maximumFractionDigits: 3 });
 
 /** Échelle de la clé : distances réelles X (butée → pointe) et Y (plat → dent la plus haute), en mm. */
-export function MeasureTable({ axes, estimate, measured, onRealDim, part, bords }: Props) {
-  const double = bords?.[1] === 'Bord à dent 2';
+export function MeasureTable({ axes, estimate, measured, onRealDim, part }: Props) {
   const showScale = part !== 'reperes';
   const hasScale = !!axes && axes.unit !== 'px';
   const lx = measured?.longueurPx ?? null;
@@ -58,10 +57,10 @@ export function MeasureTable({ axes, estimate, measured, onRealDim, part, bords 
               onCommit={(v) => onRealDim('x', v)}
             />
             <DimInput
-              label={double ? 'Y : bord à dent 2 → bord à dent 1' : 'Y : côté plat → dent la plus haute'}
+              label="Y : côté bas lame → côté haut lame"
               value={curY}
               disabled={!ly}
-              helper={ly ? `${fr(ly)} px sur la photo${hasScale ? ` · ${fr((axes!.mmPerPxY ?? axes!.mmPerPx) * 1000)} µm/px` : estimate?.largeurMm ? ` · estimé ≈ ${fr(Math.round(estimate.largeurMm * 10) / 10)} mm` : ''}` : double ? 'Bords à dent non détectés' : 'Plat / dents non détectés'}
+              helper={ly ? `${fr(ly)} px sur la photo${hasScale ? ` · ${fr((axes!.mmPerPxY ?? axes!.mmPerPx) * 1000)} µm/px` : estimate?.largeurMm ? ` · estimé ≈ ${fr(Math.round(estimate.largeurMm * 10) / 10)} mm` : ''}` : 'Côté haut / bas lame non détectés'}
               onCommit={(v) => onRealDim('y', v)}
             />
           </Box>
