@@ -110,7 +110,7 @@ export interface BordTete {
   colonnes: number;
 }
 export const headEdges = (id: string, origin: Point, u: Point, n: Point) =>
-  request<{ bas: BordTete; haut: BordTete; debutTete: number }>(`/api/images/${id}/head-edges`, json({ origin, u, n }));
+  request<{ bas: BordTete; haut: BordTete; debutTete: number; lame: { b: number; colonnes: number } }>(`/api/images/${id}/head-edges`, json({ origin, u, n }));
 
 export const cutoutUrl = (img: ImageInfo) => `/api/images/${img.id}/cutout?v=${img.version}`;
 /** Masque du détourage (PNG de quelques Ko), posé sur la photo par le navigateur. */

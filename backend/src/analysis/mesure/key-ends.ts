@@ -301,73 +301,94 @@ export interface BordTete {
   colonnes: number;
 }
 
-/**
- * Deux droites parallèles t = aA + b·s et t = aB + b·s (même pente b, ordonnées propres) ajustées ensemble par moindres
- * carrés, points écartés au-delà de 2,5 MAD de leur droite, 3 passes : haut et bas de la tête toujours parallèles.
- */
-function droitesParalleles(A: Array<[number, number]>, B: Array<[number, number]>): { aA: number; aB: number; b: number; nA: number; nB: number } | null {
-  let a = A, c = B;
-  let res: { aA: number; aB: number; b: number; nA: number; nB: number } | null = null;
-  for (let it = 0; it < 3 && a.length >= 5 && c.length >= 5; it++) {
-    const moy = (p: Array<[number, number]>) => p.reduce((m, [s, t]) => [m[0] + s / p.length, m[1] + t / p.length], [0, 0]);
-    const [sA, tA] = moy(a), [sB, tB] = moy(c);
-    let num = 0, den = 0;
-    for (const [s, t] of a) (num += (s - sA) * (t - tA)), (den += (s - sA) ** 2);
-    for (const [s, t] of c) (num += (s - sB) * (t - tB)), (den += (s - sB) ** 2);
-    const b = den > 1e-9 ? num / den : 0;
-    const aA = tA - b * sA, aB = tB - b * sB;
-    res = { aA, aB, b, nA: a.length, nB: c.length };
-    const garde = (p: Array<[number, number]>, a0: number) => {
-      const r = p.map(([s, t]) => Math.abs(t - (a0 + b * s)));
-      const med = [...r].sort((x, y) => x - y)[r.length >> 1];
-      const lim = Math.max(1, 2.5 * 1.4826 * med);
-      return p.filter((_, i) => r[i] <= lim);
-    };
-    const na = garde(a, aA), nc = garde(c, aB);
-    if (na.length === a.length && nc.length === c.length) break;
-    (a = na), (c = nc);
+/** Droite t = a + b·s ajustée par moindres carrés, points écartés au-delà de 2,5 MAD, 3 passes. */
+function droiteRobuste(pts: Array<[number, number]>): { a: number; b: number; n: number } | null {
+  let cur = pts;
+  let res: { a: number; b: number; n: number } | null = null;
+  for (let it = 0; it < 3 && cur.length >= 5; it++) {
+    let ss = 0, st = 0, sss = 0, sst = 0;
+    for (const [s, t] of cur) (ss += s), (st += t), (sss += s * s), (sst += s * t);
+    const n = cur.length, den = n * sss - ss * ss;
+    const b = Math.abs(den) > 1e-9 ? (n * sst - ss * st) / den : 0;
+    const a = (st - b * ss) / n;
+    res = { a, b, n };
+    const r = cur.map(([s, t]) => Math.abs(t - (a + b * s)));
+    const med = [...r].sort((x, y) => x - y)[r.length >> 1];
+    const lim = Math.max(1, 2.5 * 1.4826 * med);
+    const next = cur.filter((_, k) => r[k] <= lim);
+    if (next.length === cur.length) break;
+    cur = next;
   }
   return res;
 }
 
+const quantile = (v: number[], q: number) => {
+  const s = [...v].sort((a, b) => a - b);
+  return s[Math.max(0, Math.min(s.length - 1, Math.round(q * (s.length - 1))))];
+};
+
 /**
- * Haut et bas de la tête de la clé (outil de détection de la tête) : dans le repère de l'échelle (origine au cran de
- * butée, u vers la pointe, n vers les dents), colonnes de la tête (s < 0) proches de l'épaulement, bord bas = point
- * le plus bas de chaque colonne, bord haut = le plus haut ; droite ajustée sur chacun (arrondis et coins écartés).
- * Les deux bords sont ajustés parallèles (même pente). Le bord bas sert d'axe X : sa pente donne l'inclinaison de la
- * clé, son ordonnée à l'origine le décalage de l'axe ; debutTete (s < 0) est le bout de la tête le long de l'axe.
+ * Haut et bas de la tête de la clé (outil de détection de la tête), pour toute forme de tête (ronde, carrée, à
+ * oreilles…) :
+ * 1) direction de la clé prise sur la LAME : droite ajustée sur le bord bas de la lame (le dos, droit), entre 20 et
+ *    85 % de la longueur (ni le cran ni le biseau de la pointe) ;
+ * 2) dans ce repère redressé, haut et bas de la tête = droites tangentes à la tête (points extrêmes, à 0,03 % près),
+ *    parallèles à la lame — donc parallèles entre elles quelle que soit la forme de la tête.
+ * Le bas de la tête sert d'axe X. Résultat exprimé dans le repère donné (origine au cran, u, n vers les dents) :
+ * t = a + b·s (b commun : pente de la lame), debutTete = bout de la tête le long du nouvel axe (< 0).
  */
-export function bordsTete(seg: Segmentation, origin: Point, u: Point, n: Point): { bas: BordTete; haut: BordTete; debutTete: number } | null {
+export function bordsTete(seg: Segmentation, origin: Point, u: Point, n: Point): { bas: BordTete; haut: BordTete; debutTete: number; lame: { b: number; colonnes: number } } | null {
   const f = keyFrame(seg);
   if (!f) return null;
   const { width: w, height: h, labels, scale } = seg;
   const lu = Math.hypot(u[0], u[1]) || 1, ln = Math.hypot(n[0], n[1]) || 1;
   const [ux, uy] = [u[0] / lu, u[1] / lu];
   const [nx, ny] = [n[0] / ln, n[1] / ln];
-  const lo = new Map<number, number>(), hi = new Map<number, number>();
+  // Pixels de la clé dans le repère donné (px de la photo).
+  const S: number[] = [], T: number[] = [];
+  const lo = new Map<number, number>();
+  let sMax = -Infinity;
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       if (labels[y * w + x] !== f.componentId) continue;
       const px = x / scale - origin[0], py = y / scale - origin[1];
-      const s = px * ux + py * uy;
-      if (s >= 0) continue;
-      const t = px * nx + py * ny;
+      const s = px * ux + py * uy, t = px * nx + py * ny;
+      S.push(s), T.push(t);
+      if (s > sMax) sMax = s;
       const k = Math.floor(s);
-      if (!(lo.get(k)! <= t)) lo.set(k, t);
-      if (!(hi.get(k)! >= t)) hi.set(k, t);
+      if (s > 0 && !(lo.get(k)! <= t)) lo.set(k, t);
     }
   }
-  const ks = [...lo.keys()].sort((p, q) => p - q);
-  if (ks.length < 8) return null;
-  // Tête : colonnes de l'épaulement vers l'anneau ; on garde les 60 % les plus proches de l'épaulement, sans les
-  // 2 % au ras du cran (retombée de l'épaulement) ni le bout arrondi de la tête.
-  const headLen = -ks[0];
-  const s0 = -0.62 * headLen, s1 = -Math.max(2, 0.02 * headLen);
-  const pick = (m: Map<number, number>) => ks.filter((k) => k + 0.5 >= s0 && k + 0.5 <= s1).map((k) => [k + 0.5, m.get(k)!] as [number, number]);
-  const d = droitesParalleles(pick(lo), pick(hi));
-  if (!d) return null;
-  const at = (s: number, t: number): Point => [origin[0] + s * ux + t * nx, origin[1] + s * uy + t * ny];
-  // Bords tracés sur toute la tête, du bout de la tête au cran de butée (s = 0).
-  const bord = (a: number, colonnes: number): BordTete => ({ a, b: d.b, seg: [at(ks[0], a + d.b * ks[0]), at(0, a)], colonnes });
-  return { bas: bord(d.aA, d.nA), haut: bord(d.aB, d.nB), debutTete: ks[0] };
+  if (!(sMax > 20)) return null;
+  // 1) Bord bas de la lame (dos) → direction de la clé.
+  const dos = [...lo.entries()].filter(([k]) => k >= 0.2 * sMax && k <= 0.85 * sMax).map(([k, t]) => [k + 0.5, t] as [number, number]);
+  const fl = droiteRobuste(dos);
+  if (!fl) return null;
+  const b = fl.b;
+  const lb = Math.hypot(1, b);
+  const vb: Point = [(ux + b * nx) / lb, (uy + b * ny) / lb];
+  let wb: Point = [-vb[1], vb[0]];
+  if (wb[0] * nx + wb[1] * ny < 0) wb = [-wb[0], -wb[1]];
+  // 2) Repère redressé (origine au cran) : tête = s' < 0 ; tangentes haute et basse.
+  const sp: number[] = [], tp: number[] = [];
+  for (let k = 0; k < S.length; k++) {
+    const px = S[k] * ux + T[k] * nx, py = S[k] * uy + T[k] * ny;
+    const s2 = px * vb[0] + py * vb[1];
+    if (s2 >= -1) continue;
+    sp.push(s2), tp.push(px * wb[0] + py * wb[1]);
+  }
+  if (sp.length < 50) return null;
+  const cBas = quantile(tp, 0.0003), cHaut = quantile(tp, 0.9997);
+  const debutTete = quantile(sp, 0.002);
+  // Droites t = a + b·s dans le repère donné : point de la droite redressée t' = c à s = 0 (le long de n).
+  const aDe = (c: number) => {
+    // Point Q = origine + c·wb, droite Q + λ·vb ; s(Q + λ·vb) = 0.
+    const qs = c * (wb[0] * ux + wb[1] * uy), qt = c * (wb[0] * nx + wb[1] * ny);
+    const vs = vb[0] * ux + vb[1] * uy, vt = vb[0] * nx + vb[1] * ny;
+    const lam = -qs / (vs || 1e-9);
+    return qt + lam * vt;
+  };
+  const at = (s2: number, t2: number): Point => [origin[0] + s2 * vb[0] + t2 * wb[0], origin[1] + s2 * vb[1] + t2 * wb[1]];
+  const bord = (c: number): BordTete => ({ a: aDe(c), b, seg: [at(debutTete, c), at(0, c)], colonnes: sp.length });
+  return { bas: bord(cBas), haut: bord(cHaut), debutTete, lame: { b, colonnes: fl.n } };
 }
