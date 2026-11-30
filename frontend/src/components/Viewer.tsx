@@ -601,7 +601,7 @@ export function Viewer(p: Props) {
     const { axes, guides, butee } = toolsShown();
     if (axes) drawAxes(ctx, view, axes, factorX ?? 1);
     // Ligne du côté plat (dos de la lame) : les repères du profil dense s'y arrêtent.
-    const flatGuide = guides?.find((g) => g.label.startsWith('Côté plat')) ?? null;
+    const flatGuide = guides?.find((g) => g.label.startsWith('Côté bas lame')) ?? null;
     if (dense?.lines.length) drawDense(ctx, view, dense, !depths?.some((v) => v !== null), !!compact, flatGuide?.seg ?? null);
     if (bitting && (bitting.profile?.length || bitting.cuts.length)) {
       // Clé affichée dents au nord : numéros posés au-dessus des entailles.

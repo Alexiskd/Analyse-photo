@@ -404,13 +404,13 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
     removedPercent: bladeArea > 0 ? Math.round((removed / bladeArea) * 1000) / 10 : 0,
   };
   const u1 = unit === 'mm' ? ' mm' : ' px';
-  const bords: [string, string] = doubleProfil ? ['Bord à dent 1', 'Bord à dent 2'] : ['Côté dent', 'Côté plat'];
+  const bords: [string, string] = ['Côté haut lame', 'Côté bas lame'];
   const nHaut = creux.filter((c) => c.profil !== 'bas').length;
   const message = doubleProfil
-    ? `2 profils (clé à double profil) : ${nHaut} creux sur le bord à dent 1, ${creux.length - nHaut} sur le bord à dent 2 ; profondeur de chaque creux ` +
-      `mesurée jusqu'à la dent la plus haute du bord opposé, moyenne ${stats.depthMean}${unit === 'mm' ? ' mm' : ' px'}.`
+    ? `2 profils (clé à double profil) : ${nHaut} creux côté haut lame, ${creux.length - nHaut} côté bas lame ; profondeur de chaque creux ` +
+      `mesurée jusqu'au côté opposé de la lame, moyenne ${stats.depthMean}${unit === 'mm' ? ' mm' : ' px'}.`
     : creux.length
-    ? `1 profil (haut) : ${lines.length} repères du côté plat au contour, du cran de butée à la pointe ; ${creux.length} creux, profondeur moyenne ${stats.depthMean}${u1} ` +
+    ? `1 profil (haut) : ${lines.length} repères du côté bas lame au contour, du cran de butée à la pointe ; ${creux.length} creux, profondeur moyenne ${stats.depthMean}${u1} ` +
       `(min ${stats.depthMin}, max ${stats.depthMax}, écart-type ${stats.depthStd}), espacement moyen ${stats.spacingMean}${u1}.`
     : `1 profil (haut) : ${lines.length} repères du cran de butée à la pointe ; aucun creux détecté (lame non taillée, ou contour des entailles non visible).`;
   return { stepPx: step, lines, creux, ecartes, niveaux, dents, bladeHPx: r2(bladeH), doubleProfil, nbProfils, profils, bords, doubleFeatures: dFeat, doubleProba, doubleSource: dP === null ? 'regle' : 'perceptron', stats, message };

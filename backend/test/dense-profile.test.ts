@@ -174,7 +174,7 @@ test('profil dense : clé à double profil → deux bords à dent, profondeur ju
   const res = denseProfile(seg, rgbToGray(rgb, w, h), { origin: [620, 500], u: [1, 0], n: [0, -1], lengthPx: 800 });
   assert.ok(res);
   assert.equal(res.doubleProfil, true, res.message);
-  assert.deepEqual(res.bords, ['Bord à dent 1', 'Bord à dent 2']);
+  assert.deepEqual(res.bords, ['Côté haut lame', 'Côté bas lame']);
   const haut = res.creux.filter((c) => c.profil === 'haut'), bas = res.creux.filter((c) => c.profil === 'bas');
   assert.equal(haut.length, 5, res.message);
   assert.equal(bas.length, 4, res.message);
@@ -189,7 +189,7 @@ test('profil dense : clé simple → côté dent / côté plat', () => {
   const res = denseProfile(seg, rgbToGray(rgb, w, h), { origin: [620, 480], u: [1, 0], n: [0, -1], lengthPx: 800, stepPx: 2 });
   assert.ok(res);
   assert.equal(res.doubleProfil, false);
-  assert.deepEqual(res.bords, ['Côté dent', 'Côté plat']);
+  assert.deepEqual(res.bords, ['Côté haut lame', 'Côté bas lame']);
   assert.ok(res.creux.every((c) => c.profil === 'haut'));
 });
 

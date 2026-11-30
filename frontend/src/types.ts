@@ -335,7 +335,7 @@ export interface DenseProfile {
   message: string;
   /** Clé à double profil : les deux bords parallèles sont des bords à dent (profondeur → dent la plus haute du bord opposé). */
   doubleProfil?: boolean;
-  /** Noms des deux bords parallèles : « Côté dent » / « Côté plat », ou « Bord à dent 1 » / « Bord à dent 2 ». */
+  /** Noms des deux bords parallèles : « Côté haut lame » / « Côté bas lame ». */
   bords?: [string, string];
   /** Nombre de profils (bords à dent) : 1 = haut seulement, 2 = haut et bas ; les repères en dépendent. */
   nbProfils?: 1 | 2;
