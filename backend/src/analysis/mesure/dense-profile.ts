@@ -485,7 +485,8 @@ function midLevelCrossing(gray: Gray, axis: Point, n: Point, tEdge: number, scal
  *   hauteur nominale) — le grain et les petites bosses ne comptent pas (moins de faux creux) ;
  * - il est fermé des deux côtés (l'épaulement et le biseau de la pointe, qui ne remontent pas, sont écartés).
  * Deux coupes qui se touchent sans palier entre elles restent deux creux (la bosse entre elles est proéminente).
- * Deux minima à moins de 30 % de la hauteur de lame l'un de l'autre sont fusionnés (le plus bas reste).
+ * Deux minima à moins de 30 % de la hauteur de lame l'un de l'autre sont fusionnés (le plus bas reste), sauf si une
+ * vraie dent les sépare (bosse d'au moins deux fois la proéminence minimale) : deux coupes serrées restent deux creux.
  * Bornes : là où le profil remonte aux trois quarts de la proéminence.
  */
 export function findCreux(sm: number[], useTo: number, nominal: number, thr: number, step: number, bladeH = nominal, sensitivity = 1) {
@@ -519,9 +520,17 @@ export function findCreux(sm: number[], useTo: number, nominal: number, thr: num
   // rapprochent l'écart autorisé.
   const minSep = Math.max(3, (0.3 * bladeH * Math.max(0.3, Math.min(1.5, sensitivity))) / step);
   const kept: Array<{ i: number; prom: number }> = [];
+  // Dent entre deux minima : remontée du profil entre eux, au-dessus du plus haut des deux.
+  const dent = (a: number, b: number) => {
+    let m = -Infinity;
+    for (let k = a; k <= b; k++) m = Math.max(m, sm[k]);
+    return m - Math.max(sm[a], sm[b]);
+  };
   for (const c of cands) {
     const prev = kept[kept.length - 1];
-    if (prev && c.i - prev.i < minSep) {
+    // Rapport des scans (cleservia, 30 nov.) : des creux voisins séparés par une dent étaient fusionnés (2 trouvés pour
+    // 4 réels, un « creux » de 5,7 mm de large) ; la fusion ne vaut que pour deux minima d'une même coupe.
+    if (prev && c.i - prev.i < minSep && dent(prev.i, c.i) < 2 * minProm) {
       if (sm[c.i] < sm[prev.i]) kept[kept.length - 1] = c;
     } else kept.push(c);
   }
