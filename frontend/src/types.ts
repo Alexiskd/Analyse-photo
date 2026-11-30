@@ -363,3 +363,12 @@ export interface Dent {
   xMm: number | null;
   hauteurMm: number | null;
 }
+
+/**
+ * Outil placé automatiquement puis replacé à la main dans la visionneuse (glisser le corps pour déplacer,
+ * glisser une extrémité pour étendre) : nouvelle géométrie validée au relâcher.
+ */
+export type ToolEdit =
+  | { kind: 'axes'; axes: Axes; what: 'deplacer' | 'pointe' | 'hauteur' | 'butee' | 'hauteur-butee' }
+  | { kind: 'annotation'; index: number; seg: Annotation }
+  | { kind: 'guide'; index: number; seg: Annotation };

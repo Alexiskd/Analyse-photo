@@ -46,6 +46,7 @@ import {
   type LoadedImage,
   type Mode,
   type Point,
+  type ToolEdit,
 } from './types';
 
 const INITIAL_INFO = 'Ouvrez une photo. Molette : zoom ; glisser : déplacer ; double-clic : ajuster.';
@@ -102,6 +103,26 @@ export default function App() {
   // Autre face (recto / verso) affichée en même temps, même zoom.
   const [, setOtherBitmap] = useState<ImageBitmap | null>(null);
   const [axes, setAxes] = useState<Axes | null>(null);
+  // Repères « dent la plus haute » / « côté plat » replacés à la main (glissés dans la visionneuse), pour ce profil dense.
+  const [guideEdit, setGuideEdit] = useState<{ dense: DenseProfile; segs: Record<number, Annotation> } | null>(null);
+  /** Repères à angle droit de la butée : calculés sur le profil dense, puis remplacés par ceux replacés à la main. */
+  const editedGuides = useMemo(() => {
+    if (!axes || !dense) return null;
+    const mmY = axes.unit === 'px' ? null : (axes.mmPerPxY ?? axes.mmPerPx);
+    const base = teethAndFlatGuides(axes.frame, dense.lines, mmY, !!dense.doubleProfil, dense.niveaux);
+    const segs = guideEdit?.dense === dense ? guideEdit.segs : null;
+    if (!segs || base.length < 2) return base;
+    const out = base.map((g, i) => (segs[i] ? { ...g, seg: segs[i] } : g));
+    // Écart plat → dent recalculé sur les repères replacés.
+    const n = yDir(axes.frame);
+    const y = (p: Point) => (p[0] - axes.frame.origin[0]) * n[0] + (p[1] - axes.frame.origin[1]) * n[1];
+    const gap = Math.abs(y(out[0].seg[0]) - y(out[1].seg[0]));
+    const txt = mmY && mmY > 0 ? `${(Math.round(gap * mmY * 100) / 100).toFixed(2)} mm` : `${Math.round(gap)} px`;
+    out[0] = { ...out[0], label: `${out[0].label.split(' · ')[0]} · ${txt}` };
+    return out;
+  }, [axes, dense, guideEdit]);
+  /** Côté plat replacé à la main : les profondeurs se mesurent depuis lui (plus celles du serveur). */
+  const flatEdited = !!dense && guideEdit?.dense === dense && !!guideEdit.segs[1];
   // Échelle posée par l'utilisateur (cran de butée → pointe), en attente de la longueur de lame saisie.
   const [, setScaleFrame] = useState<KeyFrame | null>(null);
   // Code de taille (profondeur de chaque coupe) et pas de profondeur du fabricant (catalogue ou saisi).
@@ -324,7 +345,7 @@ export default function App() {
     if (!axes || !dense?.lines.length) return null;
     const f = axes.frame;
     const n = yDir(f);
-    const g = teethAndFlatGuides(f, dense.lines, null, false, dense.niveaux);
+    const g = editedGuides ?? teethAndFlatGuides(f, dense.lines, null, false, dense.niveaux);
     const hOf = (p?: Point) => (p ? (p[0] - f.origin[0]) * n[0] + (p[1] - f.origin[1]) * n[1] : null);
     const ht = hOf(g[0]?.seg[0]), hp = hOf(g[1]?.seg[0]);
     const hs = dense.lines.map((l) => l.heightPx).filter((h) => h > 0).sort((x, y) => x - y);
@@ -350,7 +371,7 @@ export default function App() {
    */
   const markerDepths = useMemo(() => {
     if (!axes || axes.unit === 'px' || !dense?.lines.length) return null;
-    const gp = teethAndFlatGuides(axes.frame, dense.lines, null, false, dense.niveaux)[1];
+    const gp = (editedGuides ?? teethAndFlatGuides(axes.frame, dense.lines, null, false, dense.niveaux))[1];
     if (!gp) return null;
     const n = yDir(axes.frame);
     // Côté plat de la clé (repère vert « Côté plat ») : hauteur Y du plat, point de départ de la profondeur.
@@ -361,14 +382,14 @@ export default function App() {
     // Lot 11 : repères automatiques des creux → hauteur du fond au-dessus de la droite du dos, mesurée par le serveur.
     const key = (p: Point) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`;
     // Profondeur réelle calibrée (130 sous-outils, 13 perceptrons) si disponible, sinon hauteur mesurée au-dessus du dos.
-    const fromServer = new Map(dense.creux.filter((c) => (c.profondeurReelleMm ?? c.hauteurDosMm) != null).map((c) => [key(c.bottom), (c.profondeurReelleMm ?? c.hauteurDosMm) as number]));
+    const fromServer = new Map(flatEdited ? [] : dense.creux.filter((c) => (c.profondeurReelleMm ?? c.hauteurDosMm) != null).map((c) => [key(c.bottom), (c.profondeurReelleMm ?? c.hauteurDosMm) as number]));
     return annotations.map((a) => {
       const s = fromServer.get(key(a[1]));
       if (s !== undefined) return Math.round(s * 10) / 10;
       const h = depthMm(a, axes);
       return h === null ? null : Math.round(Math.max(0, h - flatMm) * 10) / 10;
     });
-  }, [axes, dense, annotations]);
+  }, [axes, dense, annotations, editedGuides, flatEdited]);
   const markerDepthsRef = useRef<Array<number | null> | null>(null);
   markerDepthsRef.current = markerDepths;
   /**
@@ -419,19 +440,19 @@ export default function App() {
    */
   const estDepths = useMemo(() => {
     if (!axes || axes.unit !== 'px' || !estimation || !dense?.lines.length) return null;
-    const gp = teethAndFlatGuides(axes.frame, dense.lines, null, false, dense.niveaux)[1];
+    const gp = (editedGuides ?? teethAndFlatGuides(axes.frame, dense.lines, null, false, dense.niveaux))[1];
     if (!gp) return null;
     const n = yDir(axes.frame);
     const y = (p: Point) => (p[0] - axes.frame.origin[0]) * n[0] + (p[1] - axes.frame.origin[1]) * n[1];
     const flatPx = Math.abs(y(gp.seg[0]));
     const key = (p: Point) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`;
     const fromServer = new Map<string, number>();
-    for (const c of dense.creux) if (typeof c.hauteurDosPx === 'number') fromServer.set(key(c.bottom), c.hauteurDosPx);
+    if (!flatEdited) for (const c of dense.creux) if (typeof c.hauteurDosPx === 'number') fromServer.set(key(c.bottom), c.hauteurDosPx);
     return annotations.map((a) => {
       const px = fromServer.get(key(a[1])) ?? Math.max(0, Math.max(y(a[0]), y(a[1])) - flatPx);
       return Math.round(px * estimation.mmPerPx * 10) / 10;
     });
-  }, [axes, dense, annotations, estimation]);
+  }, [axes, dense, annotations, estimation, editedGuides, flatEdited]);
   // Reconnaissance de l'ébauche dès le premier profil dense de chaque photo : la référence reconnue pose les échelles.
   const refMatched = useRef(new Set<string>());
   useEffect(() => {
@@ -532,10 +553,43 @@ export default function App() {
   const buteeFromDense = dense?.lines.length && dense.lines[0].x < 1 ? dense.lines[0].heightPx : undefined;
   // Lot 11 : objets passés à la visionneuse mémorisés : un rendu sans changement ne redessine rien.
   const viewButee = useMemo(() => (axes ? buteeMarker(axes.frame, axes.mmPerPx, axes.buteeHeightPx ?? buteeFromDense) : null), [axes, buteeFromDense]);
-  const viewGuides = useMemo(
-    () => (axes && dense && !showOriginal ? teethAndFlatGuides(axes.frame, dense.lines, axes.unit === 'px' ? null : axes.mmPerPxY ?? axes.mmPerPx, !!dense.doubleProfil, dense.niveaux) : null),
-    [axes, dense, showOriginal],
-  );
+  const viewGuides = showOriginal ? null : editedGuides;
+
+  /**
+   * Outil replacé à la main dans la visionneuse (comme une fenêtre : corps glissé = déplacé, extrémité glissée = étendue).
+   * L'échelle X,Y relance le profil dense ; repères et lignes vertes changent seuls.
+   */
+  const onToolEdit = (e: ToolEdit) => {
+    if (e.kind === 'axes') {
+      setAxes(e.axes);
+      const msg = {
+        deplacer: 'Échelle X,Y déplacée à la main.',
+        pointe: 'Pointe replacée à la main : axe X étendu jusqu’à elle.',
+        hauteur: 'Axe Y étendu à la main.',
+        butee: 'Cran de butée replacé à la main (la pointe ne bouge pas).',
+        'hauteur-butee': 'Repère Butée étendu à la main.',
+      } as const;
+      setInfo(msg[e.what]);
+      return;
+    }
+    if (e.kind === 'annotation') {
+      const key = (q: Point) => `${q[0].toFixed(1)},${q[1].toFixed(1)}`;
+      setAnnotations((prev) => {
+        const old = prev[e.index];
+        // Repère automatique replacé : il reste automatique (remplacé au prochain profil, sans doublon).
+        if (old && autoTops.current.has(key(old[1]))) {
+          autoTops.current.delete(key(old[1]));
+          autoTops.current.add(key(e.seg[1]));
+        }
+        return prev.map((a, i) => (i === e.index ? e.seg : a));
+      });
+      setInfo(`Repère n°${e.index + 1} replacé à la main.`);
+      return;
+    }
+    if (!dense) return;
+    setGuideEdit((prev) => ({ dense, segs: { ...(prev?.dense === dense ? prev.segs : {}), [e.index]: e.seg } }));
+    setInfo(`${e.index === 0 ? 'Repère de la dent la plus haute' : 'Repère du côté plat'} replacé à la main.`);
+  };
   const viewPlace = useMemo(() => (image ? placeOf(image) : null), [image]);
 
   // Clé détourée (fond transparent), chargée à la demande.
@@ -1156,6 +1210,7 @@ export default function App() {
             depths={markerDepths}
             guides={viewGuides}
             onImageClick={onImageClick}
+            onEdit={image ? onToolEdit : undefined}
             compact={mobile}
           />
           {keyKind && <KeyKindBadge info={keyKind} double={double ? (dense?.creux.length ?? 0) : null} />}

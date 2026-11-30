@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
-import type { AiPoint, Annotation, Axes, Bitting, DenseProfile, Mode, Placement, Point, View } from '../types';
+import type { AiPoint, Annotation, Axes, Bitting, DenseProfile, Mode, Placement, Point, ToolEdit, View } from '../types';
 import { depthMm, mm3 } from '../lib/depth';
-import { placed, scaleOf, toImage, toScreen, zoomAt, type Guide } from '../lib/geometry';
+import { originAt, placed, scaleOf, toImage, toScreen, zoomAt, type Guide } from '../lib/geometry';
 import { levelsOf, pick } from '../lib/pyramid';
 import { viewStore } from '../lib/viewStore';
 import { makeProjector } from '../lib/perspective';
@@ -37,7 +37,54 @@ interface Props {
   /** Affichage resserré (smartphone). */
   compact?: boolean;
   onImageClick: (p: Point, inside: boolean) => void;
+  /** Outil replacé à la main (glisser le corps : déplacer ; glisser une extrémité : étendre), validé au relâcher. */
+  onEdit?: (e: ToolEdit) => void;
 }
+
+/** Partie d'un outil saisie à la souris ou au doigt (corps = déplacer, extrémité = étendre). */
+type Target =
+  | { t: 'axes-move' }
+  | { t: 'axes-tip' }
+  | { t: 'axes-ytop' }
+  | { t: 'butee-move' }
+  | { t: 'butee-top' }
+  | { t: 'ann-move'; i: number }
+  | { t: 'ann-end'; i: number; k: 0 | 1 }
+  | { t: 'guide-move'; i: number }
+  | { t: 'guide-end'; i: number; k: 0 | 1 };
+
+/** Outils tels qu'au début du glissement. */
+interface Snap {
+  axes: Axes | null;
+  butee: Annotation | null;
+  annotations: Annotation[];
+  guides: Guide[] | null;
+}
+
+/** Aperçu pendant le glissement : modification en cours (et repère Butée qui la suit). */
+interface Preview {
+  edit: ToolEdit;
+  butee?: Annotation | null;
+  /** Déplacement de toute l'échelle : les repères à angle droit suivent pendant l'aperçu. */
+  shift?: Point;
+}
+
+const add = (a: Point, b: Point): Point => [a[0] + b[0], a[1] + b[1]];
+const sub = (a: Point, b: Point): Point => [a[0] - b[0], a[1] - b[1]];
+const mul = (a: Point, k: number): Point => [a[0] * k, a[1] * k];
+const dot = (a: Point, b: Point) => a[0] * b[0] + a[1] * b[1];
+const unit = (a: Point): Point => {
+  const l = Math.hypot(a[0], a[1]) || 1;
+  return [a[0] / l, a[1] / l];
+};
+/** Distance d'un point à un segment (px écran). */
+function distSeg(q: Point, a: Point, b: Point): number {
+  const ab = sub(b, a);
+  const l2 = dot(ab, ab);
+  const t = l2 > 0 ? Math.max(0, Math.min(1, dot(sub(q, a), ab) / l2)) : 0;
+  return Math.hypot(q[0] - a[0] - t * ab[0], q[1] - a[1] - t * ab[1]);
+}
+const sameTarget = (a: Target | null, b: Target | null) => JSON.stringify(a) === JSON.stringify(b);
 
 const AXES_COLOR = '#00b7ff';
 /** Repère vertical de la pointe (limite de l'axe X). */
@@ -50,17 +97,39 @@ const SHOW_SCALE_VALUES = false;
 /** Croix latine graduée : X le long de la lame (long), Y perpendiculaire (court), graduations en mm (px sans échelle). */
 const projectors = new WeakMap<object, (x: number, y: number) => Point>();
 
-function drawAxes(ctx: CanvasRenderingContext2D, view: View, axes: Axes, factorX = 1) {
-  const { frame: f, mmPerPx, stepMm, pose } = axes;
-  const unit = axes.unit ?? 'mm';
-  const s = scaleOf(view);
+/** Géométrie à l'écran de l'échelle X,Y (sans perspective) : projection, bornes des axes, poignées. */
+function axesGeom(view: View, axes: Axes) {
+  const f = axes.frame;
   // Repère orthonormé : X et Y unitaires et perpendiculaires, donc la même échelle (mm/px) sur les deux axes.
   const lu = Math.hypot(f.u[0], f.u[1]) || 1;
   const ux = f.u[0] / lu, uy = f.u[1] / lu;
   const side = -uy * f.n[0] + ux * f.n[1] >= 0 ? 1 : -1;
   const nx = -uy * side, ny = ux * side;
-  let P = (x: number, y: number): Point =>
-    toScreen(view, [f.origin[0] + x * ux + y * nx, f.origin[1] + x * uy + y * ny]);
+  const P = (x: number, y: number): Point => toScreen(view, [f.origin[0] + x * ux + y * nx, f.origin[1] + x * uy + y * ny]);
+  /** Coordonnées (x le long de X, y le long de Y) d'un point de la photo dans ce repère. */
+  const local = (q: Point): Point => {
+    const dx = q[0] - f.origin[0], dy = q[1] - f.origin[1];
+    return [dx * ux + dy * uy, dx * nx + dy * ny];
+  };
+  const marginX = (f.xMax - f.xMin) * 0.04;
+  const height = f.yMax - f.yMin;
+  return {
+    P,
+    local,
+    u: [ux, uy] as Point,
+    x0: Math.min(0, f.xMin) - marginX * 0.5,
+    x1: f.xMax,
+    y0: Math.min(f.yMin, 0) - height * 0.15,
+    y1: f.yMax + height * 0.35,
+  };
+}
+
+function drawAxes(ctx: CanvasRenderingContext2D, view: View, axes: Axes, factorX = 1) {
+  const { frame: f, mmPerPx, stepMm, pose } = axes;
+  const unit = axes.unit ?? 'mm';
+  const s = scaleOf(view);
+  const g = axesGeom(view, axes);
+  let P = g.P;
   // Axes dessinés dans le plan de l'image, parallèles au bas de la clé (clé alignée horizontalement).
   // La perspective (pose) sert aux mesures, plus au tracé : projetées, les graduations penchaient.
   if (pose && unit === 'mm' && PERSPECTIVE_AXES) {
@@ -75,16 +144,11 @@ function drawAxes(ctx: CanvasRenderingContext2D, view: View, axes: Axes, factorX
     const proj = project;
     P = (x: number, y: number): Point => toScreen(view, proj((x + shiftX) * mmPerPx, (y + shiftY) * mmPerPx));
   }
+  // Axe X collé au bas de la clé, de l'origine (cran de butée) jusqu'à la limite de la pointe (xMax).
+  const { x0, x1, y0, y1 } = g;
+  const tipX = x1;
   const stepPx = stepMm / mmPerPx;
   const tickScreen = stepPx * s;
-  const marginX = (f.xMax - f.xMin) * 0.04;
-  const height = f.yMax - f.yMin;
-  // Axe X collé au bas de la clé, de l'origine (cran de butée) jusqu'à la limite de la pointe (xMax).
-  const tipX = f.xMax;
-  const x0 = Math.min(0, f.xMin) - marginX * 0.5;
-  const x1 = tipX;
-  const y0 = Math.min(f.yMin, 0) - height * 0.15;
-  const y1 = f.yMax + height * 0.35;
   ctx.save();
   ctx.strokeStyle = ctx.fillStyle = AXES_COLOR;
   ctx.lineWidth = 2;
@@ -345,6 +409,198 @@ export function Viewer(p: Props) {
   /** Vue effective de cette photo : vue commune + placement (rotation dents au nord, échelle liée). */
   const effView = () => placed(viewStore.get(), latest.current.place);
 
+  // Outils replaçables à la main, comme des fenêtres : glisser le corps pour déplacer, une extrémité pour étendre.
+  /** Glissement en cours sur un outil (aperçu dessiné ici, validé au relâcher ; gardé jusqu'au rendu suivant). */
+  const edit = useRef<{ target: Target; snap: Snap; q0: Point; preview: Preview | null; committed?: boolean } | null>(null);
+  /** Outil survolé à la souris (poignées affichées, curseur adapté). */
+  const hover = useRef<Target | null>(null);
+
+  /** Outils affichés : ceux de l'application, avec l'aperçu du glissement en cours. */
+  const toolsShown = () => {
+    const L = latest.current;
+    let { axes, butee, guides, annotations } = { axes: L.axes, butee: L.butee ?? null, guides: L.guides ?? null, annotations: L.annotations };
+    const pv = edit.current?.preview;
+    if (pv) {
+      const e = pv.edit;
+      if (e.kind === 'axes') {
+        axes = e.axes;
+        if (pv.butee !== undefined) butee = pv.butee;
+        const sh = pv.shift;
+        if (sh && guides) guides = guides.map((g) => ({ ...g, seg: [add(g.seg[0], sh), add(g.seg[1], sh)] as Annotation }));
+      } else if (e.kind === 'annotation') {
+        annotations = annotations.map((a, i) => (i === e.index ? e.seg : a));
+      } else if (guides) {
+        guides = guides.map((g, i) => (i === e.index ? { ...g, seg: e.seg } : g));
+      }
+    }
+    return { axes, butee, guides, annotations };
+  };
+
+  /** Partie d'outil sous le point écran (x, y) : extrémités d'abord, puis corps ; petits outils avant les grands. */
+  const hitTest = (x: number, y: number, tol: number): Target | null => {
+    const L = latest.current;
+    if (!L.source || !L.onEdit) return null;
+    const view = effView();
+    const S = (q: Point) => toScreen(view, q);
+    const q: Point = [x, y];
+    const near = (a: Point) => Math.hypot(a[0] - x, a[1] - y) <= tol;
+    const onSeg = (a: Point, b: Point) => distSeg(q, a, b) <= tol;
+    const { axes, butee, guides, annotations } = toolsShown();
+    const g = axes ? axesGeom(view, axes) : null;
+    // Extrémités (étendre).
+    for (let i = annotations.length - 1; i >= 0; i--)
+      for (const k of [1, 0] as const) if (near(S(annotations[i][k]))) return { t: 'ann-end', i, k };
+    if (butee && near(S(butee[1]))) return { t: 'butee-top' };
+    if (g && near(g.P(0, 0))) return { t: 'axes-move' };
+    if (g && near(g.P(g.x1, 0))) return { t: 'axes-tip' };
+    if (g && near(g.P(0, g.y1))) return { t: 'axes-ytop' };
+    for (let i = (guides?.length ?? 0) - 1; i >= 0; i--)
+      for (const k of [1, 0] as const) if (near(S(guides![i].seg[k]))) return { t: 'guide-end', i, k };
+    // Corps (déplacer).
+    for (let i = annotations.length - 1; i >= 0; i--) if (onSeg(S(annotations[i][0]), S(annotations[i][1]))) return { t: 'ann-move', i };
+    if (butee && onSeg(S(butee[0]), S(butee[1]))) return { t: 'butee-move' };
+    if (g && onSeg(g.P(g.x1, g.y0 * 0.5), g.P(g.x1, g.y1))) return { t: 'axes-tip' };
+    for (let i = (guides?.length ?? 0) - 1; i >= 0; i--) if (onSeg(S(guides![i].seg[0]), S(guides![i].seg[1]))) return { t: 'guide-move', i };
+    if (g && (onSeg(g.P(g.x0, 0), g.P(g.x1, 0)) || onSeg(g.P(0, g.y0), g.P(0, g.y1)))) return { t: 'axes-move' };
+    return null;
+  };
+
+  /** Nouvelle géométrie de l'outil saisi pour un déplacement d (px de la photo) depuis le début du glissement. */
+  const applyDrag = (target: Target, snap: Snap, d: Point): Preview | null => {
+    const ax = snap.axes;
+    const frameDirs = () => {
+      const f = ax!.frame;
+      const u = unit(f.u);
+      const side = -u[1] * f.n[0] + u[0] * f.n[1] >= 0 ? 1 : -1;
+      return { f, u, n: [-u[1] * side, u[0] * side] as Point };
+    };
+    switch (target.t) {
+      case 'axes-move': {
+        if (!ax) return null;
+        const f = ax.frame;
+        const b = snap.butee;
+        return {
+          edit: { kind: 'axes', what: 'deplacer', axes: { ...ax, frame: { ...f, origin: add(f.origin, d) } } },
+          butee: b ? [add(b[0], d), add(b[1], d)] : b,
+          shift: d,
+        };
+      }
+      case 'axes-tip': {
+        if (!ax) return null;
+        const { f, u } = frameDirs();
+        const xMax = Math.max(10, f.xMax + dot(d, u));
+        const lengthPx = Math.max(10, f.lengthPx + (xMax - f.xMax));
+        const keyLengthMm = ax.unit === 'px' ? Math.round(lengthPx) : Math.round(lengthPx * ax.mmPerPx * 1000) / 1000;
+        return { edit: { kind: 'axes', what: 'pointe', axes: { ...ax, keyLengthMm, frame: { ...f, xMax, lengthPx } } } };
+      }
+      case 'axes-ytop': {
+        if (!ax) return null;
+        const { f, n } = frameDirs();
+        const yMax = Math.max(f.yMin + 5, f.yMax + dot(d, n));
+        return { edit: { kind: 'axes', what: 'hauteur', axes: { ...ax, frame: { ...f, yMax } } } };
+      }
+      case 'butee-move': {
+        if (!ax) return null;
+        const { f, u } = frameDirs();
+        const dx = dot(d, u);
+        const h = snap.butee ? Math.hypot(...sub(snap.butee[1], snap.butee[0])) : ax.buteeHeightPx;
+        // Le cran de butée glisse le long de X ; la pointe ne bouge pas.
+        const frame = originAt(f, add(f.origin, mul(u, dx)));
+        const b = snap.butee;
+        return {
+          edit: { kind: 'axes', what: 'butee', axes: { ...ax, buteeHeightPx: h, frame } },
+          butee: b ? [add(b[0], mul(u, dx)), add(b[1], mul(u, dx))] : b,
+        };
+      }
+      case 'butee-top': {
+        const b = snap.butee;
+        if (!ax || !b) return null;
+        const m = unit(sub(b[1], b[0]));
+        const h = Math.max(2, Math.hypot(...sub(b[1], b[0])) + dot(d, m));
+        return { edit: { kind: 'axes', what: 'hauteur-butee', axes: { ...ax, buteeHeightPx: h } }, butee: [b[0], add(b[0], mul(m, h))] };
+      }
+      case 'ann-move': {
+        // Repère déplacé le long de X : il reste parallèle à Y, bas sur l'axe X.
+        const a = snap.annotations[target.i];
+        if (!a) return null;
+        const u = ax ? frameDirs().u : ([1, 0] as Point);
+        const s = mul(u, dot(d, u));
+        return { edit: { kind: 'annotation', index: target.i, seg: [add(a[0], s), add(a[1], s)] } };
+      }
+      case 'ann-end': {
+        const a = snap.annotations[target.i];
+        if (!a) return null;
+        const o = a[1 - target.k];
+        const m = unit(sub(a[target.k], a[1 - target.k]));
+        const len = Math.max(1, Math.hypot(...sub(a[target.k], o)) + dot(d, m));
+        const seg: Annotation = [a[0], a[1]];
+        seg[target.k] = add(o, mul(m, len));
+        return { edit: { kind: 'annotation', index: target.i, seg } };
+      }
+      case 'guide-move': {
+        // Repère à angle droit de la butée : déplacé le long de Y, il reste parallèle à X.
+        const gd = snap.guides?.[target.i];
+        if (!gd) return null;
+        const n = ax ? frameDirs().n : ([0, -1] as Point);
+        const s = mul(n, dot(d, n));
+        return { edit: { kind: 'guide', index: target.i, seg: [add(gd.seg[0], s), add(gd.seg[1], s)] } };
+      }
+      case 'guide-end': {
+        const gd = snap.guides?.[target.i];
+        if (!gd) return null;
+        const o = gd.seg[1 - target.k];
+        const m = unit(sub(gd.seg[target.k], o));
+        const len = Math.max(5, Math.hypot(...sub(gd.seg[target.k], o)) + dot(d, m));
+        const seg: Annotation = [gd.seg[0], gd.seg[1]];
+        seg[target.k] = add(o, mul(m, len));
+        return { edit: { kind: 'guide', index: target.i, seg } };
+      }
+    }
+  };
+
+  /** Poignées (écran) de l'outil saisi ou survolé, et direction écran de l'étirement pour le curseur. */
+  const handlesOf = (target: Target, view: View): { pts: Point[]; dir: Point | null } => {
+    const { axes, butee, guides, annotations } = toolsShown();
+    const S = (q: Point) => toScreen(view, q);
+    const g = axes ? axesGeom(view, axes) : null;
+    const segOf = (seg: Annotation | undefined): Point[] => (seg ? [S(seg[0]), S(seg[1])] : []);
+    const dirOf = (a: Point, b: Point): Point => unit(sub(b, a));
+    switch (target.t) {
+      case 'axes-move':
+      case 'axes-tip':
+      case 'axes-ytop': {
+        if (!g) return { pts: [], dir: null };
+        const pts = [g.P(0, 0), g.P(g.x1, 0), g.P(0, g.y1)];
+        const dir = target.t === 'axes-tip' ? dirOf(pts[0], pts[1]) : target.t === 'axes-ytop' ? dirOf(pts[0], pts[2]) : null;
+        return { pts, dir };
+      }
+      case 'butee-move':
+      case 'butee-top': {
+        const pts = segOf(butee ?? undefined);
+        return { pts, dir: target.t === 'butee-top' && pts.length ? dirOf(pts[0], pts[1]) : null };
+      }
+      case 'ann-move':
+      case 'ann-end': {
+        const pts = segOf(annotations[target.i]);
+        return { pts, dir: target.t === 'ann-end' && pts.length ? dirOf(pts[0], pts[1]) : null };
+      }
+      case 'guide-move':
+      case 'guide-end': {
+        const pts = segOf(guides?.[target.i]?.seg);
+        return { pts, dir: target.t === 'guide-end' && pts.length ? dirOf(pts[0], pts[1]) : null };
+      }
+    }
+  };
+
+  /** Curseur façon fenêtre : flèches de déplacement sur le corps, double flèche d'étirement sur une extrémité. */
+  const cursorFor = (target: Target | null): string => {
+    if (!target) return latest.current.mode === 'pan' ? 'grab' : 'crosshair';
+    const { dir } = handlesOf(target, effView());
+    if (!dir) return 'move';
+    const a = ((Math.atan2(dir[1], dir[0]) * 180) / Math.PI + 180) % 180;
+    return a < 22.5 || a >= 157.5 ? 'ew-resize' : a < 67.5 ? 'nwse-resize' : a < 112.5 ? 'ns-resize' : 'nesw-resize';
+  };
+
   const drawPhoto = () => {
     const canvas = photoRef.current;
     if (!canvas) return;
@@ -377,7 +633,8 @@ export function Viewer(p: Props) {
   // si la vue, la taille ou l'une de ces données change. Les repères, eux, sont redessinés à chaque fois.
   const fixed = useRef<{ canvas: HTMLCanvasElement | null; key: unknown[] }>({ canvas: null, key: [] });
   const drawFixed = (ctx: CanvasRenderingContext2D, view: View) => {
-    const { axes, dense, guides, bitting, depths, compact, factorX, butee } = latest.current;
+    const { dense, bitting, depths, compact, factorX } = latest.current;
+    const { axes, guides, butee } = toolsShown();
     if (axes) drawAxes(ctx, view, axes, factorX ?? 1);
     // Ligne du côté plat (dos de la lame) : les repères du profil dense s'y arrêtent.
     const flatGuide = guides?.find((g) => g.label.startsWith('Côté plat')) ?? null;
@@ -419,7 +676,8 @@ export function Viewer(p: Props) {
   const drawOverlay = () => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const { source, pts, annotations, annotationStart, axes } = latest.current;
+    const { source, pts, annotationStart } = latest.current;
+    const { annotations, axes } = toolsShown();
     const view = effView();
     const dpr = window.devicePixelRatio || 1;
     const { w, h } = size.current;
@@ -430,7 +688,8 @@ export function Viewer(p: Props) {
     // lève « InvalidStateError » sur le calque fixe de 0 px et l'affichage s'arrête.
     if (!source || !canvas.width || !canvas.height) return;
     const L = latest.current;
-    const key = [view.base, view.zoom, view.offset[0], view.offset[1], view.angle, view.flip, w, h, dpr, L.axes, L.dense, L.guides, L.bitting, L.depths, L.compact, L.factorX, L.butee];
+    const sh = toolsShown();
+    const key = [view.base, view.zoom, view.offset[0], view.offset[1], view.angle, view.flip, w, h, dpr, sh.axes, L.dense, sh.guides, L.bitting, L.depths, L.compact, L.factorX, sh.butee];
     const f = fixed.current;
     if (!f.canvas || f.key.length !== key.length || key.some((v, i) => v !== f.key[i])) {
       const c = f.canvas ?? document.createElement('canvas');
@@ -520,6 +779,20 @@ export function Viewer(p: Props) {
       12,
       22,
     );
+    // Poignées de l'outil saisi ou survolé (petits carrés, comme les bords d'une fenêtre).
+    const active = edit.current?.target ?? hover.current;
+    if (active) {
+      const { pts: hp } = handlesOf(active, view);
+      ctx.save();
+      ctx.lineWidth = 1.5;
+      for (const [hx, hy] of hp) {
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = AXES_COLOR;
+        ctx.fillRect(hx - 4.5, hy - 4.5, 9, 9);
+        ctx.strokeRect(hx - 4.5, hy - 4.5, 9, 9);
+      }
+      ctx.restore();
+    }
     // Loupe (smartphone) : grossit la photo autour du doigt pendant l'appui dans un mode de placement
     // (repères, X,Y, origine) ; le point visé est la croix, posé exactement au relâcher.
     const lp = loupe.current;
@@ -588,6 +861,8 @@ export function Viewer(p: Props) {
     const deps = [p.annotations, p.pts, p.annotationStart, p.axes, p.dense, p.guides, p.bitting, p.depths, p.aiPoints, p.aiAxis, p.butee, p.compact, p.factorX, p.mode];
     const same = deps.length === drawn.current.length && deps.every((v, i) => v === drawn.current[i]);
     drawn.current = deps;
+    // Outil replacé : l'aperçu gardé jusqu'ici laisse la place aux données de l'application.
+    if (edit.current?.committed && !same) edit.current = null;
     if (changed) schedule('all');
     else if (!same) schedule('overlay');
   });
@@ -664,12 +939,30 @@ export function Viewer(p: Props) {
     if (pointers.current.size === 2) {
       pinch.current = pinchState();
       drag.current = null; // un pincement n'est jamais un clic
+      if (edit.current) {
+        edit.current = null; // ni un déplacement d'outil
+        schedule('overlay');
+      }
       if (loupe.current) {
         loupe.current = null;
         schedule('overlay');
       }
     } else if (pointers.current.size === 1) {
       drag.current = { x, y, dragged: false };
+      // Outil saisi (corps ou extrémité) : il sera déplacé ou étendu au glissement, au lieu de la photo.
+      const target = hitTest(x, y, e.pointerType === 'touch' ? 16 : 8);
+      if (target) {
+        const L = latest.current;
+        edit.current = {
+          target,
+          snap: { axes: L.axes, butee: L.butee ?? null, annotations: L.annotations, guides: L.guides ?? null },
+          q0: toImage(effView(), x, y),
+          preview: null,
+        };
+        schedule('overlay');
+        return;
+      }
+      edit.current = null;
       // Mode de placement au doigt : la loupe s'ouvre (le doigt cache le creux visé).
       if (e.pointerType === 'touch' && p.mode !== 'pan') {
         loupe.current = { x, y };
@@ -679,7 +972,18 @@ export function Viewer(p: Props) {
   };
 
   const onPointerMove = (e: React.PointerEvent) => {
-    if (!pointers.current.has(e.pointerId)) return;
+    if (!pointers.current.has(e.pointerId)) {
+      // Survol à la souris : poignées de l'outil sous le curseur et curseur de déplacement / d'étirement.
+      if (e.pointerType !== 'mouse' || !p.source) return;
+      const [hx, hy] = local(e);
+      const t = hitTest(hx, hy, 8);
+      if (!sameTarget(t, hover.current)) {
+        hover.current = t;
+        canvasRef.current!.style.cursor = cursorFor(t);
+        schedule('overlay');
+      }
+      return;
+    }
     const [x, y] = local(e);
     pointers.current.set(e.pointerId, { x, y });
     if (pointers.current.size === 2 && pinch.current) {
@@ -701,6 +1005,14 @@ export function Viewer(p: Props) {
     d.dragged = true;
     d.x = x;
     d.y = y;
+    const ed = edit.current;
+    if (ed && !ed.committed) {
+      // Outil saisi : aperçu de sa nouvelle place, dessiné ici seulement (rien n'est recalculé avant le relâcher).
+      const q = toImage(effView(), x, y);
+      ed.preview = applyDrag(ed.target, ed.snap, sub(q, ed.q0));
+      schedule('overlay');
+      return;
+    }
     if (e.pointerType === 'touch' && loupe.current) {
       // Viser au doigt : la loupe (et sa croix) suit le doigt, la photo ne bouge pas.
       loupe.current = { x, y };
@@ -719,6 +1031,19 @@ export function Viewer(p: Props) {
     if (pointers.current.size < 2) pinch.current = null;
     const d = drag.current;
     drag.current = null;
+    const ed = edit.current;
+    if (ed && !ed.committed) {
+      if (d?.dragged && ed.preview) {
+        // Relâcher : la nouvelle place est validée (aperçu gardé jusqu'au rendu qui l'applique).
+        ed.committed = true;
+        p.onEdit?.(ed.preview.edit);
+        schedule('overlay');
+        return;
+      }
+      // Simple clic sur un outil : clic ordinaire (pose d'un repère, etc.).
+      edit.current = null;
+      schedule('overlay');
+    }
     // Viser au doigt : même après un glissement, le point posé est l'endroit du relâcher (croix de la loupe).
     const aimed = e.pointerType === 'touch' && loupe.current !== null;
     if (loupe.current) {
@@ -748,10 +1073,18 @@ export function Viewer(p: Props) {
     pointers.current.delete(e.pointerId);
     pinch.current = null;
     drag.current = null;
+    if (edit.current && !edit.current.committed) edit.current = null;
     if (loupe.current) {
       loupe.current = null;
-      schedule('overlay');
     }
+    schedule('overlay');
+  };
+
+  const onPointerLeave = () => {
+    if (!hover.current) return;
+    hover.current = null;
+    if (canvasRef.current) canvasRef.current.style.cursor = cursorFor(null);
+    schedule('overlay');
   };
 
   return (
@@ -767,6 +1100,7 @@ export function Viewer(p: Props) {
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerCancel}
+        onPointerLeave={onPointerLeave}
         onDoubleClick={p.onFit}
       />
     </div>
