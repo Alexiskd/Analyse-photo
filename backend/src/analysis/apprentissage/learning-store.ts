@@ -1327,7 +1327,8 @@ class LearningStore {
    */
   async depths(limit = 500): Promise<ScanDepths[]> {
     await this.load();
-    const n = Math.max(1, Math.min(2000, Math.round(limit) || 500));
+    // limit ≤ 0 : tous les scans enregistrés.
+    const n = limit <= 0 ? null : Math.max(1, Math.round(limit) || 500);
     const out = (id: string, createdAt: string, rendu: Record<string, unknown>, cleType: unknown, m: Record<string, unknown> | null, c?: DonneesCorrigees | null): ScanDepths => {
       return {
         id,
@@ -1347,13 +1348,13 @@ class LearningStore {
     if (this.pg) {
       const { rows } = await this.pg.query(
         `SELECT p.id, p.created_at, p.rendu, p.cle_type, p.corrige, pl.mesures FROM photos p LEFT JOIN placements pl ON pl.photo_id = p.id
-         ORDER BY p.created_at DESC LIMIT $1`,
-        [n],
+         ORDER BY p.created_at DESC${n === null ? '' : ' LIMIT $1'}`,
+        n === null ? [] : [n],
       );
       return rows.map((r) => out(String(r.id), new Date(r.created_at as string).toISOString(), (r.rendu as Record<string, unknown>) ?? {}, r.cle_type, (r.mesures as Record<string, unknown>) ?? null, (r.corrige as DonneesCorrigees) ?? null));
     }
     const pl = new Map(this.placementsFile.map((x) => [x.photoId, x.mesures ?? null]));
-    return [...(this.file?.photos ?? [])].reverse().slice(0, n).map((p) => out(p.id, p.createdAt, p.rendu ?? {}, null, pl.get(p.id) ?? null, p.corrige ?? null));
+    return [...(this.file?.photos ?? [])].reverse().slice(0, n ?? undefined).map((p) => out(p.id, p.createdAt, p.rendu ?? {}, null, pl.get(p.id) ?? null, p.corrige ?? null));
   }
 
   /**

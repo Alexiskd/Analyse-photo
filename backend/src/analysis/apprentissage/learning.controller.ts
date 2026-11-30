@@ -137,13 +137,13 @@ export class LearningController {
   }
 
   /**
-   * Profondeur des creux en mm de tous les scans enregistrés (?limit=500, max 2000). ?format=csv : fichier CSV
+   * Profondeur des creux en mm des scans enregistrés (?limit=500 ; ?limit=all : tous). ?format=csv : fichier CSV
    * (séparateur « ; », virgule décimale, une colonne par creux) à ouvrir dans Excel.
    */
   @Get('profondeurs')
   async depths(@Query('limit') limit?: string, @Query('format') format?: string) {
     // Fabricant et référence saisis par l'utilisateur (table fabricant_references) : ils font foi pour la référence.
-    const brut = await learning.depths(Number(limit) || 500);
+    const brut = await learning.depths(limit === 'all' || limit === '0' ? 0 : Number(limit) || 500);
     const refs = await fabRefs.desScans(brut.map((r) => r.id)).catch(() => new Map());
     const rows = brut.map((r) => {
       const f = refs.get(r.id);
