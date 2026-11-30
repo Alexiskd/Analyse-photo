@@ -62,11 +62,6 @@ jobs:
           app=$(ls -d dist/mac*/*.app | head -1)
           bin="$app/Contents/MacOS/$(ls "$app/Contents/MacOS" | head -1)"
           codesign -dv "$app" 2>&1 | head -5 || true
-          echo "--- diagnostic : même code, Electron non emballé"
-          AUTOTEST_SORTIE="$PWD/autotest-brut.json" npx electron build-app --autotest --enable-logging=stderr; echo "code brut $?"; cat autotest-brut.json 2>/dev/null | head -5 || true
-          echo "--- diagnostic : app emballée copiée sous un nom ASCII"
-          cp -R "$app" /tmp/AP.app && AUTOTEST_SORTIE="$PWD/autotest-ascii.json" "/tmp/AP.app/Contents/MacOS/$(ls "$app/Contents/MacOS" | head -1)" --autotest; echo "code ascii $?"
-          log show --last 2m --predicate 'process CONTAINS "Analyse" OR process CONTAINS "Electron"' --style compact 2>/dev/null | grep -iE "fault|crash|error|abort|trap" | tail -15 || true
           AUTOTEST_SORTIE="$PWD/autotest.json" "$bin" --autotest --enable-logging=stderr || { echo "code $?"; ls ~/Library/Logs/DiagnosticReports 2>/dev/null | tail -3; exit 1; }
           cat autotest.json
       - name: Zip de l'installateur
