@@ -121,11 +121,22 @@ export class AnalysisController {
 
   @Post()
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 80 * 1024 * 1024 } }))
-  upload(@UploadedFile() file?: Express.Multer.File): Promise<ImageInfo> {
+  upload(@UploadedFile() file?: Express.Multer.File, @Body() body: { detourage?: string } = {}): Promise<ImageInfo> {
     if (!file?.buffer?.length) throw new BadRequestException('Aucune photo reçue');
+    // Détourage fait dans le navigateur (champ « detourage », JSON) : ses infos sont enregistrées avec le scan.
+    let detourage: Record<string, unknown> | null = null;
+    if (typeof body?.detourage === 'string' && body.detourage.length < 20_000) {
+      try {
+        const d = JSON.parse(body.detourage) as unknown;
+        if (d && typeof d === 'object' && !Array.isArray(d)) detourage = d as Record<string, unknown>;
+      } catch {
+        detourage = null;
+      }
+    }
     // Réponse immédiate (photo affichée) ; détourage local puis préparé en arrière-plan.
     return this.store.add(file.buffer).then((info) => {
       this.store.warm(info.id);
+      if (detourage) void learning.annotate(info.id, { detourage: { ...detourage, moteur: 'navigateur', fondFourni: true } });
       return info;
     });
   }

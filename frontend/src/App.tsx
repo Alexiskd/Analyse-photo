@@ -35,6 +35,7 @@ import { AntiOcrShield } from './components/AntiOcr';
 import { EcartsCard } from './components/EcartsCard';
 import { KeyKindBadge, type KeyKindInfo, keyKindOf } from './components/KeyKindBadge';
 import { DepthsDialog } from './components/DepthsDialog';
+import { detourerDansNavigateur } from './lib/detourage';
 import { Compass } from './components/Compass';
 import { FabRefFields } from './components/FabRefFields';
 import { LoadingSteps } from './components/LoadingSteps';
@@ -953,7 +954,7 @@ export default function App() {
     // Photo préparée dans le navigateur (outil 1) : réduite haute qualité, WebP / JPEG 0,92, prête pour le détourage.
     const p = prepared ?? (await preparePhoto(file));
     step('envoi', 'encours');
-    const uploaded = await api.uploadImage(p.blob, file.name);
+    const uploaded = await api.uploadImage(p.blob, file.name, p.detourage);
     step('envoi', 'ok', `${Math.max(1, Math.round(p.blob.size / 1024))} Ko`);
     // Détourage, orientation, butée / pointe et axe X : calculés par le serveur en un seul appel.
     step('detourage', 'encours');
@@ -1046,8 +1047,20 @@ export default function App() {
       step('preparation', 'encours');
       // Aperçu immédiat : la photo s'affiche pendant l'envoi, le détourage et le placement automatique.
       openedAt.current = performance.now();
-      const prepared = await preparePhoto(file);
+      let prepared = await preparePhoto(file);
       step('preparation', 'ok', prepared.width ? `${prepared.width} × ${prepared.height} px` : undefined);
+      // Détourage de la clé dans le navigateur (statique, sans attendre le serveur) ; photo envoyée avec sa
+      // transparence. Échec : le serveur détoure comme avant.
+      if (prepared.preview && prepared.width && prepared.blob.type !== 'image/png') {
+        step('detourage', 'encours');
+        try {
+          const d = await detourerDansNavigateur(prepared.preview, prepared.width, prepared.height);
+          prepared = { ...prepared, blob: d.blob, detourage: d.info };
+          step('detourage', 'ok', `navigateur, ${Math.round(Number(d.info.dureeNavigateurMs) || 0)} ms`);
+        } catch {
+          step('detourage', 'encours', 'serveur');
+        }
+      }
       if (prepared.preview && prepared.width) {
         setImage(null);
         setPreview(prepared.preview);

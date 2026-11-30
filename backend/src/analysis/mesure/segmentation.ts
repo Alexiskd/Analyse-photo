@@ -246,7 +246,6 @@ function bladeAxis(labels: Int32Array, w: number, c: Component): [number, number
   for (const [sv] of pts) { sMin = Math.min(sMin, sv); sMax = Math.max(sMax, sv); }
   const len = sMax - sMin;
   const width = widthProfile(pts, sMin, sMax);
-  const nb = width.length;
   // Objet peu allongé (pièce) : pas de lame.
   if (len < 1.6 * width.reduce((m, v) => (v > m ? v : m), -Infinity)) return null;
   const headAtMin = headAtStart(width);
