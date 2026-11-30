@@ -15,12 +15,22 @@
   },
   "build": {
     "appId": "fr.maisonbouvet.analysephoto",
-    "productName": "Analyse Photo clé plate",
-    "directories": { "app": "build-app", "output": "dist" },
+    "productName": "Analyse Photo",
+    "directories": {
+      "app": "build-app",
+      "output": "dist"
+    },
     "asar": false,
     "npmRebuild": false,
     "win": {
-      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
       "artifactName": "Analyse-Photo-Installation-${version}.${ext}"
     },
     "nsis": {
@@ -32,14 +42,26 @@
       "shortcutName": "Analyse Photo clé plate",
       "uninstallDisplayName": "Analyse Photo clé plate",
       "language": "1036",
-      "installerLanguages": ["fr_FR"]
+      "installerLanguages": [
+        "fr_FR"
+      ]
     },
     "mac": {
-      "target": [{ "target": "dmg", "arch": ["arm64"] }],
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
       "category": "public.app-category.productivity",
       "identity": "-",
       "hardenedRuntime": false,
-      "artifactName": "Analyse-Photo-${version}-mac.${ext}"
+      "artifactName": "Analyse-Photo-${version}-mac.${ext}",
+      "extendInfo": {
+        "CFBundleDisplayName": "Analyse Photo clé plate"
+      }
     }
   }
 }

@@ -30,7 +30,7 @@ writeFileSync(
   JSON.stringify(
     {
       name: 'analyse-photo',
-      productName: 'Analyse Photo clé plate',
+      productName: 'Analyse Photo',
       version: desk.version,
       description: 'Analyse Photo clé plate — logiciel hors ligne (base cleservia intégrée)',
       author: 'Maison Bouvet',

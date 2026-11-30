@@ -14,10 +14,10 @@ MAC (Apple Silicon M1, M2, M3…)
   1. Ouvrez « Analyse-Photo-….dmg » et glissez l'app dans Applications.
   2. Premier lancement : clic droit (Ctrl+clic) sur l'app > Ouvrir > Ouvrir (app non signée par Apple).
      Si macOS indique que l'app est endommagée : Terminal, puis
-     xattr -dr com.apple.quarantine "/Applications/Analyse Photo clé plate.app"
+     xattr -dr com.apple.quarantine "/Applications/Analyse Photo.app"
 
 DONNÉES
-  Windows : %APPDATA%\Analyse Photo clé plate      Mac : ~/Library/Application Support/Analyse Photo clé plate
+  Windows : %APPDATA%\Analyse Photo      Mac : ~/Library/Application Support/Analyse Photo
   Pour sauvegarder ou changer d'ordinateur, copiez ce dossier (logiciel fermé).
 
 Hors ligne, la recherche des cotes dans les catalogues en ligne et la lecture OCR ne sont pas disponibles ; tout le
