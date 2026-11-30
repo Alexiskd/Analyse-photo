@@ -1,0 +1,56 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { reperageCle } from '../src/analysis/detourage/reperage';
+import { segmentWork } from '../src/analysis/mesure/segmentation';
+
+/** Bruit déterministe ([-1, 1]) par pixel. */
+const noise = (x: number, y: number) => {
+  let v = (x * 374761393 + y * 668265263) | 0;
+  v = Math.imul(v ^ (v >>> 13), 1274126177);
+  return (((v ^ (v >>> 16)) >>> 0) / 4294967295) * 2 - 1;
+};
+
+/** Fond beige, clé nickel horizontale (entailles en haut), ombre portée décalée de (8, 14) px si demandée. */
+function scene(ombre: boolean) {
+  const [w, h] = [1400, 900];
+  const notch = (x: number) => (x > 640 && x < 1180 ? Math.max(0, 22 - Math.abs(((x - 640) % 90) - 45) * 0.9) : 0);
+  const inKey = (x: number, y: number) => (x >= 300 && x < 600 && y >= 320 && y < 560) || (x >= 600 && x < 1200 && y >= 400 + notch(x) && y < 470);
+  const inShadow = (x: number, y: number) => ombre && !inKey(x, y) && inKey(x - 8, y - 14);
+  const rgb = new Uint8Array(w * h * 3);
+  const bg = [205, 198, 186];
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 3;
+      if (inKey(x, y)) {
+        const v = 150 + 55 * Math.sin(x / 7) * Math.cos(y / 11) + 6 * noise(x, y);
+        rgb[i] = rgb[i + 1] = Math.round(v);
+        rgb[i + 2] = Math.round(Math.min(255, v * 1.02));
+        continue;
+      }
+      const k = inShadow(x, y) ? 0.72 : 1;
+      for (let c = 0; c < 3; c++) rgb[i + c] = Math.round(Math.max(0, Math.min(255, bg[c] * k * (1 - 0.0001 * y) + 3 * noise(x + c, y))));
+    }
+  return { rgb, w, h, inKey, inShadow };
+}
+
+for (const ombre of [false, true]) {
+  test(`repérage sans détourage : clé ${ombre ? 'avec ombre portée (ombre séparée)' : 'sans ombre'}, bord bas de la lame juste`, () => {
+    const { rgb, w, h, inKey, inShadow } = scene(ombre);
+    const r = reperageCle(rgb, w, h);
+    const seg = segmentWork(r.mask, r.width, r.height, r.scale);
+    assert.equal(seg.components.length, 1, `objets : ${seg.components.length}`);
+    const at = (x: number, y: number) => seg.labels[Math.round(y * seg.scale) * seg.width + Math.round(x * seg.scale)] > 0;
+    let ki = 0, kn = 0, si = 0, sn = 0;
+    for (let y = 0; y < h; y += 2)
+      for (let x = 0; x < w; x += 2) {
+        if (inKey(x, y)) (kn++, at(x, y) && ki++);
+        else if (inShadow(x, y)) (sn++, at(x, y) && si++);
+      }
+    assert.ok(ki / kn > 0.95, `clé repérée à ${((100 * ki) / kn).toFixed(1)} %`);
+    if (ombre) assert.ok(si / sn < 0.2, `ombre gardée à ${((100 * si) / sn).toFixed(1)} %`);
+    // Bord bas de la lame (y = 469) : pris sur le métal, pas sur l'ombre.
+    let bas = -1;
+    for (let y = 380; y < 540; y++) if (at(900, y)) bas = y;
+    assert.ok(Math.abs(bas - 469) <= 3, `bord bas de la lame à ${bas}`);
+  });
+}

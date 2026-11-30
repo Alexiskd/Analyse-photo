@@ -1,10 +1,12 @@
 /**
  * Repérage de la clé, sans détourage : la clé est seulement localisée sur la photo (pas de gomme de fond, pas de
- * retrait d'ombre, pas d'affinage du bord). Contours forts de la photo (Canny après deux médians, seuil relatif au
+ * affinage du bord). Contours forts de la photo (Canny après deux médians, seuil relatif au
  * gradient), fermés par une dilatation ; le fond est ce qui est relié au bord de la photo sans franchir un contour,
- * la clé l'intérieur (reflets compris).
+ * la clé l'intérieur (reflets compris). L'ombre portée collée à la clé est ensuite séparée du métal (ombre-cle.ts).
  */
 import { canny, medianBlur5, resizeArea, rgbToGray, sobel } from '../mesure/vision';
+import { workChannels } from '../mesure/segmentation';
+import { separerOmbre } from './ombre-cle';
 
 export const REPERAGE_EDGE = 1200;
 
@@ -16,6 +18,9 @@ export interface Reperage {
   scale: number;
   /** Seuil fort du gradient (contours). */
   seuil: number;
+  /** Ombre portée séparée de la clé (pixels de travail retirés) et couleur du fond voisin. */
+  ombrePx: number;
+  fond: [number, number, number];
   ms: number;
 }
 
@@ -79,6 +84,10 @@ export function reperageCle(rgb: Uint8Array, width: number, height: number): Rep
   let mask: Uint8Array = new Uint8Array(n);
   for (let i = 0; i < n; i++) mask[i] = fond[i] ? 0 : 1;
   mask = morpho(mask, w, h, -3);
+  // 4) Outil ombre / clé : l'ombre portée (éclairage, orientation, prise de vue) collée à la clé est retirée.
+  const [R, G, B] = workChannels(rgb, width, height, scale);
+  const om = separerOmbre(mask, R, G, B, mag, w, h);
+  mask = om.mask;
   const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
-  return { mask, width: w, height: h, scale, seuil: high, ms: Math.round(t1 - t0) };
+  return { mask, width: w, height: h, scale, seuil: high, ombrePx: om.ombrePx, fond: om.fond, ms: Math.round(t1 - t0) };
 }
