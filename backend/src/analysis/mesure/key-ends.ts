@@ -291,3 +291,78 @@ export function bottomTangent(seg: Segmentation, origin: [number, number], u: [n
   const mins = [...cols.values()].sort((a, b) => a - b);
   return mins[Math.min(2, mins.length - 1)];
 }
+
+/** Droite t = a + b·s dans le repère (origine, u, n) de l'échelle, avec ses extrémités en px de la photo. */
+export interface BordTete {
+  a: number;
+  b: number;
+  seg: [Point, Point];
+  /** Colonnes de la tête gardées pour l'ajustement. */
+  colonnes: number;
+}
+
+/** Ajustement robuste d'une droite t = a + b·s (moindres carrés, points écartés au-delà de 2,5 MAD, 3 passes). */
+function droiteRobuste(pts: Array<[number, number]>): { a: number; b: number; n: number } | null {
+  let cur = pts;
+  let res: { a: number; b: number; n: number } | null = null;
+  for (let it = 0; it < 3 && cur.length >= 5; it++) {
+    let ss = 0, st = 0, sss = 0, sst = 0;
+    for (const [s, t] of cur) (ss += s), (st += t), (sss += s * s), (sst += s * t);
+    const n = cur.length, den = n * sss - ss * ss;
+    const b = Math.abs(den) > 1e-9 ? (n * sst - ss * st) / den : 0;
+    const a = (st - b * ss) / n;
+    res = { a, b, n };
+    const r = cur.map(([s, t]) => Math.abs(t - (a + b * s)));
+    const med = [...r].sort((x, y) => x - y)[r.length >> 1];
+    const lim = Math.max(1, 2.5 * 1.4826 * med);
+    const next = cur.filter((_, i) => r[i] <= lim);
+    if (next.length === cur.length) break;
+    cur = next;
+  }
+  return res;
+}
+
+/**
+ * Haut et bas de la tête de la clé (outil de détection de la tête) : dans le repère de l'échelle (origine au cran de
+ * butée, u vers la pointe, n vers les dents), colonnes de la tête (s < 0) proches de l'épaulement, bord bas = point
+ * le plus bas de chaque colonne, bord haut = le plus haut ; droite ajustée sur chacun (arrondis et coins écartés).
+ * Le bord bas sert d'axe X : sa pente donne l'inclinaison de la clé, son ordonnée à l'origine le décalage de l'axe.
+ */
+export function bordsTete(seg: Segmentation, origin: Point, u: Point, n: Point): { bas: BordTete; haut: BordTete } | null {
+  const f = keyFrame(seg);
+  if (!f) return null;
+  const { width: w, height: h, labels, scale } = seg;
+  const lu = Math.hypot(u[0], u[1]) || 1, ln = Math.hypot(n[0], n[1]) || 1;
+  const [ux, uy] = [u[0] / lu, u[1] / lu];
+  const [nx, ny] = [n[0] / ln, n[1] / ln];
+  const lo = new Map<number, number>(), hi = new Map<number, number>();
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (labels[y * w + x] !== f.componentId) continue;
+      const px = x / scale - origin[0], py = y / scale - origin[1];
+      const s = px * ux + py * uy;
+      if (s >= 0) continue;
+      const t = px * nx + py * ny;
+      const k = Math.floor(s);
+      if (!(lo.get(k)! <= t)) lo.set(k, t);
+      if (!(hi.get(k)! >= t)) hi.set(k, t);
+    }
+  }
+  const ks = [...lo.keys()].sort((p, q) => p - q);
+  if (ks.length < 8) return null;
+  // Tête : colonnes de l'épaulement vers l'anneau ; on garde les 60 % les plus proches de l'épaulement, sans les
+  // 2 % au ras du cran (retombée de l'épaulement) ni le bout arrondi de la tête.
+  const headLen = -ks[0];
+  const s0 = -0.62 * headLen, s1 = -Math.max(2, 0.02 * headLen);
+  const pick = (m: Map<number, number>) => ks.filter((k) => k + 0.5 >= s0 && k + 0.5 <= s1).map((k) => [k + 0.5, m.get(k)!] as [number, number]);
+  const fb = droiteRobuste(pick(lo)), fh = droiteRobuste(pick(hi));
+  if (!fb || !fh) return null;
+  const at = (s: number, t: number): Point => [origin[0] + s * ux + t * nx, origin[1] + s * uy + t * ny];
+  const bord = (d: { a: number; b: number; n: number }): BordTete => ({
+    a: d.a,
+    b: d.b,
+    seg: [at(ks[0], d.a + d.b * ks[0]), at(0, d.a)],
+    colonnes: d.n,
+  });
+  return { bas: bord(fb), haut: bord(fh) };
+}

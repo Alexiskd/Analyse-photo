@@ -16,6 +16,7 @@ import SwapVertIcon from '@mui/icons-material/SwapVert';
 import TaskAltIcon from '@mui/icons-material/TaskAlt';
 import LockIcon from '@mui/icons-material/Lock';
 import RotateRightIcon from '@mui/icons-material/RotateRight';
+import HorizontalRuleIcon from '@mui/icons-material/HorizontalRule';
 import * as api from './lib/api';
 import { alignFrameToDisplay, alongY, teethAndFlatGuides, buteeHeightPx, buteeMarker, dist, fitPlaced, originAt, parallelToY, placeOf, toHeadBottom, yDir } from './lib/geometry';
 import { type PreparedPhoto, preparePhoto } from './lib/photo';
@@ -95,6 +96,8 @@ export default function App() {
   const [brightness, setBrightness] = useState(0);
   const [contrast, setContrast] = useState(1);
   const [showOriginal, setShowOriginal] = useState(false);
+  /** Bords haut et bas de la tête détectés (affichés sur la photo), par photo. */
+  const [teteBords, setTeteBords] = useState<{ imageId: string; haut: Annotation; bas: Annotation } | null>(null);
   const [info, setInfo] = useState(INITIAL_INFO);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [snapToEdge] = useState(true);
@@ -784,13 +787,19 @@ export default function App() {
   const buteeFromDense = dense?.lines.length && dense.lines[0].x < 1 ? dense.lines[0].heightPx : undefined;
   // Lot 11 : objets passés à la visionneuse mémorisés : un rendu sans changement ne redessine rien.
   const viewButee = useMemo(() => (axes ? buteeMarker(axes.frame, axes.mmPerPx, axes.buteeHeightPx ?? buteeFromDense) : null), [axes, buteeFromDense]);
-  const viewGuides = showOriginal ? null : editedGuides;
+  const viewGuides = useMemo(() => {
+    if (showOriginal) return null;
+    const tete = image && teteBords?.imageId === image.id ? [{ label: 'Haut tête', seg: teteBords.haut }, { label: 'Bas tête', seg: teteBords.bas }] : [];
+    return editedGuides || tete.length ? [...(editedGuides ?? []), ...tete] : null;
+  }, [showOriginal, editedGuides, teteBords, image]);
 
   /**
    * Outil replacé à la main dans la visionneuse (comme une fenêtre : corps glissé = déplacé, extrémité glissée = étendue).
    * L'échelle X,Y relance le profil dense ; repères et lignes vertes changent seuls.
    */
   const onToolEdit = (e: ToolEdit) => {
+    // Bords de la tête (détectés) : non déplaçables.
+    if (e.kind === 'guide' && (!editedGuides || e.index >= editedGuides.length)) return;
     if (e.kind === 'axes') {
       if (axes) {
         const f0 = axes.frame, f1 = e.axes.frame;
@@ -1304,6 +1313,41 @@ export default function App() {
   };
 
 
+  /**
+   * Outil de détection de la tête : l'axe X bleu est posé sur le bord bas de la tête (même inclinaison, origine au
+   * cran de butée sur ce bord) ; la photo tourne pour que ce bord soit horizontal, l'échelle restant droite à l'écran.
+   * Appelé après chaque placement automatique, et par le bouton « Tête ».
+   */
+  const alignerSurTete = async (a: Axes, img: LoadedImage, manuel = false) => {
+    const f = a.frame;
+    const lu = Math.hypot(f.u[0], f.u[1]) || 1;
+    const u: Point = [f.u[0] / lu, f.u[1] / lu];
+    const n = yDir(f);
+    try {
+      const r = await api.headEdges(img.id, f.origin, u, n);
+      const lb = Math.hypot(u[0] + r.bas.b * n[0], u[1] + r.bas.b * n[1]) || 1;
+      const ub: Point = [(u[0] + r.bas.b * n[0]) / lb, (u[1] + r.bas.b * n[1]) / lb];
+      let nb: Point = [-ub[1], ub[0]];
+      if (nb[0] * n[0] + nb[1] * n[1] < 0) nb = [-nb[0], -nb[1]];
+      const origin: Point = [f.origin[0] + r.bas.a * n[0], f.origin[1] + r.bas.a * n[1]];
+      const frame: KeyFrame = { ...f, origin, u: ub, n: nb, yMin: 0 };
+      setTeteBords({ imageId: img.id, haut: r.haut.seg, bas: r.bas.seg });
+      // Bord bas de la tête horizontal à l'écran, pointe à droite.
+      setImage((im) => {
+        if (!im || im.id !== img.id) return im;
+        const pl = placeOf(im);
+        const dx = pl.flip ? -ub[0] : ub[0];
+        return { ...im, place: { ...pl, angle: -Math.atan2(ub[1], dx) } };
+      });
+      setAxes((cur) => (cur && cur.frame === f ? { ...cur, frame } : cur));
+      const deg = (Math.atan(r.bas.b) * 180) / Math.PI;
+      if (manuel || Math.abs(deg) >= 0.1 || Math.abs(r.bas.a) >= 0.5)
+        setInfo(`Axe X posé sur le bord bas de la tête (inclinaison corrigée de ${deg >= 0 ? '+' : ''}${deg.toFixed(1)}°, décalage ${r.bas.a.toFixed(1)} px).`);
+    } catch (e) {
+      if (manuel) setInfo(`Tête non détectée : ${errorText(e)} — réorientez avec l’outil Orientation.`);
+    }
+  };
+
   const autoPlaceEnds = async (img: LoadedImage | null = image) => {
     if (!img) return;
     // Outil 6 : axe X déjà calculé par le serveur avec le placement (dos de la lame, bas de la tête) : posé tel quel.
@@ -1315,7 +1359,9 @@ export default function App() {
       setScaleFrame(null);
       const ech = pl.echelle;
       // Tout en px par défaut ; une référence reconnue est seulement signalée (l'échelle se saisit dans les repères).
-      setAxes({ frame: f, keyLengthMm: Math.round(f.lengthPx), stepMm: 10, mmPerPx: 1, unit: 'px', pose: null });
+      const a0: Axes = { frame: f, keyLengthMm: Math.round(f.lengthPx), stepMm: 10, mmPerPx: 1, unit: 'px', pose: null };
+      setAxes(a0);
+      void alignerSurTete(a0, img);
       if (ech) setLastRef((p) => ({ ...p, reference: ech.reference }));
       const r = pl.ends;
       setInfo(
@@ -1331,7 +1377,9 @@ export default function App() {
       setMode('pan');
       setAnnotationStart(null);
       setScaleFrame(null);
-      setAxes(await pxAxesOf(res, img));
+      const a1 = await pxAxesOf(res, img);
+      setAxes(a1);
+      void alignerSurTete(a1, img);
       setInfo(
         `Cran de butée et pointe placés automatiquement : ${res.lengthPx.toFixed(1)} px (échelle de l'image)` +
           (r.shoulderFound ? `, confiance ${Math.round(r.confidence * 100)} %.` : ' — épaulement peu net, cran de butée estimé : vérifiez ou utilisez « X,Y » manuel.'),
@@ -1439,6 +1487,7 @@ export default function App() {
       active: mode === 'orient',
       needsImage: true,
     },
+    { id: 'tete', label: 'Tête', icon: <HorizontalRuleIcon fontSize="small" />, onClick: () => image && axes && void alignerSurTete(axes, image, true), needsImage: true },
     { id: 'rapport', label: 'Rapport des scans', icon: <AssessmentIcon fontSize="small" />, onClick: () => setDepthsOpen(true) },
     {
       id: 'ajout',

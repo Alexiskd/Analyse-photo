@@ -102,6 +102,16 @@ export const rotateImage = (id: string, clockwise: boolean) =>
 
 export const detectCoin = (id: string) => request<DetectCoinResult>(`/api/images/${id}/detect-coin`, json({}));
 
+/** Bords haut et bas de la tête (droites t = a + b·s dans le repère origine, u, n de l'échelle). */
+export interface BordTete {
+  a: number;
+  b: number;
+  seg: [Point, Point];
+  colonnes: number;
+}
+export const headEdges = (id: string, origin: Point, u: Point, n: Point) =>
+  request<{ bas: BordTete; haut: BordTete }>(`/api/images/${id}/head-edges`, json({ origin, u, n }));
+
 export const cutoutUrl = (img: ImageInfo) => `/api/images/${img.id}/cutout?v=${img.version}`;
 /** Masque du détourage (PNG de quelques Ko), posé sur la photo par le navigateur. */
 export const maskUrl = (img: ImageInfo) => `/api/images/${img.id}/mask?v=${img.version}`;

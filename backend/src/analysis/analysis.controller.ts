@@ -29,7 +29,7 @@ import { AutoScale, MeasureOptions, autoScale, measure } from './mesure/measure'
 import { Pose, estimatePose } from './mesure/pose';
 import { KeyFrame, keyFrame, snapMarker } from './mesure/segmentation';
 import { ScaleEnds } from './mesure/scale-ends';
-import { KeyEnds, bottomTangent, headBottomOffset } from './mesure/key-ends';
+import { BordTete, KeyEnds, bordsTete, bottomTangent, headBottomOffset } from './mesure/key-ends';
 import { perceptrons } from './apprentissage/perceptrons';
 import { learning } from './apprentissage/learning-store';
 import { DenseProfile } from './mesure/dense-profile';
@@ -205,6 +205,21 @@ export class AnalysisController {
   /**
    * Axe X collé à la clé : body { origin, u, n } → décalage le long de n (px) qui rend l'axe tangent au bas de la tête.
    */
+  /**
+   * Outil de détection de la tête : body { origin, u, n } (repère de l'échelle) → bords haut et bas de la tête,
+   * droites t = a + b·s. Le bord bas donne l'axe X (inclinaison b, décalage a le long de n).
+   */
+  @Post(':id/head-edges')
+  async headEdges(@Param('id', ParseUUIDPipe) id: string, @Body() body: Record<string, unknown>): Promise<{ bas: BordTete; haut: BordTete }> {
+    const pt = (v: unknown): v is Point => Array.isArray(v) && v.length === 2 && v.every((c) => typeof c === 'number' && Number.isFinite(c));
+    const { origin, u, n } = body ?? {};
+    if (!pt(origin) || !pt(u) || !pt(n)) throw new BadRequestException('origin, u, n ([x, y]) attendus.');
+    await this.store.ready(id);
+    const r = bordsTete(this.store.segmentation(id), origin, u, n);
+    if (!r) throw new UnprocessableEntityException('Tête de la clé non détectée.');
+    return r;
+  }
+
   @Post(':id/axis-tangent')
   axisTangent(@Param('id', ParseUUIDPipe) id: string, @Body() body: Record<string, unknown>): { offset: number } {
     const pt = (v: unknown): v is Point => Array.isArray(v) && v.length === 2 && v.every((c) => typeof c === 'number' && Number.isFinite(c));
