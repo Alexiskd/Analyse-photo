@@ -18,7 +18,7 @@ import LockIcon from '@mui/icons-material/Lock';
 import RotateRightIcon from '@mui/icons-material/RotateRight';
 import HorizontalRuleIcon from '@mui/icons-material/HorizontalRule';
 import * as api from './lib/api';
-import { alignFrameToDisplay, alongY, teethAndFlatGuides, buteeHeightPx, buteeMarker, dist, fitPlaced, originAt, parallelToY, placeOf, toHeadBottom, yDir } from './lib/geometry';
+import { alignFrameToDisplay, alongY, teethAndFlatGuides, buteeHeightPx, buteeMarker, dist, entreButeePointe, fitPlaced, originAt, parallelToY, placeOf, toHeadBottom, yDir } from './lib/geometry';
 import { type PreparedPhoto, preparePhoto } from './lib/photo';
 import { type QualitePhoto, SEUILS_DEFAUT, type SeuilsPhoto, assessPhoto } from './lib/quality';
 import { depthMm } from './lib/depth';
@@ -197,7 +197,8 @@ export default function App() {
         const g = base[i] ?? (pin ? { seg: [pin[0], pin[1]] as Annotation, label: noms[i] } : null);
         if (!g) return null;
         const label = g.label;
-        return { label, seg: pin ? ([io.world(pin[0]), io.world(pin[1])] as Annotation) : g.seg };
+        // Toujours entre l'axe de la butée et celui de la pointe, même replacée ou étendue à la main.
+        return { label, seg: entreButeePointe(pin ? ([io.world(pin[0]), io.world(pin[1])] as Annotation) : g.seg, axes.frame) as Annotation };
       })
       .filter((g): g is { label: string; seg: Annotation } => !!g);
     if (out.length < 2) return out.length ? out : null;
