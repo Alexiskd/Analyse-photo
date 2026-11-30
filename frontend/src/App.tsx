@@ -28,13 +28,11 @@ const SHOW_PROFILE = true;
 import { AntiOcrShield } from './components/AntiOcr';
 import { DenseProfileCard } from './components/DenseProfileCard';
 import { KeyKindBadge, type KeyKindInfo, keyKindOf } from './components/KeyKindBadge';
-import { ScanForm, type ScanAnswers } from './components/ScanForm';
 import { DepthsDialog } from './components/DepthsDialog';
 import { LoadingSteps } from './components/LoadingSteps';
 import { ErrorPanel } from './components/ErrorPanel';
 import { type ErreurLisible, expliquer } from './lib/erreurs';
 import { type EtapeEtat, type EtapeId, type EtapesEtat, avancement, etapesVides } from './lib/etapes';
-import QuizIcon from '@mui/icons-material/Quiz';
 import {
   EMPTY_CALIBRATION,
   type Annotation,
@@ -46,6 +44,7 @@ import {
   type LoadedImage,
   type Mode,
   type Point,
+  type ToolEdit,
 } from './types';
 
 const INITIAL_INFO = 'Ouvrez une photo. Molette : zoom ; glisser : déplacer ; double-clic : ajuster.';
@@ -102,6 +101,26 @@ export default function App() {
   // Autre face (recto / verso) affichée en même temps, même zoom.
   const [, setOtherBitmap] = useState<ImageBitmap | null>(null);
   const [axes, setAxes] = useState<Axes | null>(null);
+  // Repères « dent la plus haute » / « côté plat » replacés à la main (glissés dans la visionneuse), pour ce profil dense.
+  const [guideEdit, setGuideEdit] = useState<{ dense: DenseProfile; segs: Record<number, Annotation> } | null>(null);
+  /** Repères à angle droit de la butée : calculés sur le profil dense, puis remplacés par ceux replacés à la main. */
+  const editedGuides = useMemo(() => {
+    if (!axes || !dense) return null;
+    const mmY = axes.unit === 'px' ? null : (axes.mmPerPxY ?? axes.mmPerPx);
+    const base = teethAndFlatGuides(axes.frame, dense.lines, mmY, !!dense.doubleProfil, dense.niveaux);
+    const segs = guideEdit?.dense === dense ? guideEdit.segs : null;
+    if (!segs || base.length < 2) return base;
+    const out = base.map((g, i) => (segs[i] ? { ...g, seg: segs[i] } : g));
+    // Écart plat → dent recalculé sur les repères replacés.
+    const n = yDir(axes.frame);
+    const y = (p: Point) => (p[0] - axes.frame.origin[0]) * n[0] + (p[1] - axes.frame.origin[1]) * n[1];
+    const gap = Math.abs(y(out[0].seg[0]) - y(out[1].seg[0]));
+    const txt = mmY && mmY > 0 ? `${(Math.round(gap * mmY * 100) / 100).toFixed(2)} mm` : `${Math.round(gap)} px`;
+    out[0] = { ...out[0], label: `${out[0].label.split(' · ')[0]} · ${txt}` };
+    return out;
+  }, [axes, dense, guideEdit]);
+  /** Côté plat replacé à la main : les profondeurs se mesurent depuis lui (plus celles du serveur). */
+  const flatEdited = !!dense && guideEdit?.dense === dense && !!guideEdit.segs[1];
   // Échelle posée par l'utilisateur (cran de butée → pointe), en attente de la longueur de lame saisie.
   const [, setScaleFrame] = useState<KeyFrame | null>(null);
   // Code de taille (profondeur de chaque coupe) et pas de profondeur du fabricant (catalogue ou saisi).
@@ -146,9 +165,6 @@ export default function App() {
   const placementError = useRef<unknown>(null);
   const photoInput = useRef<HTMLInputElement>(null);
   const [depthsOpen, setDepthsOpen] = useState(false);
-  // Questionnaire après chaque scan (une fois par photo, à l'apparition du type de clé) ; « Plus tard » le referme.
-  const [formOpen, setFormOpen] = useState(false);
-  const formAsked = useRef(new Set<string>());
   /** Panneau affiché : repères de profondeur ou échelle de la clé. */
   const [panel, setPanel] = useState<'reperes' | 'echelle' | null>(() => (window.matchMedia('(min-width: 900px)').matches ? 'reperes' : null));
   const theme = useTheme();
@@ -304,43 +320,31 @@ export default function App() {
       cancelled = true;
     };
   }, [dense]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Dépend seulement de « type connu » (pas de l'objet keyKind) : la réponse du serveur, qui arrive
-  // avant 1,5 s, n'annule plus la minuterie. La photo n'est marquée « questionnée » qu'à l'ouverture du pop-up.
-  const kindReady = !!keyKind;
-  useEffect(() => {
-    if (!image || !kindReady || formAsked.current.has(image.id)) return;
-    const id = image.id;
-    const t = window.setTimeout(() => {
-      formAsked.current.add(id);
-      setFormOpen(true);
-    }, 1500);
-    return () => window.clearTimeout(t);
-  }, [image?.id, kindReady]); // eslint-disable-line react-hooks/exhaustive-deps
   /**
    * Mesures du scan pour la base des références : longueur butée → pointe et largeur plat → dent (px, mm si l'échelle
    * est connue), profil de l'ébauche (hauteur du bord des dents ÷ hauteur nominale) et creux détectés.
    */
-  const refMesures = (a?: ScanAnswers): api.RefMesures | null => {
+  const refMesures = (): api.RefMesures | null => {
     if (!axes || !dense?.lines.length) return null;
     const f = axes.frame;
     const n = yDir(f);
-    const g = teethAndFlatGuides(f, dense.lines, null, false, dense.niveaux);
+    const g = editedGuides ?? teethAndFlatGuides(f, dense.lines, null, false, dense.niveaux);
     const hOf = (p?: Point) => (p ? (p[0] - f.origin[0]) * n[0] + (p[1] - f.origin[1]) * n[1] : null);
     const ht = hOf(g[0]?.seg[0]), hp = hOf(g[1]?.seg[0]);
     const hs = dense.lines.map((l) => l.heightPx).filter((h) => h > 0).sort((x, y) => x - y);
     const nominalPx = hs[Math.floor((hs.length - 1) * 0.95)] || 0;
-    const type = a?.cleTypeReel === 'taillee' || a?.cleTypeReel === 'ebauche' ? a.cleTypeReel : (keyKind?.kind ?? null);
+    const type = keyKind?.kind ?? null;
     return {
       longueurPx: f.lengthPx,
       largeurPx: ht !== null && hp !== null ? Math.abs(ht - hp) : null,
       profil: nominalPx > 0 ? dense.lines.map((l) => Math.round((l.heightPx / nominalPx) * 1000) / 1000) : null,
       cleType: type,
-      creuxDetectes: a?.creuxReel ?? keyKind?.creux ?? dense.stats.count,
+      creuxDetectes: keyKind?.creux ?? dense.stats.count,
       mmPerPx: axes.unit === 'mm' ? axes.mmPerPx : null,
     };
   };
-  // Reconnaissance de l'ébauche dans la base des références dès que le questionnaire s'ouvre (pré-remplit la fiche).
-  const [refSuggest, setRefSuggest] = useState<{ matches: api.RefMatch[]; recognized: api.RefMatch | null } | null>(null);
+  // Reconnaissance de l'ébauche dans la base des références (enregistrée par le serveur).
+  const [, setRefSuggest] = useState<{ matches: api.RefMatch[]; recognized: api.RefMatch | null } | null>(null);
   /** Échelle saisie dans les repères (seule saisie autorisée) : libellé affiché avec les profondeurs en mm. */
   const [refScale, setRefScale] = useState<{ imageId: string; libelle: string } | null>(null);
   /**
@@ -350,7 +354,7 @@ export default function App() {
    */
   const markerDepths = useMemo(() => {
     if (!axes || axes.unit === 'px' || !dense?.lines.length) return null;
-    const gp = teethAndFlatGuides(axes.frame, dense.lines, null, false, dense.niveaux)[1];
+    const gp = (editedGuides ?? teethAndFlatGuides(axes.frame, dense.lines, null, false, dense.niveaux))[1];
     if (!gp) return null;
     const n = yDir(axes.frame);
     // Côté plat de la clé (repère vert « Côté plat ») : hauteur Y du plat, point de départ de la profondeur.
@@ -361,14 +365,14 @@ export default function App() {
     // Lot 11 : repères automatiques des creux → hauteur du fond au-dessus de la droite du dos, mesurée par le serveur.
     const key = (p: Point) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`;
     // Profondeur réelle calibrée (130 sous-outils, 13 perceptrons) si disponible, sinon hauteur mesurée au-dessus du dos.
-    const fromServer = new Map(dense.creux.filter((c) => (c.profondeurReelleMm ?? c.hauteurDosMm) != null).map((c) => [key(c.bottom), (c.profondeurReelleMm ?? c.hauteurDosMm) as number]));
+    const fromServer = new Map(flatEdited ? [] : dense.creux.filter((c) => (c.profondeurReelleMm ?? c.hauteurDosMm) != null).map((c) => [key(c.bottom), (c.profondeurReelleMm ?? c.hauteurDosMm) as number]));
     return annotations.map((a) => {
       const s = fromServer.get(key(a[1]));
       if (s !== undefined) return Math.round(s * 10) / 10;
       const h = depthMm(a, axes);
       return h === null ? null : Math.round(Math.max(0, h - flatMm) * 10) / 10;
     });
-  }, [axes, dense, annotations]);
+  }, [axes, dense, annotations, editedGuides, flatEdited]);
   const markerDepthsRef = useRef<Array<number | null> | null>(null);
   markerDepthsRef.current = markerDepths;
   /**
@@ -419,19 +423,19 @@ export default function App() {
    */
   const estDepths = useMemo(() => {
     if (!axes || axes.unit !== 'px' || !estimation || !dense?.lines.length) return null;
-    const gp = teethAndFlatGuides(axes.frame, dense.lines, null, false, dense.niveaux)[1];
+    const gp = (editedGuides ?? teethAndFlatGuides(axes.frame, dense.lines, null, false, dense.niveaux))[1];
     if (!gp) return null;
     const n = yDir(axes.frame);
     const y = (p: Point) => (p[0] - axes.frame.origin[0]) * n[0] + (p[1] - axes.frame.origin[1]) * n[1];
     const flatPx = Math.abs(y(gp.seg[0]));
     const key = (p: Point) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`;
     const fromServer = new Map<string, number>();
-    for (const c of dense.creux) if (typeof c.hauteurDosPx === 'number') fromServer.set(key(c.bottom), c.hauteurDosPx);
+    if (!flatEdited) for (const c of dense.creux) if (typeof c.hauteurDosPx === 'number') fromServer.set(key(c.bottom), c.hauteurDosPx);
     return annotations.map((a) => {
       const px = fromServer.get(key(a[1])) ?? Math.max(0, Math.max(y(a[0]), y(a[1])) - flatPx);
       return Math.round(px * estimation.mmPerPx * 10) / 10;
     });
-  }, [axes, dense, annotations, estimation]);
+  }, [axes, dense, annotations, estimation, editedGuides, flatEdited]);
   // Reconnaissance de l'ébauche dès le premier profil dense de chaque photo : la référence reconnue pose les échelles.
   const refMatched = useRef(new Set<string>());
   useEffect(() => {
@@ -456,45 +460,17 @@ export default function App() {
     const list = markerDepths.map((v, i) => `${i + 1} : ${f(v)} mm`).join(' · ');
     setInfo(`Échelle calibrée (${refScale.libelle}). Profondeur des repères — ${list}.`);
   }, [markerDepths, refScale]); // eslint-disable-line react-hooks/exhaustive-deps
-  const submitScanForm = async (a: ScanAnswers) => {
-    if (!image) return;
-    const s = dense?.stats;
-    const msgs: string[] = [];
-    try {
-      const h = hints.current.get(image.id);
-      const r = await api.sendScanForm(image, { ...a, miroirApplique: !!h?.miroir, retourneeApplique: !!h?.retournee }, s ? { creux: s.count, depthMax: s.depthMax, depthStd: s.depthStd, nominal: s.nominal, removedPercent: s.removedPercent } : undefined);
-      msgs.push(`Merci, questionnaire enregistré dans cleservia : ${r.effets.join(' ; ')}.`);
-    } catch (e) {
-      msgs.push(`Questionnaire non enregistré : ${errorText(e)}.`);
-    }
-    // Référence saisie : fiche (cotes, creux) dans references_cles et profil de cette clé dans reference_profils.
-    if (a.reference) {
-      try {
-        const m = refMesures(a) ?? { longueurPx: null, largeurPx: null, profil: null, cleType: null, creuxDetectes: a.creuxReel ?? null, mmPerPx: null };
-        const r = await api.addReference(image, { ...m, reference: a.reference.libelle, longueurMm: a.reference.longueurMm, largeurMm: a.reference.largeurMm, creux: a.reference.creux });
-        setLastRef((p) => ({ ...p, reference: r.libelle }));
-        msgs.push(`Référence : ${r.effets.join(' ; ')}.`);
-        // Cotes saisies (ou celles de la fiche reconnue) : échelles X et Y posées, profondeurs des creux en mm.
-        const fiche = refSuggest?.matches.find((x) => x.libelle.toUpperCase() === r.libelle.toUpperCase());
-        const cotes = { libelle: r.libelle, longueurMm: a.reference.longueurMm ?? fiche?.longueurMm ?? null, largeurMm: a.reference.largeurMm ?? fiche?.largeurMm ?? null };
-        void cotes; // px par défaut : l'échelle se saisit uniquement dans les repères, sous la visionneuse.
-      } catch (e) {
-        msgs.push(`Référence non enregistrée : ${errorText(e)}.`);
-      }
-    }
-    setFormOpen(false);
-    setInfo(msgs.join(' '));
-  };
   // Placement de chaque scan (butée, pointe, axes, repères « dent la plus haute » / « côté plat », creux) → cleservia.
-  useEffect(() => {
+  /** Envoie le placement affiché (automatique, ou replacé à la main avec ses corrections) à cleservia. */
+  const pushPlacement = (corrections?: Record<string, unknown>) => {
     if (!image || !axes || !dense?.lines.length) return;
     const f = axes.frame;
     const lu = Math.hypot(f.u[0], f.u[1]) || 1;
     const u: Point = [f.u[0] / lu, f.u[1] / lu];
     const n = yDir(f);
-    const g = teethAndFlatGuides(f, dense.lines, null, false, dense.niveaux);
+    const g = editedGuides ?? teethAndFlatGuides(f, dense.lines, null, false, dense.niveaux);
     const hOf = (p?: Point) => (p ? (p[0] - f.origin[0]) * n[0] + (p[1] - f.origin[1]) * n[1] : null);
-    const t = window.setTimeout(() => {
+    {
       api
         .sendPlacement(image, {
           butee: f.origin,
@@ -523,19 +499,150 @@ export default function App() {
             dents: (dense.dents ?? []).map((d) => ({ bord: d.bord, n: d.index, xPx: d.xPx, hauteurPx: d.hauteurPx, xMm: d.xMm, hauteurMm: d.hauteurMm })),
             // Profondeur des repères (dent la plus haute → bas du repère), celle affichée sur la photo.
             profondeursReperesMm: markerDepthsRef.current,
+            // Outils replacés à la main par l'utilisateur (remplacent le questionnaire) : déplacements en px.
+            ...(corrections ? { manuel: true, corrections, reperesManuels: annotations.map((a) => [a[0], a[1]]) } : {}),
           },
         })
         .catch(() => undefined);
-    }, 800);
+    }
+  };
+  const pushPlacementRef = useRef(pushPlacement);
+  pushPlacementRef.current = pushPlacement;
+  useEffect(() => {
+    if (!image || !axes || !dense?.lines.length) return;
+    const t = window.setTimeout(() => pushPlacementRef.current(), 800);
     return () => window.clearTimeout(t);
   }, [dense]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /**
+   * Corrections faites à la main (outils replacés), cumulées par photo puis envoyées à cleservia 2 s après le dernier
+   * glissement, à la place du questionnaire : elles recalibrent le modèle (butée, pointe, axe, creux, profondeurs) et
+   * sont enregistrées en base avec le placement corrigé.
+   */
+  const corr = useRef<{ imageId: string; butee: number; pointe: number; axe: number; creux: number[]; reperes: number; plat: number; dent: number; timer: number | null } | null>(null);
+  const corrOf = (id: string) => {
+    if (corr.current?.imageId !== id) {
+      if (corr.current?.timer != null) window.clearTimeout(corr.current.timer);
+      corr.current = { imageId: id, butee: 0, pointe: 0, axe: 0, creux: [], reperes: 0, plat: 0, dent: 0, timer: null };
+    }
+    return corr.current;
+  };
+  const sendCorrections = async () => {
+    const c = corr.current;
+    if (!image || !c || c.imageId !== image.id || !axes) return;
+    corr.current = null;
+    const len = Math.max(1, axes.frame.lengthPx);
+    const ecart = (px: number) => (Math.abs(px) / len < 0.02 ? 'petit' : Math.abs(px) / len < 0.06 ? 'moyen' : 'grand');
+    const r: Record<string, unknown> = { creuxDetectes: dense?.stats.count ?? null };
+    // Butée replacée vers la pointe (+X) : le cran automatique était trop vers la tête.
+    if (Math.abs(c.butee) >= 1) Object.assign(r, { butee: c.butee > 0 ? 'trop-tete' : 'trop-pointe', buteeEcart: ecart(c.butee) });
+    // Pointe allongée : la pointe automatique était trop courte.
+    if (Math.abs(c.pointe) >= 1) Object.assign(r, { pointe: c.pointe > 0 ? 'courte' : 'longue', pointeEcart: ecart(c.pointe) });
+    // Échelle remontée vers les dents (+Y) : l'axe automatique était trop bas.
+    if (Math.abs(c.axe) >= 1) Object.assign(r, { axe: c.axe > 0 ? 'trop-bas' : 'trop-haut', axeEcart: ecart(c.axe * 4) });
+    if (c.reperes) {
+      r.reperes = 'faux';
+      const moy = c.creux.length ? c.creux.reduce((a, b) => a + b, 0) / c.creux.length : 0;
+      // Repères ramenés vers la pointe (+X) : les creux automatiques étaient placés trop vers la tête.
+      r.positionCreux = Math.abs(moy) < 1 ? 'ok' : moy > 0 ? 'vers-tete' : 'vers-pointe';
+      // Profondeurs des repères replacés (mm), données comme profondeurs réelles.
+      if (axes.unit === 'mm' && markerDepthsRef.current?.length) r.profondeursReelles = markerDepthsRef.current;
+    }
+    const h = hints.current.get(image.id);
+    Object.assign(r, { miroirApplique: !!h?.miroir, retourneeApplique: !!h?.retournee, commentaire: 'Corrections par replacement manuel des outils (sans questionnaire).' });
+    const s = dense?.stats;
+    const corrections = { buteePx: c.butee, pointePx: c.pointe, axePx: c.axe, creuxPx: c.creux, reperesReplaces: c.reperes, cotePlatPx: c.plat, dentHautePx: c.dent };
+    pushPlacementRef.current(corrections);
+    try {
+      const res = await api.sendScanForm(image, r, s ? { creux: s.count, depthMax: s.depthMax, depthStd: s.depthStd, nominal: s.nominal, removedPercent: s.removedPercent } : undefined);
+      setInfo(`Corrections enregistrées dans cleservia${res.effets.length ? ` : ${res.effets.join(' ; ')}` : ''}.`);
+    } catch (e) {
+      setInfo(`Corrections non enregistrées : ${errorText(e)}.`);
+    }
+  };
+  const sendCorrectionsRef = useRef(sendCorrections);
+  sendCorrectionsRef.current = sendCorrections;
+  /** Ajoute une correction manuelle et (re)lance l'envoi différé. */
+  const noteCorrection = (apply: (c: NonNullable<typeof corr.current>) => void) => {
+    if (!image) return;
+    const c = corrOf(image.id);
+    apply(c);
+    if (c.timer != null) window.clearTimeout(c.timer);
+    c.timer = window.setTimeout(() => void sendCorrectionsRef.current(), 2000);
+  };
   const buteeFromDense = dense?.lines.length && dense.lines[0].x < 1 ? dense.lines[0].heightPx : undefined;
   // Lot 11 : objets passés à la visionneuse mémorisés : un rendu sans changement ne redessine rien.
   const viewButee = useMemo(() => (axes ? buteeMarker(axes.frame, axes.mmPerPx, axes.buteeHeightPx ?? buteeFromDense) : null), [axes, buteeFromDense]);
-  const viewGuides = useMemo(
-    () => (axes && dense && !showOriginal ? teethAndFlatGuides(axes.frame, dense.lines, axes.unit === 'px' ? null : axes.mmPerPxY ?? axes.mmPerPx, !!dense.doubleProfil, dense.niveaux) : null),
-    [axes, dense, showOriginal],
-  );
+  const viewGuides = showOriginal ? null : editedGuides;
+
+  /**
+   * Outil replacé à la main dans la visionneuse (comme une fenêtre : corps glissé = déplacé, extrémité glissée = étendue).
+   * L'échelle X,Y relance le profil dense ; repères et lignes vertes changent seuls.
+   */
+  const onToolEdit = (e: ToolEdit) => {
+    if (e.kind === 'axes') {
+      if (axes) {
+        const f0 = axes.frame, f1 = e.axes.frame;
+        const lu = Math.hypot(f0.u[0], f0.u[1]) || 1;
+        const u: Point = [f0.u[0] / lu, f0.u[1] / lu];
+        const n = yDir(f0);
+        const d: Point = [f1.origin[0] - f0.origin[0], f1.origin[1] - f0.origin[1]];
+        const dx = d[0] * u[0] + d[1] * u[1], dy = d[0] * n[0] + d[1] * n[1];
+        noteCorrection((c) => {
+          if (e.what === 'butee' || e.what === 'deplacer') c.butee += dx;
+          if (e.what === 'deplacer') c.axe += dy;
+          if (e.what === 'pointe') c.pointe += f1.lengthPx - f0.lengthPx;
+        });
+      }
+      setAxes(e.axes);
+      const msg = {
+        deplacer: 'Échelle X,Y déplacée à la main.',
+        pointe: 'Pointe replacée à la main : axe X étendu jusqu’à elle.',
+        hauteur: 'Axe Y étendu à la main.',
+        butee: 'Cran de butée replacé à la main (la pointe ne bouge pas).',
+        'hauteur-butee': 'Repère Butée étendu à la main.',
+      } as const;
+      setInfo(`${msg[e.what]} Correction envoyée à cleservia dans 2 s.`);
+      return;
+    }
+    if (e.kind === 'annotation') {
+      const old = annotations[e.index];
+      if (old) {
+        const lu = axes ? Math.hypot(axes.frame.u[0], axes.frame.u[1]) || 1 : 1;
+        const u: Point = axes ? [axes.frame.u[0] / lu, axes.frame.u[1] / lu] : [1, 0];
+        const mid = (a: Annotation): Point => [(a[0][0] + a[1][0]) / 2, (a[0][1] + a[1][1]) / 2];
+        const m0 = mid(old), m1 = mid(e.seg);
+        noteCorrection((c) => {
+          c.reperes++;
+          c.creux.push(Math.round(((m1[0] - m0[0]) * u[0] + (m1[1] - m0[1]) * u[1]) * 10) / 10);
+        });
+      }
+      const key = (q: Point) => `${q[0].toFixed(1)},${q[1].toFixed(1)}`;
+      setAnnotations((prev) => {
+        const old = prev[e.index];
+        // Repère automatique replacé : il reste automatique (remplacé au prochain profil, sans doublon).
+        if (old && autoTops.current.has(key(old[1]))) {
+          autoTops.current.delete(key(old[1]));
+          autoTops.current.add(key(e.seg[1]));
+        }
+        return prev.map((a, i) => (i === e.index ? e.seg : a));
+      });
+      setInfo(`Repère n°${e.index + 1} replacé à la main.`);
+      return;
+    }
+    if (!dense) return;
+    const before = editedGuides?.[e.index]?.seg;
+    if (before && axes) {
+      const n = yDir(axes.frame);
+      const dy = (e.seg[0][0] - before[0][0]) * n[0] + (e.seg[0][1] - before[0][1]) * n[1];
+      noteCorrection((c) => {
+        if (e.index === 1) c.plat += dy;
+        else c.dent += dy;
+      });
+    }
+    setGuideEdit((prev) => ({ dense, segs: { ...(prev?.dense === dense ? prev.segs : {}), [e.index]: e.seg } }));
+    setInfo(`${e.index === 0 ? 'Repère de la dent la plus haute' : 'Repère du côté plat'} replacé à la main.`);
+  };
   const viewPlace = useMemo(() => (image ? placeOf(image) : null), [image]);
 
   // Clé détourée (fond transparent), chargée à la demande.
@@ -1020,7 +1127,7 @@ export default function App() {
   }, [image?.id, image?.version, mmAxes?.mmPerPx, depthStep.mm]);
 
 
-  // Interface épurée : import, questionnaire, repères de profondeur, échelle de la clé, rapport des scans en base.
+  // Interface épurée : import, repères de profondeur, échelle de la clé, rapport des scans en base.
   // Chargement visible tant qu'un outil travaille (envoi, serveur, profil, marquage).
   const av = avancement(etapes);
   const chargement = busy || av.actif;
@@ -1029,7 +1136,6 @@ export default function App() {
   const double = !!dense?.doubleProfil;
   const tools: Array<{ id: string; label: string; icon: ReactNode; onClick: () => void; active?: boolean; needsImage?: boolean }> = [
     { id: 'upload', label: 'Importer', icon: <AddPhotoAlternateIcon fontSize="small" />, onClick: openPhotos },
-    { id: 'form', label: 'Formulaire', icon: <QuizIcon fontSize="small" />, onClick: () => setFormOpen(true), active: formOpen, needsImage: true },
     { id: 'reperes', label: 'Repères profondeur', icon: <LinearScaleIcon fontSize="small" />, onClick: () => setPanel(panel === 'reperes' && mobile ? null : 'reperes'), active: panel === 'reperes', needsImage: true },
     { id: 'echelle', label: 'Échelle clé', icon: <StraightenIcon fontSize="small" />, onClick: () => setPanel(panel === 'echelle' && mobile ? null : 'echelle'), active: panel === 'echelle', needsImage: true },
     { id: 'rapport', label: 'Rapport des scans', icon: <AssessmentIcon fontSize="small" />, onClick: () => setDepthsOpen(true) },
@@ -1156,6 +1262,7 @@ export default function App() {
             depths={markerDepths}
             guides={viewGuides}
             onImageClick={onImageClick}
+            onEdit={image ? onToolEdit : undefined}
             compact={mobile}
           />
           {keyKind && <KeyKindBadge info={keyKind} double={double ? (dense?.creux.length ?? 0) : null} />}
@@ -1185,21 +1292,6 @@ export default function App() {
         )}
       </Box>
 
-      {mobile && formOpen && keyKind && (
-        // Smartphone : questionnaire SOUS le rendu (la zone photo rétrécit et la clé est recentrée), jamais par-dessus.
-        <ScanForm
-          key={image?.id}
-          mobile
-          detected={{ kind: keyKind.kind, creux: keyKind.creux, profondeurs: dense?.creux.map((c) => c.profondeurReelleMm ?? c.hauteurDosMm ?? null), double: !!dense?.doubleProfil }}
-          onSubmit={submitScanForm}
-          references={refSuggest}
-          onClose={() => {
-            setFormOpen(false);
-            window.setTimeout(() => fit(), 80);
-          }}
-          onLayout={() => fit()}
-        />
-      )}
       {erreur && (
         <ErrorPanel
           erreur={erreur.e}
@@ -1245,7 +1337,6 @@ export default function App() {
           </SwipeableDrawer>
         </>
       )}
-      {!mobile && formOpen && keyKind && <ScanForm key={image?.id} mobile={false} detected={{ kind: keyKind.kind, creux: keyKind.creux, profondeurs: dense?.creux.map((c) => c.profondeurReelleMm ?? c.hauteurDosMm ?? null), double: !!dense?.doubleProfil }} onSubmit={submitScanForm} references={refSuggest} onClose={() => setFormOpen(false)} />}
       {depthsOpen && <DepthsDialog onClose={() => setDepthsOpen(false)} />}
       <AntiOcrShield />
       <input
