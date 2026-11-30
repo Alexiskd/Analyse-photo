@@ -36,7 +36,6 @@ import { AntiOcrShield } from './components/AntiOcr';
 import { EcartsCard } from './components/EcartsCard';
 import { KeyKindBadge, type KeyKindInfo, keyKindOf } from './components/KeyKindBadge';
 import { DepthsDialog } from './components/DepthsDialog';
-import { detourerDansNavigateur } from './lib/detourage';
 import { Compass } from './components/Compass';
 import { FabRefFields } from './components/FabRefFields';
 import { LoadingSteps } from './components/LoadingSteps';
@@ -1056,20 +1055,8 @@ export default function App() {
       step('preparation', 'encours');
       // Aperçu immédiat : la photo s'affiche pendant l'envoi, le détourage et le placement automatique.
       openedAt.current = performance.now();
-      let prepared = await preparePhoto(file);
+      const prepared = await preparePhoto(file);
       step('preparation', 'ok', prepared.width ? `${prepared.width} × ${prepared.height} px` : undefined);
-      // Détourage de la clé dans le navigateur (statique, sans attendre le serveur) ; photo envoyée avec sa
-      // transparence. Échec : le serveur détoure comme avant.
-      if (prepared.preview && prepared.width && prepared.blob.type !== 'image/png') {
-        step('detourage', 'encours');
-        try {
-          const d = await detourerDansNavigateur(prepared.preview, prepared.width, prepared.height);
-          prepared = { ...prepared, blob: d.blob, detourage: d.info };
-          step('detourage', 'ok', `navigateur, ${Math.round(Number(d.info.dureeNavigateurMs) || 0)} ms`);
-        } catch {
-          step('detourage', 'encours', 'serveur');
-        }
-      }
       if (prepared.preview && prepared.width) {
         setImage(null);
         setPreview(prepared.preview);
@@ -1080,7 +1067,7 @@ export default function App() {
         setInfo(
           q && !q.ok
             ? `${file.name} — à reprendre de préférence : ${q.conseils.join(' ; ')}. Analyse lancée quand même…`
-            : `${file.name} — aperçu affiché (photo nette et bien éclairée), détourage en cours…`,
+            : `${file.name} — aperçu affiché (photo nette et bien éclairée), repérage de la clé en cours…`,
         );
       }
       try {
@@ -1095,8 +1082,8 @@ export default function App() {
       }
       const img = { ...uploaded, fileName: file.name };
       setShowOriginal(false);
-      // Fond retiré automatiquement à l'ouverture : la clé détourée est affichée d'office.
-      setShowCutout(true);
+      // Plus de détourage : la photo est affichée telle quelle, la clé seulement repérée.
+      setShowCutout(false);
       setBrightness(0);
       setContrast(1);
       setImage(img);
