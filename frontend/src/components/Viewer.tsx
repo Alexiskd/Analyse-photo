@@ -305,9 +305,9 @@ const DENSE_COLOR = 'rgba(255, 213, 0, 0.35)';
 const CREUX_COLOR = '#ff4081';
 
 /**
- * Profil dense : un trait par repère (axe X → contour).
- * Chaque repère s'arrête sur la ligne du côté plat (`flat`, segment du guide « Côté plat ») : la base du trait
- * est ramenée à l'intersection avec cette ligne (raccourcie sous la tête ronde, prolongée si elle la dépassait).
+ * Profil dense : un trait par repère, dans la lame, du contour détouré (côté des entailles) jusqu'au côté bas lame.
+ * Chaque trait est ramené entre les deux barres vertes : son pied sur la barre « Côté bas lame » (`flat`), son haut
+ * jamais au-delà de la barre « Côté haut lame » (`top`).
  */
 function drawDense(
   ctx: CanvasRenderingContext2D,
@@ -316,29 +316,32 @@ function drawDense(
   _labels = true,
   _compact = false,
   flat: [Point, Point] | null = null,
+  top: [Point, Point] | null = null,
 ) {
   ctx.save();
   ctx.strokeStyle = DENSE_COLOR;
   ctx.lineWidth = 1;
   ctx.beginPath();
+  // Paramètre t (0 = pied du trait, 1 = haut du trait) où la droite du trait coupe la droite d'une barre.
+  const cut = (l: { base: Point; top: Point }, g: [Point, Point] | null): number | null => {
+    if (!g) return null;
+    const d1x = l.top[0] - l.base[0], d1y = l.top[1] - l.base[1];
+    const d2x = g[1][0] - g[0][0], d2y = g[1][1] - g[0][1];
+    const den = d1x * d2y - d1y * d2x;
+    if (Math.abs(den) < 1e-9) return null;
+    const qx = g[0][0] - l.base[0], qy = g[0][1] - l.base[1];
+    return (qx * d2y - qy * d2x) / den;
+  };
   for (const l of d.lines) {
-    let p0: Point = l.base;
-    if (flat) {
-      const d1x = l.top[0] - l.base[0], d1y = l.top[1] - l.base[1];
-      const d2x = flat[1][0] - flat[0][0], d2y = flat[1][1] - flat[0][1];
-      const den = d1x * d2y - d1y * d2x;
-      if (Math.abs(den) > 1e-9) {
-        const qx = flat[0][0] - l.base[0], qy = flat[0][1] - l.base[1];
-        const t = (qx * d2y - qy * d2x) / den;
-        const s = (qx * d1y - qy * d1x) / den;
-        const len = Math.hypot(d1x, d1y) || 1;
-        // Base déplacée sur la ligne du côté plat : intersection dans l'étendue du guide, trait encore visible
-        // (≥ 1,5 px) et pas de prolongement démesuré vers le bas.
-        if (s >= 0 && s <= 1 && t > -0.97 && t < 0.97 && len * (1 - Math.max(0, t)) >= 1.5 && t * len >= -12)
-          p0 = [l.base[0] + t * d1x, l.base[1] + t * d1y];
-      }
-    }
-    const a = toScreen(view, p0), b = toScreen(view, l.top);
+    const d1x = l.top[0] - l.base[0], d1y = l.top[1] - l.base[1];
+    const tb = cut(l, flat);
+    const th = cut(l, top);
+    const t0 = tb ?? 0;
+    const t1 = th !== null ? Math.min(1, th) : 1;
+    // Trait hors de la lame (au-dessus du côté haut lame ou sous le côté bas lame) : pas dessiné.
+    if (t1 <= t0) continue;
+    const a = toScreen(view, [l.base[0] + t0 * d1x, l.base[1] + t0 * d1y]);
+    const b = toScreen(view, [l.base[0] + t1 * d1x, l.base[1] + t1 * d1y]);
     ctx.moveTo(a[0], a[1]);
     ctx.lineTo(b[0], b[1]);
   }
@@ -600,9 +603,10 @@ export function Viewer(p: Props) {
     const { dense, bitting, depths, compact, factorX } = latest.current;
     const { axes, guides, butee } = toolsShown();
     if (axes) drawAxes(ctx, view, axes, factorX ?? 1);
-    // Ligne du côté plat (dos de la lame) : les repères du profil dense s'y arrêtent.
+    // Barres vertes côté bas lame / côté haut lame : les traits du profil dense restent entre les deux.
     const flatGuide = guides?.find((g) => g.label.startsWith('Côté bas lame')) ?? null;
-    if (dense?.lines.length) drawDense(ctx, view, dense, !depths?.some((v) => v !== null), !!compact, flatGuide?.seg ?? null);
+    const topGuide = guides?.find((g) => g.label.startsWith('Côté haut lame')) ?? null;
+    if (dense?.lines.length) drawDense(ctx, view, dense, !depths?.some((v) => v !== null), !!compact, flatGuide?.seg ?? null, topGuide?.seg ?? null);
     if (bitting && (bitting.profile?.length || bitting.cuts.length)) {
       // Clé affichée dents au nord : numéros posés au-dessus des entailles.
       const up: Point = [0, -1];

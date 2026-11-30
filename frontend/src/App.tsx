@@ -15,7 +15,7 @@ import RemoveCircleOutlineIcon from '@mui/icons-material/RemoveCircleOutline';
 import SwapVertIcon from '@mui/icons-material/SwapVert';
 import TaskAltIcon from '@mui/icons-material/TaskAlt';
 import LockIcon from '@mui/icons-material/Lock';
-import HighQualityIcon from '@mui/icons-material/HighQuality';
+import ContentCutIcon from '@mui/icons-material/ContentCut';
 import * as api from './lib/api';
 import { alignFrameToDisplay, alongY, teethAndFlatGuides, buteeHeightPx, buteeMarker, dist, fitPlaced, originAt, parallelToY, placeOf, toHeadBottom, yDir } from './lib/geometry';
 import { type PreparedPhoto, preparePhoto } from './lib/photo';
@@ -1252,27 +1252,47 @@ export default function App() {
 
 
   /**
-   * Upscale de la photo (×2, 6 000 px au plus) : Lanczos + netteté côté serveur, masque de détourage repris à la nouvelle
-   * résolution ; placement, profil, creux et dents recalculés sur la photo agrandie.
+   * Détourage « lame seule » : nouvelle image faite uniquement de la lame entre les deux barres vertes (côté haut lame
+   * et côté bas lame), du début à la fin des barres, fond transparent (clé détourée), lame horizontale dents en haut.
+   * Elle est ouverte comme un nouveau scan (analyse complète, enregistrée dans cleservia).
    */
-  const upscale = () =>
+  const lameSeule = () =>
     withBusy(async () => {
-      if (!image) return;
+      const g = editedGuides;
+      if (!image || !axes || !g || g.length < 2) return setInfo('Lame seule : barres côté haut lame / côté bas lame pas encore posées.');
       try {
-        const info = await api.resizeImage(image.id, 2);
-        const k = info.width / image.width;
-        const pl = image.place;
-        const img: LoadedImage = { ...image, ...info, place: pl ? { ...pl, center: [pl.center[0] * k, pl.center[1] * k] } : pl };
-        setImage(img);
-        setAnnotations([]);
-        setMarkerMm([]);
-        setSelected(new Set());
-        setAxes(null);
-        fit(img);
-        setInfo(`Photo agrandie ×${(Math.round(k * 100) / 100).toLocaleString('fr-FR')} (${info.width} × ${info.height} px), détourage repris en pleine résolution.`);
-        await autoPlaceEnds(img);
+        const f = axes.frame;
+        const lu = Math.hypot(f.u[0], f.u[1]) || 1;
+        const u: Point = [f.u[0] / lu, f.u[1] / lu];
+        const n = yDir(f);
+        const o = f.origin;
+        const xu = (p: Point) => (p[0] - o[0]) * u[0] + (p[1] - o[1]) * u[1];
+        const yn = (p: Point) => (p[0] - o[0]) * n[0] + (p[1] - o[1]) * n[1];
+        const pts = [g[0].seg[0], g[0].seg[1], g[1].seg[0], g[1].seg[1]];
+        const x0 = Math.min(...pts.map(xu)), x1 = Math.max(...pts.map(xu));
+        const yH = yn(g[0].seg[0]), yB = yn(g[1].seg[0]);
+        const yTop = Math.max(yH, yB), yBot = Math.min(yH, yB);
+        const W = Math.max(1, Math.round(x1 - x0)), H = Math.max(1, Math.round(yTop - yBot));
+        const r = await api.fetchImage(api.cutoutUrl(image));
+        if (!r.ok) throw new Error('Clé détourée indisponible');
+        const bmp = await createImageBitmap(await r.blob());
+        const k = bmp.width / image.width;
+        const canvas = document.createElement('canvas');
+        canvas.width = W;
+        canvas.height = H;
+        const ctx = canvas.getContext('2d')!;
+        // Point P de la photo → (x le long de la lame depuis le début des barres, hauteur depuis le côté haut lame).
+        const ou = o[0] * u[0] + o[1] * u[1], on = o[0] * n[0] + o[1] * n[1];
+        ctx.setTransform(u[0] / k, -n[0] / k, u[1] / k, -n[1] / k, -ou - x0, on + yTop);
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(bmp, 0, 0);
+        const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, 'image/png'));
+        if (!blob) throw new Error('Image de la lame non créée');
+        const base = image.fileName.replace(/\.[^.]+$/, '');
+        setInfo(`Lame seule : nouvelle image ${W} × ${H} px (entre côté haut lame et côté bas lame), analysée comme un nouveau scan.`);
+        await openPhoto(new File([blob], `lame-${base}.png`, { type: 'image/png' }));
       } catch (e) {
-        setInfo(errorText(e));
+        setInfo(`Lame seule impossible : ${errorText(e)}`);
       }
     });
 
@@ -1399,7 +1419,7 @@ export default function App() {
     { id: 'upload', label: 'Importer', icon: <AddPhotoAlternateIcon fontSize="small" />, onClick: openPhotos },
     { id: 'reperes', label: 'Repères profondeur', icon: <LinearScaleIcon fontSize="small" />, onClick: () => setPanel(panel === 'reperes' && mobile ? null : 'reperes'), active: panel === 'reperes', needsImage: true },
     { id: 'echelle', label: 'Échelle clé', icon: <StraightenIcon fontSize="small" />, onClick: () => setPanel(panel === 'echelle' && mobile ? null : 'echelle'), active: panel === 'echelle', needsImage: true },
-    { id: 'upscale', label: 'Upscale ×2', icon: <HighQualityIcon fontSize="small" />, onClick: () => void upscale(), needsImage: true, locked: true },
+    { id: 'lame', label: 'Lame seule', icon: <ContentCutIcon fontSize="small" />, onClick: () => void lameSeule(), needsImage: true },
     { id: 'rapport', label: 'Rapport des scans', icon: <AssessmentIcon fontSize="small" />, onClick: () => setDepthsOpen(true) },
     {
       id: 'ajout',

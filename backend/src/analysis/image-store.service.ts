@@ -953,6 +953,8 @@ export class ImageStoreService {
       .extractChannel(0) // sharp renvoie sinon 3 canaux : le masque alpha doit n'en avoir qu'un
       .raw()
       .toBuffer();
+    // Bord du détourage repris à la pleine résolution (sous-pixel) : clé détourée plus précise.
+    if (seg.scale < 1) refineEdgesFullRes(new Uint8Array(alpha.buffer, alpha.byteOffset, alpha.length), image.rgb, image.width, image.height, seg.scale);
     return sharp(Buffer.from(image.rgb.buffer, image.rgb.byteOffset, image.rgb.length), {
       raw: { width: image.width, height: image.height, channels: 3 },
     })
