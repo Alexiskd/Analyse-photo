@@ -10,6 +10,11 @@ import KeyIcon from '@mui/icons-material/Key';
 import LinearScaleIcon from '@mui/icons-material/LinearScale';
 import StraightenIcon from '@mui/icons-material/Straighten';
 import AssessmentIcon from '@mui/icons-material/Assessment';
+import AddCircleOutlineIcon from '@mui/icons-material/AddCircleOutline';
+import RemoveCircleOutlineIcon from '@mui/icons-material/RemoveCircleOutline';
+import SwapVertIcon from '@mui/icons-material/SwapVert';
+import TaskAltIcon from '@mui/icons-material/TaskAlt';
+import LockIcon from '@mui/icons-material/Lock';
 import * as api from './lib/api';
 import { alignFrameToDisplay, alongY, teethAndFlatGuides, bottomOnXAxis, buteeHeightPx, buteeMarker, dist, fitPlaced, originAt, parallelToY, placeOf, toHeadBottom, yDir } from './lib/geometry';
 import { type PreparedPhoto, preparePhoto } from './lib/photo';
@@ -102,26 +107,76 @@ export default function App() {
   // Autre face (recto / verso) affichée en même temps, même zoom.
   const [, setOtherBitmap] = useState<ImageBitmap | null>(null);
   const [axes, setAxes] = useState<Axes | null>(null);
-  // Repères « dent la plus haute » / « côté plat » replacés à la main (glissés dans la visionneuse), pour ce profil dense.
-  const [guideEdit, setGuideEdit] = useState<{ dense: DenseProfile; segs: Record<number, Annotation> } | null>(null);
-  /** Repères à angle droit de la butée : calculés sur le profil dense, puis remplacés par ceux replacés à la main. */
+  /**
+   * Barres « dent la plus haute » / « côté plat » (ou les deux bords à dent d'un double profil) attachées à l'échelle :
+   * gardées en coordonnées de l'échelle (x en fraction de la longueur butée → pointe, y en px le long de Y). Quand
+   * l'échelle est déplacée ou étirée, elles la suivent au lieu d'être recalculées ; `manuel` : barre replacée à la main.
+   */
+  const [guidePin, setGuidePin] = useState<{ imageId: string; segs: Record<number, [Point, Point]>; manuel: Record<number, boolean> } | null>(null);
+  /** Placement validé et fixé par l'utilisateur (outils verrouillés, enregistré dans cleservia). */
+  const [valide, setValide] = useState<{ imageId: string; at: string } | null>(null);
+  const fixe = !!image && valide?.imageId === image.id;
+  const fixeRef = useRef(fixe);
+  fixeRef.current = fixe;
+  /** Double profil choisi par l'utilisateur (sinon celui détecté par le profil dense). */
+  const [doubleChoix, setDoubleChoix] = useState<{ imageId: string; v: boolean } | null>(null);
+  const double = image && doubleChoix?.imageId === image.id ? doubleChoix.v : !!dense?.doubleProfil;
+  const pins = image && guidePin?.imageId === image.id ? guidePin : null;
+  /** Point de la photo → coordonnées de l'échelle (fraction de longueur, px le long de Y), et retour. */
+  const frameIO = (f: KeyFrame) => {
+    const lu = Math.hypot(f.u[0], f.u[1]) || 1;
+    const u: Point = [f.u[0] / lu, f.u[1] / lu];
+    const n = yDir(f);
+    const L = Math.max(1, f.lengthPx);
+    return {
+      local: (p: Point): Point => [((p[0] - f.origin[0]) * u[0] + (p[1] - f.origin[1]) * u[1]) / L, (p[0] - f.origin[0]) * n[0] + (p[1] - f.origin[1]) * n[1]],
+      world: (q: Point): Point => [f.origin[0] + q[0] * L * u[0] + q[1] * n[0], f.origin[1] + q[0] * L * u[1] + q[1] * n[1]],
+    };
+  };
+  /** Barres affichées : celles du profil dense, remplacées par les barres attachées à l'échelle. */
   const editedGuides = useMemo(() => {
-    if (!axes || !dense) return null;
+    if (!axes) return null;
     const mmY = axes.unit === 'px' ? null : (axes.mmPerPxY ?? axes.mmPerPx);
-    const base = teethAndFlatGuides(axes.frame, dense.lines, mmY, !!dense.doubleProfil, dense.niveaux);
-    const segs = guideEdit?.dense === dense ? guideEdit.segs : null;
-    if (!segs || base.length < 2) return base;
-    const out = base.map((g, i) => (segs[i] ? { ...g, seg: segs[i] } : g));
-    // Écart plat → dent recalculé sur les repères replacés.
+    const base = dense ? teethAndFlatGuides(axes.frame, dense.lines, mmY, double, dense.niveaux) : [];
+    const io = frameIO(axes.frame);
+    const segs = pins?.segs ?? {};
+    // Profil en cours de recalcul : les barres attachées restent affichées.
+    const noms = double ? ['Bord à dent 1', 'Bord à dent 2 · 0'] : ['Dent la plus haute', 'Côté plat · 0'];
+    const out = [0, 1]
+      .map((i) => {
+        const pin = segs[i];
+        const g = base[i] ?? (pin ? { seg: [pin[0], pin[1]] as Annotation, label: noms[i] } : null);
+        if (!g) return null;
+        const label = double && i === 1 ? 'Bord à dent 2 · 0' : double ? g.label.replace('Dent la plus haute', 'Bord à dent 1') : g.label.replace('Bord à dent 1', 'Dent la plus haute').replace('Bord à dent 2', 'Côté plat');
+        return { label, seg: pin ? ([io.world(pin[0]), io.world(pin[1])] as Annotation) : g.seg };
+      })
+      .filter((g): g is { label: string; seg: Annotation } => !!g);
+    if (out.length < 2) return out.length ? out : null;
+    // Écart plat → dent recalculé sur les barres affichées.
     const n = yDir(axes.frame);
     const y = (p: Point) => (p[0] - axes.frame.origin[0]) * n[0] + (p[1] - axes.frame.origin[1]) * n[1];
     const gap = Math.abs(y(out[0].seg[0]) - y(out[1].seg[0]));
     const txt = mmY && mmY > 0 ? `${(Math.round(gap * mmY * 100) / 100).toFixed(2)} mm` : `${Math.round(gap)} px`;
     out[0] = { ...out[0], label: `${out[0].label.split(' · ')[0]} · ${txt}` };
     return out;
-  }, [axes, dense, guideEdit]);
+  }, [axes, dense, pins, double]); // eslint-disable-line react-hooks/exhaustive-deps
   /** Côté plat replacé à la main : les profondeurs se mesurent depuis lui (plus celles du serveur). */
-  const flatEdited = !!dense && guideEdit?.dense === dense && !!guideEdit.segs[1];
+  const flatEdited = !!pins?.manuel[1];
+  /** Attache à l'échelle `f` les barres affichées (et la barre `index` à sa nouvelle place, replacée à la main). */
+  const pinGuides = (f: KeyFrame, current: Array<{ seg: Annotation }> | null, index?: number, seg?: Annotation) => {
+    if (!image) return;
+    const io = frameIO(f);
+    const segs: Record<number, [Point, Point]> = { ...(pins?.segs ?? {}) };
+    (current ?? []).forEach((g, i) => {
+      if (!segs[i]) segs[i] = [io.local(g.seg[0]), io.local(g.seg[1])];
+    });
+    const manuel = { ...(pins?.manuel ?? {}) };
+    if (index !== undefined && seg) {
+      segs[index] = [io.local(seg[0]), io.local(seg[1])];
+      manuel[index] = true;
+    }
+    setGuidePin({ imageId: image.id, segs, manuel });
+  };
   // Échelle posée par l'utilisateur (cran de butée → pointe), en attente de la longueur de lame saisie.
   const [, setScaleFrame] = useState<KeyFrame | null>(null);
   // Code de taille (profondeur de chaque coupe) et pas de profondeur du fabricant (catalogue ou saisi).
@@ -252,6 +307,8 @@ export default function App() {
         : [];
     autoTops.current = new Set(next.map((a) => key(a[1])));
     if (!prevTops.size && !next.length) return;
+    // Placement validé : les repères fixés ne sont plus remplacés.
+    if (fixeRef.current) return;
     // Anciens repères automatiques remplacés (en tête), repères manuels gardés.
     setAnnotations((prev) => [...next, ...prev.filter((a) => !isAuto(a))]);
     setMarkerMm([]);
@@ -422,7 +479,7 @@ export default function App() {
   }, [markerDepths, refScale]); // eslint-disable-line react-hooks/exhaustive-deps
   // Placement de chaque scan (butée, pointe, axes, repères « dent la plus haute » / « côté plat », creux) → cleservia.
   /** Envoie le placement affiché (automatique, ou replacé à la main avec ses corrections) à cleservia. */
-  const pushPlacement = (corrections?: Record<string, unknown>) => {
+  const pushPlacement = (corrections?: Record<string, unknown>, validation?: Record<string, unknown>) => {
     if (!image || !axes || !dense?.lines.length) return;
     const f = axes.frame;
     const lu = Math.hypot(f.u[0], f.u[1]) || 1;
@@ -461,6 +518,12 @@ export default function App() {
             profondeursReperesMm: markerDepthsRef.current,
             // Outils replacés à la main par l'utilisateur (remplacent le questionnaire) : déplacements en px.
             ...(corrections ? { manuel: true, corrections, reperesManuels: annotations.map((a) => [a[0], a[1]]) } : {}),
+            doubleProfil: double,
+            // Barres du haut et du bas affichées (attachées à l'échelle) et bord de chaque repère de creux.
+            barres: (editedGuides ?? []).map((b) => ({ libelle: b.label, seg: b.seg })),
+            profilsReperes: markerProfilsRef.current,
+            // Placement validé et fixé par l'utilisateur : repères, barres et profondeurs font foi.
+            ...(validation ? { valide: true, ...validation, reperesValides: annotations.map((a) => [a[0], a[1]]), profondeursValideesMm: markerDepthsRef.current } : {}),
           },
         })
         .catch(() => undefined);
@@ -469,7 +532,8 @@ export default function App() {
   const pushPlacementRef = useRef(pushPlacement);
   pushPlacementRef.current = pushPlacement;
   useEffect(() => {
-    if (!image || !axes || !dense?.lines.length) return;
+    // Placement validé : il n'est plus réécrit par un recalcul.
+    if (!image || !axes || !dense?.lines.length || fixe) return;
     const t = window.setTimeout(() => pushPlacementRef.current(), 800);
     return () => window.clearTimeout(t);
   }, [dense]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -479,17 +543,21 @@ export default function App() {
    * glissement, à la place du questionnaire : elles recalibrent le modèle (butée, pointe, axe, creux, profondeurs) et
    * sont enregistrées en base avec le placement corrigé.
    */
-  const corr = useRef<{ imageId: string; butee: number; pointe: number; axe: number; creux: number[]; reperes: number; plat: number; dent: number; timer: number | null } | null>(null);
+  const corr = useRef<{ imageId: string; butee: number; pointe: number; axe: number; creux: number[]; reperes: number; plat: number; dent: number; ajoutes: number; retires: number; double: boolean | null; timer: number | null } | null>(null);
   const corrOf = (id: string) => {
     if (corr.current?.imageId !== id) {
       if (corr.current?.timer != null) window.clearTimeout(corr.current.timer);
-      corr.current = { imageId: id, butee: 0, pointe: 0, axe: 0, creux: [], reperes: 0, plat: 0, dent: 0, timer: null };
+      corr.current = { imageId: id, butee: 0, pointe: 0, axe: 0, creux: [], reperes: 0, plat: 0, dent: 0, ajoutes: 0, retires: 0, double: null, timer: null };
     }
     return corr.current;
   };
-  const sendCorrections = async () => {
-    const c = corr.current;
-    if (!image || !c || c.imageId !== image.id || !axes) return;
+  /** Envoie les corrections en attente ; `validation` : placement validé et fixé (le reste est confirmé juste). */
+  const sendCorrections = async (validation?: { valideLe: string }) => {
+    if (!image || !axes) return;
+    const enAttente = corr.current?.imageId === image.id ? corr.current : null;
+    if (!enAttente && !validation) return;
+    if (enAttente?.timer != null) window.clearTimeout(enAttente.timer);
+    const c = enAttente ?? { imageId: image.id, butee: 0, pointe: 0, axe: 0, creux: [], reperes: 0, plat: 0, dent: 0, ajoutes: 0, retires: 0, double: null, timer: null };
     corr.current = null;
     const len = Math.max(1, axes.frame.lengthPx);
     const ecart = (px: number) => (Math.abs(px) / len < 0.02 ? 'petit' : Math.abs(px) / len < 0.06 ? 'moyen' : 'grand');
@@ -500,6 +568,15 @@ export default function App() {
     if (Math.abs(c.pointe) >= 1) Object.assign(r, { pointe: c.pointe > 0 ? 'courte' : 'longue', pointeEcart: ecart(c.pointe) });
     // Échelle remontée vers les dents (+Y) : l'axe automatique était trop bas.
     if (Math.abs(c.axe) >= 1) Object.assign(r, { axe: c.axe > 0 ? 'trop-bas' : 'trop-haut', axeEcart: ecart(c.axe * 4) });
+    // Validation : ce qui n'a pas été corrigé est confirmé juste (bonne réponse pour les perceptrons).
+    if (validation) Object.assign(r, { butee: 'ok', pointe: 'ok', axe: 'ok', reperes: 'ok', positionCreux: 'ok', ...Object.fromEntries(Object.entries(r)) });
+    if (c.ajoutes || c.retires) {
+      // Repères ajoutés : il manquait des creux ; retirés : il y en avait de trop.
+      r.reperes = c.retires > c.ajoutes ? 'trop' : 'manquants';
+      r.creuxReel = annotations.length;
+    }
+    if (c.double !== null || validation) r.doubleProfil = (c.double ?? double) ? 'oui' : 'non';
+    if (validation && axes.unit === 'mm' && markerDepthsRef.current?.length) r.profondeursReelles = markerDepthsRef.current;
     if (c.reperes) {
       r.reperes = 'faux';
       const moy = c.creux.length ? c.creux.reduce((a, b) => a + b, 0) / c.creux.length : 0;
@@ -509,19 +586,62 @@ export default function App() {
       if (axes.unit === 'mm' && markerDepthsRef.current?.length) r.profondeursReelles = markerDepthsRef.current;
     }
     const h = hints.current.get(image.id);
-    Object.assign(r, { miroirApplique: !!h?.miroir, retourneeApplique: !!h?.retournee, commentaire: 'Corrections par replacement manuel des outils (sans questionnaire).' });
+    Object.assign(r, {
+      miroirApplique: !!h?.miroir,
+      retourneeApplique: !!h?.retournee,
+      commentaire: validation ? 'Placement validé et fixé par l’utilisateur.' : 'Corrections par replacement manuel des outils (sans questionnaire).',
+    });
     const s = dense?.stats;
-    const corrections = { buteePx: c.butee, pointePx: c.pointe, axePx: c.axe, creuxPx: c.creux, reperesReplaces: c.reperes, cotePlatPx: c.plat, dentHautePx: c.dent };
-    pushPlacementRef.current(corrections);
+    const corrections = { buteePx: c.butee, pointePx: c.pointe, axePx: c.axe, creuxPx: c.creux, reperesReplaces: c.reperes, cotePlatPx: c.plat, dentHautePx: c.dent, reperesAjoutes: c.ajoutes, reperesRetires: c.retires, doubleProfil: c.double };
+    pushPlacementRef.current(corrections, validation);
     try {
       const res = await api.sendScanForm(image, r, s ? { creux: s.count, depthMax: s.depthMax, depthStd: s.depthStd, nominal: s.nominal, removedPercent: s.removedPercent } : undefined);
-      setInfo(`Corrections enregistrées dans cleservia${res.effets.length ? ` : ${res.effets.join(' ; ')}` : ''}.`);
+      const effets = res.effets.length ? ` : ${res.effets.join(' ; ')}` : '';
+      setInfo(validation ? `Placement validé, fixé et enregistré dans cleservia${effets}.` : `Corrections enregistrées dans cleservia${effets}.`);
     } catch (e) {
-      setInfo(`Corrections non enregistrées : ${errorText(e)}.`);
+      setInfo(`${validation ? 'Placement fixé mais non enregistré' : 'Corrections non enregistrées'} : ${errorText(e)}.`);
     }
   };
   const sendCorrectionsRef = useRef(sendCorrections);
   sendCorrectionsRef.current = sendCorrections;
+
+  /** Valide le placement : il est fixé (plus rien ne se replace) et enregistré dans cleservia ; un second appui le libère. */
+  const valider = () => {
+    if (!image || !axes) return;
+    if (fixe) {
+      setValide(null);
+      setInfo('Placement déverrouillé : les outils se replacent de nouveau à la main.');
+      return;
+    }
+    const valideLe = new Date().toISOString();
+    setValide({ imageId: image.id, at: valideLe });
+    setMode('pan');
+    setAnnotationStart(null);
+    setInfo('Placement validé : enregistrement dans cleservia…');
+    void sendCorrectionsRef.current({ valideLe });
+  };
+  /** Bascule clé à double profil / un seul profil (barres et couleurs des repères suivent ; appris par cleservia). */
+  const basculerDouble = () => {
+    if (!image || fixe) return;
+    const v = !double;
+    setDoubleChoix({ imageId: image.id, v });
+    noteCorrection((c) => (c.double = v));
+    setInfo(v ? 'Double profil : creux du bord du haut en jaune, du bord du bas en violet.' : 'Un seul profil : côté dent en haut, côté plat en bas.');
+  };
+  /** Bord de chaque repère de creux (double profil) : celui du creux du serveur, sinon selon sa hauteur entre les barres. */
+  const markerProfils = useMemo((): Array<'haut' | 'bas'> | null => {
+    if (!double || !axes) return null;
+    const key = (p: Point) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`;
+    const duServeur = new Map((dense?.creux ?? []).filter((c) => c.profil).map((c) => [key(c.bottom), c.profil as 'haut' | 'bas']));
+    const n = yDir(axes.frame);
+    const y = (p: Point) => (p[0] - axes.frame.origin[0]) * n[0] + (p[1] - axes.frame.origin[1]) * n[1];
+    const g = editedGuides;
+    const mid = g && g.length === 2 ? (y(g[0].seg[0]) + y(g[1].seg[0])) / 2 : (axes.frame.yMin + axes.frame.yMax) / 2;
+    return annotations.map((a) => duServeur.get(key(a[1])) ?? (Math.max(y(a[0]), y(a[1])) >= mid ? 'haut' : 'bas'));
+  }, [double, axes, dense, editedGuides, annotations]);
+  const markerProfilsRef = useRef(markerProfils);
+  markerProfilsRef.current = markerProfils;
+  const annotationColors = useMemo(() => markerProfils?.map((p) => (p === 'bas' ? '#b388ff' : '#ffd500')) ?? null, [markerProfils]);
   /** Ajoute une correction manuelle et (re)lance l'envoi différé. */
   const noteCorrection = (apply: (c: NonNullable<typeof corr.current>) => void) => {
     if (!image) return;
@@ -554,6 +674,8 @@ export default function App() {
           if (e.what === 'pointe') c.pointe += f1.lengthPx - f0.lengthPx;
         });
       }
+      // Barres du haut et du bas attachées à l'échelle avant qu'elle bouge : elles la suivent.
+      if (axes) pinGuides(axes.frame, editedGuides);
       setAxes(e.axes);
       const msg = {
         deplacer: 'Échelle X,Y déplacée à la main.',
@@ -590,7 +712,7 @@ export default function App() {
       setInfo(`Repère n°${e.index + 1} replacé à la main.`);
       return;
     }
-    if (!dense) return;
+    if (!axes) return;
     const before = editedGuides?.[e.index]?.seg;
     if (before && axes) {
       const n = yDir(axes.frame);
@@ -600,8 +722,9 @@ export default function App() {
         else c.dent += dy;
       });
     }
-    setGuideEdit((prev) => ({ dense, segs: { ...(prev?.dense === dense ? prev.segs : {}), [e.index]: e.seg } }));
-    setInfo(`${e.index === 0 ? 'Repère de la dent la plus haute' : 'Repère du côté plat'} replacé à la main.`);
+    pinGuides(axes.frame, editedGuides, e.index, e.seg);
+    const nom = double ? `Bord à dent ${e.index + 1}` : e.index === 0 ? 'Dent la plus haute' : 'Côté plat';
+    setInfo(`${nom} replacé à la main ; il suit maintenant l'échelle.`);
   };
   const viewPlace = useMemo(() => (image ? placeOf(image) : null), [image]);
 
@@ -903,6 +1026,29 @@ export default function App() {
       });
       return;
     }
+    if (mode === 'remove') {
+      // Retirer le repère de creux le plus proche du clic.
+      const d2 = (a: Annotation) => {
+        const [p0, p1] = a;
+        const vx = p1[0] - p0[0], vy = p1[1] - p0[1];
+        const l2 = vx * vx + vy * vy;
+        const t = l2 ? Math.max(0, Math.min(1, ((pt[0] - p0[0]) * vx + (pt[1] - p0[1]) * vy) / l2)) : 0;
+        return Math.hypot(pt[0] - p0[0] - t * vx, pt[1] - p0[1] - t * vy);
+      };
+      let best = -1, bestD = Infinity;
+      annotations.forEach((a, i) => {
+        const d = d2(a);
+        if (d < bestD) (best = i), (bestD = d);
+      });
+      const seuil = Math.max(15, (axes?.frame.lengthPx ?? 400) * 0.04);
+      if (best < 0 || bestD > seuil) return setInfo('Aucun repère de creux sous le clic : cliquez sur le trait du repère à retirer.');
+      const key = (q: Point) => `${q[0].toFixed(1)},${q[1].toFixed(1)}`;
+      autoTops.current.delete(key(annotations[best][1]));
+      setAnnotations((prev) => prev.filter((_, i) => i !== best));
+      noteCorrection((c) => c.retires++);
+      setInfo(`Repère n°${best + 1} retiré. Cliquez sur un autre repère, ou Échap pour terminer.`);
+      return;
+    }
     if (mode === 'annotate' && snapToEdge) {
       void withBusy(async () => {
         try {
@@ -910,6 +1056,7 @@ export default function App() {
           // Repère toujours parallèle à l'axe Y, bas posé sur l'axe X (bas de la tête, pas sur l'ombre).
           const segment = axes ? bottomOnXAxis(snapped.segment, axes.frame) : parallelToY(snapped.segment, yDir(undefined));
           // Mise à jour fonctionnelle : plusieurs clics rapides ne s'écrasent pas.
+          noteCorrection((c) => c.ajoutes++);
           setAnnotations((prev) => {
             setInfo(`Repère n°${prev.length + 1} accroché au contour (${dist(segment[0], segment[1]).toFixed(1)} px). Cliquez sur une autre entaille, ou Échap pour terminer.`);
             return [...prev, segment];
@@ -928,6 +1075,7 @@ export default function App() {
         // Repère toujours parallèle à l'axe Y : le second point est projeté sur l'axe passant par le premier.
         const next: Annotation[] = [...annotations, alongY(annotationStart, pt, yDir(axes?.frame))];
         setAnnotations(next);
+        noteCorrection((c) => c.ajoutes++);
         setAnnotationStart(null);
         setMode('pan');
         setInfo(`Repère n°${next.length} ajouté. Les repères sont des annotations visuelles sans dimension de taillage.`);
@@ -1092,15 +1240,42 @@ export default function App() {
   const av = avancement(etapes);
   const chargement = busy || av.actif;
   const kindCut = keyKind?.kind === 'taillee';
-  // Clé à double profil : deux bords à dent (au lieu de côté dent / côté plat).
-  const double = !!dense?.doubleProfil;
-  const tools: Array<{ id: string; label: string; icon: ReactNode; onClick: () => void; active?: boolean; needsImage?: boolean }> = [
+  const tools: Array<{ id: string; label: string; icon: ReactNode; onClick: () => void; active?: boolean; needsImage?: boolean; locked?: boolean }> = [
     { id: 'upload', label: 'Importer', icon: <AddPhotoAlternateIcon fontSize="small" />, onClick: openPhotos },
     { id: 'reperes', label: 'Repères profondeur', icon: <LinearScaleIcon fontSize="small" />, onClick: () => setPanel(panel === 'reperes' && mobile ? null : 'reperes'), active: panel === 'reperes', needsImage: true },
     { id: 'echelle', label: 'Échelle clé', icon: <StraightenIcon fontSize="small" />, onClick: () => setPanel(panel === 'echelle' && mobile ? null : 'echelle'), active: panel === 'echelle', needsImage: true },
     { id: 'rapport', label: 'Rapport des scans', icon: <AssessmentIcon fontSize="small" />, onClick: () => setDepthsOpen(true) },
+    {
+      id: 'ajout',
+      label: 'Ajouter repère',
+      icon: <AddCircleOutlineIcon fontSize="small" />,
+      onClick: () => {
+        setAnnotationStart(null);
+        setMode(mode === 'annotate' ? 'pan' : 'annotate');
+        setInfo(mode === 'annotate' ? 'Ajout de repères terminé.' : 'Cliquez sur le fond d’un creux pour y poser un repère (Échap pour terminer).');
+      },
+      active: mode === 'annotate',
+      needsImage: true,
+      locked: true,
+    },
+    {
+      id: 'retrait',
+      label: 'Retirer repère',
+      icon: <RemoveCircleOutlineIcon fontSize="small" />,
+      onClick: () => {
+        setAnnotationStart(null);
+        setMode(mode === 'remove' ? 'pan' : 'remove');
+        setInfo(mode === 'remove' ? 'Retrait de repères terminé.' : 'Cliquez sur le repère de creux à retirer (Échap pour terminer).');
+      },
+      active: mode === 'remove',
+      needsImage: true,
+      locked: true,
+    },
+    { id: 'double', label: 'Double profil', icon: <SwapVertIcon fontSize="small" />, onClick: basculerDouble, active: double, needsImage: true, locked: true },
+    { id: 'valider', label: fixe ? 'Validé' : 'Valider', icon: fixe ? <LockIcon fontSize="small" /> : <TaskAltIcon fontSize="small" />, onClick: valider, active: fixe, needsImage: true },
   ];
-  const toolDisabled = (t: (typeof tools)[number]) => busy || (!!t.needsImage && !(image && keyKind));
+  // Placement validé : ajout, retrait de repères et double profil verrouillés jusqu'à « Validé » (déverrouiller).
+  const toolDisabled = (t: (typeof tools)[number]) => busy || (!!t.needsImage && !(image && keyKind)) || (!!t.locked && fixe);
 
   const measure = (part: 'reperes' | 'echelle') => (
     <MeasureTable
@@ -1116,7 +1291,7 @@ export default function App() {
       estimate={estimation}
       measured={refMesures()}
       onRealDim={setRealDim}
-      bords={dense?.bords}
+      bords={double ? ['Bord à dent 1', 'Bord à dent 2'] : ['Côté dent', 'Côté plat']}
     />
   );
   const panelBody =
@@ -1196,7 +1371,8 @@ export default function App() {
             depths={markerDepths}
             guides={viewGuides}
             onImageClick={onImageClick}
-            onEdit={image ? onToolEdit : undefined}
+            onEdit={image && !fixe ? onToolEdit : undefined}
+            annotationColors={annotationColors}
             compact={mobile}
           />
           {keyKind && <KeyKindBadge info={keyKind} double={double ? (dense?.creux.length ?? 0) : null} />}
@@ -1244,7 +1420,7 @@ export default function App() {
 
       {mobile && (
         <>
-          <nav className="grid grid-cols-5 gap-1 border-t border-slate-200 bg-white px-1.5 pb-[calc(env(safe-area-inset-bottom)+6px)] pt-1.5">
+          <nav className="grid grid-cols-4 gap-1 border-t border-slate-200 bg-white px-1.5 pb-[calc(env(safe-area-inset-bottom)+6px)] pt-1.5">
             {tools.map((t) => (
               <button
                 key={t.id}
