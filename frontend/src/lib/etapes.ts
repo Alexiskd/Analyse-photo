@@ -8,7 +8,7 @@ export type EtapeEtat = 'attente' | 'encours' | 'ok' | 'erreur' | 'saute';
 export const ETAPES: Array<{ id: EtapeId; label: string; outil: string }> = [
   { id: 'preparation', label: 'Préparation de la photo', outil: 'orientation, taille et qualité (navigateur)' },
   { id: 'envoi', label: 'Envoi au serveur', outil: 'photo enregistrée dans cleservia' },
-  { id: 'detourage', label: 'Détourage de la clé', outil: 'fond uni, gomme, contours, ombre' },
+  { id: 'detourage', label: 'Repérage de la clé', outil: 'écart au fond, seuil d’Otsu' },
   { id: 'orientation', label: 'Orientation', outil: 'tête à gauche, dents en haut' },
   { id: 'butee', label: 'Cran de butée et pointe', outil: 'épaulement, bout de la lame' },
   { id: 'axe', label: 'Axe X', outil: 'dos de la lame, bas de la tête' },

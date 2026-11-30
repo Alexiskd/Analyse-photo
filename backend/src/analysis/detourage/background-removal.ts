@@ -1,14 +1,14 @@
 /**
- * Suppression de l'arrière-plan par le moteur de base, local et sans API : la gomme de fond (bg-eraser.ts).
- * Modèle couleur du fond par tuiles, teinte, reflets et texture du métal ; l'ombre portée (inclinaison de la caméra)
- * gardée collée à la clé est ensuite retirée par shadow-cut.ts (poids fixes).
- * Le masque obtenu (taille de travail, 1 200 px) est agrandi à la taille de la photo.
+ * Repérage de la clé (plus de détourage) : masque de la clé par écart au fond et seuil d'Otsu (reperage.ts), à la
+ * taille de travail (1 200 px), agrandi à la taille de la photo. Sert au placement, au profil dense et aux mesures ;
+ * la photo est affichée telle quelle.
  */
 import sharp from 'sharp';
 import { ShadowOptions, ShadowReport } from './shadow-cut';
 import { EdgeCompleteReport } from './edge-complete';
 import { FloodReport } from './border-flood';
-import { detourerLocal } from './pipeline';
+import { upscaleMask } from './pipeline';
+import { reperageCle } from './reperage';
 
 export interface BackgroundResult {
   alpha: Uint8Array;
@@ -31,22 +31,33 @@ export async function removeBackground(rgb: Uint8Array, width: number, height: n
 }
 
 /** Détourage + rapport du retrait d'ombre (paramètres et rendu de la photo). */
-export async function removeBackgroundDetailed(rgb: Uint8Array, width: number, height: number, opts?: ShadowOptions): Promise<BackgroundResult> {
-  // Calcul lourd (~0,5 s) laissé après l'envoi de la réponse : la photo s'affiche d'abord.
+export async function removeBackgroundDetailed(rgb: Uint8Array, width: number, height: number, _opts?: ShadowOptions): Promise<BackgroundResult> {
+  // Laissé après l'envoi de la réponse : la photo s'affiche d'abord.
   await new Promise((r) => setImmediate(r));
-  // Même détourage que dans le navigateur (pipeline.ts, TypeScript pur) ; sharp ne sert qu'à la vignette.
-  const d = detourerLocal(rgb, width, height, opts);
-  const { mask, width: ww, height: wh } = d.work;
-  const small = Buffer.alloc(mask.length);
-  for (let i = 0; i < mask.length; i++) small[i] = mask[i] ? 255 : 0;
-  const thumbScale = Math.min(1, 240 / Math.max(ww, wh));
-  const thumbnail = await sharp(small, { raw: { width: ww, height: wh, channels: 1 } })
-    .resize(Math.max(1, Math.round(ww * thumbScale)), Math.max(1, Math.round(wh * thumbScale)))
+  // Plus de détourage : la clé est seulement repérée (écart au fond + seuil d'Otsu, reperage.ts), en quelques ms.
+  const r = reperageCle(rgb, width, height);
+  const small = new Uint8Array(r.mask.length);
+  for (let i = 0; i < small.length; i++) small[i] = r.mask[i] ? 255 : 0;
+  const alpha = r.scale < 1 ? upscaleMask(small, r.width, r.height, width, height) : small;
+  let fg = 0;
+  for (let i = 0; i < alpha.length; i += 16) if (alpha[i] >= 128) fg++;
+  if (fg === 0) throw new Error('Aucune clé repérée sur la photo.');
+  const thumbScale = Math.min(1, 240 / Math.max(r.width, r.height));
+  const thumbnail = await sharp(Buffer.from(small), { raw: { width: r.width, height: r.height, channels: 1 } })
+    .resize(Math.max(1, Math.round(r.width * thumbScale)), Math.max(1, Math.round(r.height * thumbScale)))
     .png()
     .toBuffer()
     .then((b) => `data:image/png;base64,${b.toString('base64')}`)
     .catch(() => '');
-  return { alpha: d.alpha, shadow: d.shadow, complement: d.complement, flood: d.flood, thumbnail, work: d.work, ms: d.ms };
+  return {
+    alpha,
+    work: { mask: r.mask, width: r.width, height: r.height, scale: r.scale },
+    ms: { reperage: r.ms, total: r.ms },
+    shadow: { sides: [], removedPx: 0, features: [], columns: 0 } as unknown as ShadowReport,
+    complement: { addedPx: 0, applied: false, reason: 'repérage sans détourage' },
+    flood: { applicable: false },
+    thumbnail,
+  };
 }
 
 /** Rotation de 90° d'un masque d'un canal (même convention que ImageStoreService.rotate). */
