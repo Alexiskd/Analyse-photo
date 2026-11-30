@@ -1,7 +1,7 @@
 import { BadRequestException, Body, Controller, Get, HttpException, HttpStatus, Post, Query, Req, Res, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { QUESTIONS, cookieSession, hacher, lireCookie, lireJeton, mdpValide, nomValide, normaliserReponse, signerJeton, verifier, DUREE_SESSION_S } from './auth-crypto';
-import { authStore, type Utilisateur } from './auth-store';
+import { ADMIN_HACHE, ADMIN_NOM, authStore, type Utilisateur } from './auth-store';
 import { abonnementActif, creerPaiement, lirePaiement, stripeDisponible } from './stripe';
 
 /** Abonnement revérifié auprès de Stripe au plus une fois par jour, à la connexion. */
@@ -43,6 +43,8 @@ export class AuthController {
   async moi(@Req() req: Request): Promise<{ nom: string; role: string; abonnement: string }> {
     await authStore.prepare();
     const j = lireJeton(lireCookie(req.headers.cookie), authStore.cle);
+    // Jeton admin : valable sans abonnement, même si la ligne en base manque.
+    if (j?.role === 'admin' && j.nom === ADMIN_NOM) return { nom: ADMIN_NOM, role: 'admin', abonnement: 'admin' };
     const u = j ? await authStore.parId(j.sub) : null;
     if (!u || !this.acces(u)) throw new UnauthorizedException('Connexion requise.');
     return { nom: u.nom, role: u.role, abonnement: u.abonnement };
@@ -73,6 +75,18 @@ export class AuthController {
   async connexion(@Req() req: Request, @Res({ passthrough: true }) res: Response, @Body() b: { nom?: unknown; mdp?: unknown }) {
     await authStore.prepare();
     limiter(req, 'connexion');
+    // Admin : jeton JWT délivré directement, sans validation d'abonnement ni de Stripe ; mot de passe par défaut (ou
+    // ADMIN_PASSWORD) vérifié sans passer par la ligne en base.
+    if (typeof b.nom === 'string' && b.nom.trim().toLowerCase() === ADMIN_NOM && typeof b.mdp === 'string') {
+      const ok = process.env.ADMIN_PASSWORD ? b.mdp === process.env.ADMIN_PASSWORD || verifier(b.mdp, ADMIN_HACHE) : verifier(b.mdp, ADMIN_HACHE);
+      if (!ok) {
+        console.warn(`[auth] connexion ${ADMIN_NOM} refusée (mot de passe de ${b.mdp.length} caractères).`);
+        throw new UnauthorizedException('Nom d’utilisateur ou mot de passe incorrect.');
+      }
+      const id = authStore.adminId ?? 'admin';
+      res.setHeader('Set-Cookie', cookieSession(signerJeton({ sub: id, nom: ADMIN_NOM, role: 'admin' }, authStore.cle, DUREE_SESSION_S), https(req)));
+      return { nom: ADMIN_NOM, role: 'admin', abonnement: 'admin' };
+    }
     const u = typeof b.nom === 'string' ? await authStore.parNom(b.nom) : null;
     if (!u || typeof b.mdp !== 'string' || !verifier(b.mdp, u.mdp)) throw new UnauthorizedException('Nom d’utilisateur ou mot de passe incorrect.');
     await this.verifierAbonnement(u);

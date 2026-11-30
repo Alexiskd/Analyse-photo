@@ -41,7 +41,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS utilisateurs_nom ON utilisateurs (lower(nom));
 CREATE TABLE IF NOT EXISTS auth_config (cle text PRIMARY KEY, valeur text NOT NULL);`;
 
 export const ADMIN_NOM = 'admin123';
-const ADMIN_HACHE =
+export const ADMIN_HACHE =
   'scrypt$16384$8$1$fa5f5d880be19f76b4fcef3da5b5c470$311ccea65ae16fbd318f463eb3471c8b6576db45b89c098acb0532e180914d6f2f5a444ccad198b11e0003bd62ccf03bc6538738fa600dddb8418b39a132e651';
 
 const ligne = (r: Record<string, unknown>): Utilisateur => ({
@@ -62,6 +62,8 @@ class AuthStore {
   private suivant = 1;
   private pret: Promise<void> | null = null;
   cle: Buffer = randomBytes(32);
+  /** Identifiant du compte admin123 en base (null s'il n'a pas pu être créé). */
+  adminId: string | null = null;
 
   prepare(): Promise<void> {
     if (!this.pret) this.pret = this.charger();
@@ -79,11 +81,17 @@ class AuthStore {
       const { rows } = await this.pg.query(`SELECT valeur FROM auth_config WHERE cle = 'session'`);
       this.cle = Buffer.from(String(rows[0].valeur), 'hex');
     }
-    // Compte administrateur par défaut, sans abonnement.
+    // Compte administrateur par défaut, sans abonnement : recréé ou remis en état à chaque démarrage (rôle, accès,
+    // mot de passe par défaut ou ADMIN_PASSWORD).
     const mdp = process.env.ADMIN_PASSWORD ? hacher(process.env.ADMIN_PASSWORD) : ADMIN_HACHE;
     const admin = await this.parNom(ADMIN_NOM);
     if (!admin) await this.creer({ nom: ADMIN_NOM, mdp, role: 'admin', abonnement: 'admin', questions: [] });
-    else if (process.env.ADMIN_PASSWORD) await this.modifier(admin.id, { mdp });
+    else {
+      await this.modifier(admin.id, { mdp, abonnement: 'admin' });
+      if (this.pg) await this.pg.query(`UPDATE utilisateurs SET role = 'admin' WHERE id = $1`, [admin.id]);
+    }
+    this.adminId = (await this.parNom(ADMIN_NOM))?.id ?? null;
+    console.log(`[auth] compte ${ADMIN_NOM} prêt (mot de passe ${process.env.ADMIN_PASSWORD ? 'ADMIN_PASSWORD' : 'par défaut'}, sans abonnement).`);
   }
 
   async parNom(nom: string): Promise<Utilisateur | null> {
