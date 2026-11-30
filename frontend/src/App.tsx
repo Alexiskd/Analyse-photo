@@ -15,6 +15,7 @@ import RemoveCircleOutlineIcon from '@mui/icons-material/RemoveCircleOutline';
 import SwapVertIcon from '@mui/icons-material/SwapVert';
 import TaskAltIcon from '@mui/icons-material/TaskAlt';
 import LockIcon from '@mui/icons-material/Lock';
+import HighQualityIcon from '@mui/icons-material/HighQuality';
 import * as api from './lib/api';
 import { alignFrameToDisplay, alongY, teethAndFlatGuides, buteeHeightPx, buteeMarker, dist, fitPlaced, originAt, parallelToY, placeOf, toHeadBottom, yDir } from './lib/geometry';
 import { type PreparedPhoto, preparePhoto } from './lib/photo';
@@ -47,6 +48,7 @@ import {
   type Calibration,
   type Creux,
   type DenseProfile,
+  type Dent,
   type KeyFrame,
   type LoadedImage,
   type Mode,
@@ -462,6 +464,68 @@ export default function App() {
   const markerDepths = useMemo(() => depthsOf(true), [axes, dense, gluedAnnotations, editedGuides, flatEdited]); // eslint-disable-line react-hooks/exhaustive-deps
   // Écart mesuré fond du creux → bas plat (bord opposé en double profil), sans correction : panneau Repères profondeur.
   const ecartDepths = useMemo(() => depthsOf(false), [axes, dense, gluedAnnotations, editedGuides, flatEdited]); // eslint-disable-line react-hooks/exhaustive-deps
+  /**
+   * Creux (points rouges) et dents (losanges bleu clair) affichés : recalculés à partir des repères de creux. Un repère
+   * ajouté donne un creux, un repère retiré enlève le sien ; les sommets de dents du bord du haut sont recherchés entre
+   * deux creux successifs (hors cran et pointe). Le profil du serveur reste la source des traits.
+   */
+  const shownDense = useMemo((): DenseProfile | null => {
+    if (!dense || !axes || !editedGuides || editedGuides.length < 2) return dense;
+    const f = axes.frame;
+    const n = yDir(f);
+    const lu = Math.hypot(f.u[0], f.u[1]) || 1;
+    const u: Point = [f.u[0] / lu, f.u[1] / lu];
+    const o = f.origin;
+    const y = (p: Point) => (p[0] - o[0]) * n[0] + (p[1] - o[1]) * n[1];
+    const xu = (p: Point) => (p[0] - o[0]) * u[0] + (p[1] - o[1]) * u[1];
+    const yHaut = y(editedGuides[0].seg[0]), yBas = y(editedGuides[1].seg[0]);
+    const mmY = axes.unit === 'px' ? null : (axes.mmPerPxY ?? axes.mmPerPx);
+    const mmX = axes.unit === 'px' ? null : axes.mmPerPx;
+    const creux: Creux[] = gluedAnnotations.map((a, i) => {
+      const bas = markerProfils?.[i] === 'bas';
+      const cible = bas ? yHaut : yBas;
+      const fi = Math.abs(y(a[0]) - cible) >= Math.abs(y(a[1]) - cible) ? 0 : 1;
+      const fond = a[fi];
+      const src = creuxEnd(annotations[i] ?? a)?.c;
+      const depthPx = Math.abs(y(fond) - cible);
+      const x = xu(fond);
+      return {
+        ...(src ?? ({ xStartPx: x, xEndPx: x, widthPx: 0, areaPx2: 0, widthMm: null } as unknown as Creux)),
+        index: i + 1,
+        profil: bas ? 'bas' : 'haut',
+        bottom: fond,
+        xBottomPx: x,
+        depthPx,
+        depthMm: ecartDepths?.[i] ?? (mmY ? depthPx * mmY : null),
+        xMm: mmX ? x * mmX : null,
+      };
+    });
+    // Dents du bord du haut : point le plus haut du profil entre deux creux successifs.
+    const lines = dense.lines;
+    const L = lines.length ? lines[lines.length - 1].x : 0;
+    const xs = creux.filter((c) => c.profil !== 'bas').map((c) => c.xBottomPx).sort((p, q) => p - q);
+    const bornes = [L * 0.06, ...xs, L * 0.97];
+    const dentsHaut: Dent[] = [];
+    for (let k = 0; k + 1 < bornes.length; k++) {
+      const a = bornes[k], b = bornes[k + 1];
+      if (b - a < 2) continue;
+      let best: (typeof lines)[number] | null = null;
+      for (const l of lines) if (l.x > a && l.x < b && (!best || l.heightPx > best.heightPx)) best = l;
+      if (!best) continue;
+      dentsHaut.push({
+        index: dentsHaut.length + 1,
+        bord: 'haut',
+        xPx: best.x,
+        sommet: best.top,
+        pied: best.base,
+        hauteurPx: best.heightPx,
+        xMm: mmX ? best.x * mmX : null,
+        hauteurMm: mmY ? best.heightPx * mmY : null,
+      });
+    }
+    const dents = [...dentsHaut, ...(dense.dents ?? []).filter((t) => t.bord === 'bas')];
+    return { ...dense, creux, dents };
+  }, [dense, axes, editedGuides, gluedAnnotations, markerProfils, creuxEnd, annotations, ecartDepths]);
   const markerDepthsRef = useRef<Array<number | null> | null>(null);
   markerDepthsRef.current = markerDepths;
   /**
@@ -1186,6 +1250,31 @@ export default function App() {
   };
 
 
+  /**
+   * Upscale de la photo (×2, 6 000 px au plus) : Lanczos + netteté côté serveur, masque de détourage repris à la nouvelle
+   * résolution ; placement, profil, creux et dents recalculés sur la photo agrandie.
+   */
+  const upscale = () =>
+    withBusy(async () => {
+      if (!image) return;
+      try {
+        const info = await api.resizeImage(image.id, 2);
+        const k = info.width / image.width;
+        const pl = image.place;
+        const img: LoadedImage = { ...image, ...info, place: pl ? { ...pl, center: [pl.center[0] * k, pl.center[1] * k] } : pl };
+        setImage(img);
+        setAnnotations([]);
+        setMarkerMm([]);
+        setSelected(new Set());
+        setAxes(null);
+        fit(img);
+        setInfo(`Photo agrandie ×${(Math.round(k * 100) / 100).toLocaleString('fr-FR')} (${info.width} × ${info.height} px), détourage repris en pleine résolution.`);
+        await autoPlaceEnds(img);
+      } catch (e) {
+        setInfo(errorText(e));
+      }
+    });
+
   const autoPlaceEnds = async (img: LoadedImage | null = image) => {
     if (!img) return;
     // Outil 6 : axe X déjà calculé par le serveur avec le placement (dos de la lame, bas de la tête) : posé tel quel.
@@ -1309,6 +1398,7 @@ export default function App() {
     { id: 'upload', label: 'Importer', icon: <AddPhotoAlternateIcon fontSize="small" />, onClick: openPhotos },
     { id: 'reperes', label: 'Repères profondeur', icon: <LinearScaleIcon fontSize="small" />, onClick: () => setPanel(panel === 'reperes' && mobile ? null : 'reperes'), active: panel === 'reperes', needsImage: true },
     { id: 'echelle', label: 'Échelle clé', icon: <StraightenIcon fontSize="small" />, onClick: () => setPanel(panel === 'echelle' && mobile ? null : 'echelle'), active: panel === 'echelle', needsImage: true },
+    { id: 'upscale', label: 'Upscale ×2', icon: <HighQualityIcon fontSize="small" />, onClick: () => void upscale(), needsImage: true, locked: true },
     { id: 'rapport', label: 'Rapport des scans', icon: <AssessmentIcon fontSize="small" />, onClick: () => setDepthsOpen(true) },
     {
       id: 'ajout',
@@ -1440,7 +1530,7 @@ export default function App() {
             factorX={factor.x}
             aiAxis={axes?.frame.u ?? null}
             bitting={SHOW_PROFILE && !(showDense && dense) ? bitting : null}
-            dense={showDense ? dense : null}
+            dense={showDense ? shownDense : null}
             depths={markerDepths}
             guides={viewGuides}
             onImageClick={onImageClick}

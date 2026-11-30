@@ -28,6 +28,7 @@ import { references } from './references/reference-store';
 import { refKey } from './references/reference-model';
 import { GlobalStats } from './analysis.logic';
 import { ImageInfo, Point } from './analysis.types';
+import { refineEdgesFullRes } from './detourage/edge-fullres';
 
 // Mémoire limitée (offre Render gratuite : 512 Mo) : pas de cache libvips, un seul thread.
 sharp.cache(false);
@@ -995,15 +996,26 @@ export class ImageStoreService {
   async resize(id: string, factor: number): Promise<ImageInfo> {
     if (!Number.isFinite(factor) || factor < 0.25 || factor > 4) throw new BadRequestException('Facteur invalide (0,25 à 4).');
     const image = this.get(id);
-    const width = Math.max(1, Math.round(image.width * factor));
-    const height = Math.max(1, Math.round(image.height * factor));
-    const raw = (data: Uint8Array, channels: 1 | 3) =>
-      sharp(Buffer.from(data.buffer, data.byteOffset, data.length), { raw: { width: image.width, height: image.height, channels } })
-        .resize(width, height, { fit: 'fill', kernel: factor < 1 ? 'lanczos3' : 'cubic' })
-        .raw()
-        .toBuffer();
+    await this.ready(id);
+    // Upscale borné : 6 000 px au plus sur le grand côté (mémoire du serveur).
+    const k = factor > 1 ? Math.min(factor, 6000 / Math.max(image.width, image.height)) : factor;
+    if (k <= 1.001 && factor > 1) throw new BadRequestException('Photo déjà à la taille maximale (6 000 px).');
+    const width = Math.max(1, Math.round(image.width * k));
+    const height = Math.max(1, Math.round(image.height * k));
+    const up = k > 1;
+    const raw = (data: Uint8Array, channels: 1 | 3) => {
+      let p = sharp(Buffer.from(data.buffer, data.byteOffset, data.length), { raw: { width: image.width, height: image.height, channels } }).resize(width, height, {
+        fit: 'fill',
+        // Agrandissement : Lanczos 3 puis netteté légère sur la photo (bords des dents plus francs).
+        kernel: 'lanczos3',
+      });
+      if (up && channels === 3) p = p.sharpen({ sigma: 0.8 * k, m1: 0.5, m2: 1.5 });
+      return p.raw().toBuffer();
+    };
     const rgb = await raw(image.rgb, 3);
     const alpha = image.alpha ? await raw(image.alpha, 1) : undefined;
+    // Masque agrandi : bord repris à la nouvelle résolution (détourage précis).
+    if (up && alpha) refineEdgesFullRes(new Uint8Array(alpha.buffer, alpha.byteOffset, alpha.length), new Uint8Array(rgb.buffer, rgb.byteOffset, rgb.length), width, height, 1 / k);
     Object.assign(image, {
       rgb: new Uint8Array(rgb.buffer, rgb.byteOffset, rgb.length),
       alpha: alpha ? new Uint8Array(alpha.buffer, alpha.byteOffset, alpha.length) : undefined,
