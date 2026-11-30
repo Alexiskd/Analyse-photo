@@ -66,6 +66,18 @@ const errorText = (e: unknown) => {
   return `${x.titre} — ${x.action}`;
 };
 
+/**
+ * Repères de creux toujours numérotés de la butée vers la pointe : triés par leur position le long de l'axe X
+ * (projection du milieu de chaque repère, origine au cran de butée). Sans axes : de gauche à droite.
+ */
+function ordonnerReperes(list: Annotation[], frame: KeyFrame | null | undefined): Annotation[] {
+  const lu = frame ? Math.hypot(frame.u[0], frame.u[1]) || 1 : 1;
+  const u: Point = frame ? [frame.u[0] / lu, frame.u[1] / lu] : [1, 0];
+  const o: Point = frame ? frame.origin : [0, 0];
+  const x = (a: Annotation) => ((a[0][0] + a[1][0]) / 2 - o[0]) * u[0] + ((a[0][1] + a[1][1]) / 2 - o[1]) * u[1];
+  return list.map((a) => ({ a, x: x(a) })).sort((p, q) => p.x - q.x).map((e) => e.a);
+}
+
 /** Corrections faites à la main sur une photo, cumulées puis envoyées à cleservia (affinage de chaque outil). */
 interface Corrections {
   imageId: string;
@@ -340,7 +352,7 @@ export default function App() {
     // Placement validé : les repères fixés ne sont plus remplacés.
     if (fixeRef.current) return;
     // Anciens repères automatiques remplacés (en tête), repères manuels gardés.
-    setAnnotations((prev) => [...next, ...prev.filter((a) => !isAuto(a))]);
+    setAnnotations((prev) => ordonnerReperes([...next, ...prev.filter((a) => !isAuto(a))], axes?.frame));
     setMarkerMm([]);
     if (next.length) setInfo(`${next.length} repère${next.length > 1 ? 's' : ''} de creux tracé${next.length > 1 ? 's' : ''} automatiquement (un par creux, du bas de la clé au fond du creux).`);
   }, [dense, autoCreux]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -926,9 +938,9 @@ export default function App() {
           autoTops.current.delete(key(old[1]));
           autoTops.current.add(key(e.seg[1]));
         }
-        return prev.map((a, i) => (i === e.index ? e.seg : a));
+        return ordonnerReperes(prev.map((a, i) => (i === e.index ? e.seg : a)), axes?.frame);
       });
-      setInfo(`Repère n°${e.index + 1} replacé à la main.`);
+      setInfo('Repère replacé à la main ; numéros remis dans l’ordre, de la butée à la pointe.');
       return;
     }
     if (!axes) return;
@@ -1280,8 +1292,9 @@ export default function App() {
           // Mise à jour fonctionnelle : plusieurs clics rapides ne s'écrasent pas.
           noteCorrection((c) => c.ajoutes++);
           setAnnotations((prev) => {
-            setInfo(`Repère n°${prev.length + 1} accroché au contour (${dist(segment[0], segment[1]).toFixed(1)} px). Cliquez sur une autre entaille, ou Échap pour terminer.`);
-            return [...prev, segment];
+            const next = ordonnerReperes([...prev, segment], axes?.frame);
+            setInfo(`Repère n°${next.indexOf(segment) + 1} accroché au contour (${dist(segment[0], segment[1]).toFixed(1)} px), repères renumérotés de la butée à la pointe. Cliquez sur une autre entaille, ou Échap pour terminer.`);
+            return next;
           });
         } catch (e) {
           setInfo(errorText(e));
@@ -1295,12 +1308,13 @@ export default function App() {
         setInfo('Premier point jaune placé. Cliquez sur le second point du repère.');
       } else {
         // Repère toujours parallèle à l'axe Y : le second point est projeté sur l'axe passant par le premier.
-        const next: Annotation[] = [...annotations, alongY(annotationStart, pt, yDir(axes?.frame))];
+        const ajout = alongY(annotationStart, pt, yDir(axes?.frame));
+        const next: Annotation[] = ordonnerReperes([...annotations, ajout], axes?.frame);
         setAnnotations(next);
         noteCorrection((c) => c.ajoutes++);
         setAnnotationStart(null);
         setMode('pan');
-        setInfo(`Repère n°${next.length} ajouté. Les repères sont des annotations visuelles sans dimension de taillage.`);
+        setInfo(`Repère n°${next.indexOf(ajout) + 1} ajouté (numéros de la butée à la pointe). Les repères sont des annotations visuelles sans dimension de taillage.`);
       }
       return;
     }
