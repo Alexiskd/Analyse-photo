@@ -284,6 +284,8 @@ export interface ScanDepths {
   nbProfils?: 1 | 2 | null;
   creux?: number | null;
   profondeursMm: Array<number | null>;
+  /** Fabricant et référence saisis dans l'échelle de la clé (null si non saisis). */
+  fabRef?: { cle: string; fabricant: string; reference: string; scans: number } | null;
   /** Données corrigées par le formulaire rempli (null si aucun questionnaire) : valeurs corrigées et liste des corrections. */
   corrige?: {
     cleType: string | null;
@@ -339,22 +341,6 @@ export interface Reentrainement {
 /** Réadapte maintenant le modèle sur tous les scans corrigés (peut prendre quelques secondes). */
 export const reentrainer = () => request<{ reentrainement: Reentrainement | null }>('/api/learning/reentrainer', { method: 'POST' });
 
-/** Marque et référence gravées sur la clé (OCR local comparé au petit JSON des marques et références). */
-export interface Marquage {
-  marque: { nom: string; type: 'serrure' | 'ebauche'; lu: string; score: number } | null;
-  fabricant: string | null;
-  reference: { texte: string; lu: string; score: number; source: 'equivalence' | 'catalogue' | 'motif' | 'code' } | null;
-  serrure: string | null;
-  equivalents: Record<string, string[]> | null;
-  lus: string[];
-  confiance: number;
-  message: string;
-  /** Code ébauche : empreinte de la silhouette de la clé, stable quand le point de vue change (ex. « EB-7C4A2-91 »). */
-  code?: string | null;
-  /** Ébauche reconnue par sa forme (code ébauche) dans les références de cleservia, quand aucune référence n'est lue. */
-  parCode?: { reference: string; marque: string | null; score: number } | null;
-}
-
 /** Échelle estimée d'une clé sans échelle saisie (pondération des échelles déjà saisies + perceptrons). */
 export interface EchelleEstimee {
   mmPerPx: number;
@@ -383,7 +369,6 @@ export const echelleEstimee = (m: EchelleMesures) => {
 /** Échelle saisie par l'utilisateur sur un axe : enregistrée et apprise ; rend la nouvelle estimation. */
 export const echelleSaisie = (img: ImageInfo, axe: 'x' | 'y', mm: number, m: EchelleMesures) =>
   request<{ appris: boolean; effets: string[]; estimation: EchelleEstimee | null }>(`/api/learning/${img.id}/echelle`, json({ axe, mm, ...m }));
-export const marquage = (img: ImageInfo) => request<Marquage>(`/api/images/${img.id}/marquage?v=${img.version}`);
 
 /** Derniers scans enregistrés (plus récents d'abord). */
 export const recentScans = (limit = 20) => request<ScanRecord[]>(`/api/learning/photos?limit=${limit}`);
@@ -449,3 +434,17 @@ export const catalogToken = () => request<{ token: string; expiresIn: number }>(
 /** Cotes publiques d'une ébauche (contributions de l'extension comprises). */
 export const catalogLookup = (reference: string) =>
   request<NonNullable<IdentifyResult['catalog']>>(`/api/catalog/${encodeURIComponent(reference)}`);
+
+/** Fabricant et référence saisis par l'utilisateur (table fabricant_references de cleservia). */
+export interface FabRef {
+  cle: string;
+  fabricant: string;
+  reference: string;
+  /** Nombre de scans associés à cette référence. */
+  scans: number;
+}
+/** Référence saisie pour un scan (null si aucune). */
+export const fabRefDuScan = (imageId: string) => request<{ reference: FabRef | null }>(`/api/fab-references/scan/${imageId}`);
+/** Rattache le scan au fabricant et à la référence saisis ; la référence existante est retrouvée malgré la façon de l'écrire. */
+export const associerFabRef = (imageId: string, fabricant: string, reference: string) =>
+  request<FabRef & { maniere: 'exacte' | 'sans-fabricant' | 'faute-de-frappe' | 'nouvelle'; scansIds: string[] }>(`/api/fab-references/scan/${imageId}`, json({ fabricant, reference }));

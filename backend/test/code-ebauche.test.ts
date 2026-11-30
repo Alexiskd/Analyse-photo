@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { segment } from '../src/analysis/mesure/segmentation';
 import { CODE_BLOCS, codeEbauche, distanceCode, ressemblanceCode } from '../src/analysis/references/code-ebauche';
 import { criteriaDistances, rankReferences, type RefInfo, type RefQuery, type RefSample } from '../src/analysis/references/reference-model';
-import { completerParCode, reconnaitreMarquage } from '../src/analysis/identification/marquage';
 
 type Tete = 'ronde' | 'carree' | 'ovale' | 'trefle';
 interface Vue {
@@ -118,21 +117,4 @@ test('références : le code ébauche est un critère de reconnaissance (absent 
   assert.equal(rang[0].reference, 'RONDE');
   assert.ok(rang[0].score >= 65, `score ${rang[0].score}`);
   assert.ok(rang[1].score < 40, `score de l’autre ${rang[1].score}`);
-});
-
-test('marquage : sans référence lisible, l’ébauche reconnue par son code complète le résultat ; une référence lue est gardée', () => {
-  const rien = { ...reconnaitreMarquage([]), code: 'EB-BF855-5C' };
-  const r = completerParCode(rien, { libelle: 'UL050', marque: 'Silca', score: 82 });
-  assert.equal(r.reference?.texte, 'UL050');
-  assert.equal(r.reference?.source, 'code');
-  assert.equal(r.marque?.nom, 'SILCA');
-  assert.equal(r.marque?.type, 'ebauche');
-  assert.equal(r.parCode?.score, 82);
-  assert.match(r.message, /reconnue par sa forme \(code EB-BF855-5C\) — SILCA · UL050, ressemblance 82 %/);
-  // Marque lue sur la clé gardée, marque inconnue de la liste acceptée telle quelle.
-  const abus = completerParCode({ ...reconnaitreMarquage([{ text: 'ABUS', confidence: 90 }]), code: null }, { libelle: 'Profil 12', marque: 'Maison Dupont', score: 75 });
-  assert.equal(abus.marque?.nom, 'ABUS');
-  assert.equal(completerParCode(rien, { libelle: 'X1', marque: 'Maison Dupont', score: 75 }).marque?.nom, 'MAISON DUPONT');
-  const lu = reconnaitreMarquage([{ text: 'SILCA', confidence: 90 }, { text: 'UL050', confidence: 90 }]);
-  assert.equal(completerParCode(lu, { libelle: 'AUTRE', marque: null, score: 99 }), lu);
 });

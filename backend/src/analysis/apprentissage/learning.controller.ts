@@ -2,6 +2,7 @@ import { BadRequestException, Body, Controller, Get, Header, NotFoundException, 
 import { imageMime, learning, Placement, ScanForm, Verdict } from './learning-store';
 import { perceptrons } from './perceptrons';
 import type { EchelleQuery } from '../mesure/echelle-estimee';
+import { fabRefs } from '../references/fab-ref-store';
 
 const ECARTS = ['petit', 'moyen', 'grand'] as const;
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
@@ -141,13 +142,19 @@ export class LearningController {
    */
   @Get('profondeurs')
   async depths(@Query('limit') limit?: string, @Query('format') format?: string) {
-    const rows = await learning.depths(Number(limit) || 500);
+    // Fabricant et référence saisis par l'utilisateur (table fabricant_references) : ils font foi pour la référence.
+    const brut = await learning.depths(Number(limit) || 500);
+    const refs = await fabRefs.desScans(brut.map((r) => r.id)).catch(() => new Map());
+    const rows = brut.map((r) => {
+      const f = refs.get(r.id);
+      return f ? { ...r, reference: f.reference, fabRef: { cle: f.cle, fabricant: f.fabricant, reference: f.reference, scans: f.scans } } : { ...r, fabRef: null };
+    });
     if (format !== 'csv') return rows;
     const max = rows.reduce((m, r) => Math.max(m, r.profondeursMm.length), 0);
     const cell = (v: string | null) => (v === null ? '' : /[;"\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
     const mm = (v: number | null | undefined) => (typeof v === 'number' ? v.toFixed(2).replace('.', ',') : '');
-    const head = ['date', 'reference', 'fichier', 'type', ...Array.from({ length: max }, (_, i) => `creux ${i + 1} (mm)`)].join(';');
-    const lines = rows.map((r) => [r.createdAt, cell(r.reference), cell(r.fichier), cell(r.cleType), ...Array.from({ length: max }, (_, i) => mm(r.profondeursMm[i]))].join(';'));
+    const head = ['date', 'fabricant', 'reference', 'fichier', 'type', ...Array.from({ length: max }, (_, i) => `creux ${i + 1} (mm)`)].join(';');
+    const lines = rows.map((r) => [r.createdAt, cell(r.fabRef?.fabricant || null), cell(r.reference), cell(r.fichier), cell(r.cleType), ...Array.from({ length: max }, (_, i) => mm(r.profondeursMm[i]))].join(';'));
     return new StreamableFile(Buffer.from('\ufeff' + [head, ...lines].join('\r\n'), 'utf8'), {
       type: 'text/csv; charset=utf-8',
       disposition: 'attachment; filename="profondeurs-creux-mm.csv"',

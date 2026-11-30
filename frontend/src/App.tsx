@@ -29,6 +29,7 @@ import { AntiOcrShield } from './components/AntiOcr';
 import { DenseProfileCard } from './components/DenseProfileCard';
 import { KeyKindBadge, type KeyKindInfo, keyKindOf } from './components/KeyKindBadge';
 import { DepthsDialog } from './components/DepthsDialog';
+import { FabRefFields } from './components/FabRefFields';
 import { LoadingSteps } from './components/LoadingSteps';
 import { ErrorPanel } from './components/ErrorPanel';
 import { type ErreurLisible, expliquer } from './lib/erreurs';
@@ -261,28 +262,6 @@ export default function App() {
   // profil dense au cran ; il est donc aligné avec l'axe Y de l'échelle et avec le premier repère du profil.
   // Clé taillée ou ébauche (au moins 2 creux ?) : affichée sur la photo, enregistrée dans cleservia.
   const [keyKind, setKeyKind] = useState<KeyKindInfo | null>(null);
-  // Marque et référence gravées : lues une fois la clé reconnue (OCR côté serveur, gardé par version).
-  const [marquage, setMarquage] = useState<api.Marquage | null>(null);
-  const kindKnown = !!keyKind;
-  useEffect(() => {
-    setMarquage(null);
-    if (!image || !kindKnown) return;
-    let cancelled = false;
-    step('marquage', 'encours');
-    api
-      .marquage(image)
-      .then((m) => {
-        if (cancelled) return;
-        setMarquage(m);
-        const lu = [m.marque?.nom, m.reference?.texte].filter(Boolean).join(' · ');
-        step('marquage', lu || m.code ? 'ok' : 'saute', lu || m.code || 'rien de lisible');
-      })
-      // Le marquage est facultatif : son échec ne bloque rien et n'ouvre pas d'erreur.
-      .catch(() => !cancelled && step('marquage', 'saute', 'lecture impossible'));
-    return () => {
-      cancelled = true;
-    };
-  }, [image?.id, image?.version, kindKnown]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!image || !dense) return setKeyKind(null);
     // Lot 12 : type décidé par le serveur avec le profil (signature + perceptron), affiché sans attendre.
@@ -343,8 +322,6 @@ export default function App() {
       mmPerPx: axes.unit === 'mm' ? axes.mmPerPx : null,
     };
   };
-  // Reconnaissance de l'ébauche dans la base des références (enregistrée par le serveur).
-  const [, setRefSuggest] = useState<{ matches: api.RefMatch[]; recognized: api.RefMatch | null } | null>(null);
   /** Échelle saisie dans les repères (seule saisie autorisée) : libellé affiché avec les profondeurs en mm. */
   const [refScale, setRefScale] = useState<{ imageId: string; libelle: string } | null>(null);
   /**
@@ -436,23 +413,6 @@ export default function App() {
       return Math.round(px * estimation.mmPerPx * 10) / 10;
     });
   }, [axes, dense, annotations, estimation, editedGuides, flatEdited]);
-  // Reconnaissance de l'ébauche dès le premier profil dense de chaque photo : la référence reconnue pose les échelles.
-  const refMatched = useRef(new Set<string>());
-  useEffect(() => {
-    const m = refMesures();
-    if (!image || !m || refMatched.current.has(image.id)) return;
-    refMatched.current.add(image.id);
-    setRefSuggest(null);
-    const id = image.id;
-    api
-      .matchReference(image, m)
-      .then((r) => {
-        if (image?.id !== id) return;
-        setRefSuggest(r);
-        // Tout reste en px par défaut : la référence reconnue est seulement proposée (échelle saisie dans les repères).
-      })
-      .catch(() => undefined);
-  }, [image?.id, !!dense]); // eslint-disable-line react-hooks/exhaustive-deps
   // Profondeur de chaque repère de creux en mm (mêmes valeurs que sur la photo et dans le tableau), dès l'échelle posée.
   useEffect(() => {
     if (!image || !dense || refScale?.imageId !== image.id || dense.stats.unit !== 'mm' || !markerDepths?.length) return;
@@ -1049,7 +1009,7 @@ export default function App() {
     } catch (e) {
       setAxes(await pixelAxes(img));
       step('butee', 'erreur');
-      for (const id of ['profil', 'type', 'marquage'] as const) step(id, 'saute');
+      for (const id of ['profil', 'type'] as const) step(id, 'saute');
       // L'erreur du premier appel (détourage / placement) dit mieux ce qui s'est passé que celle du repli.
       setErreur({ e: expliquer(placementError.current ?? e, placementError.current ? 'Détourage de la clé' : 'Cran de butée et pointe'), retry: () => void withBusy(() => autoPlaceEnds(img)) });
       setInfo('Placement automatique impossible sur cette photo.');
@@ -1128,7 +1088,7 @@ export default function App() {
 
 
   // Interface épurée : import, repères de profondeur, échelle de la clé, rapport des scans en base.
-  // Chargement visible tant qu'un outil travaille (envoi, serveur, profil, marquage).
+  // Chargement visible tant qu'un outil travaille (envoi, serveur, profil).
   const av = avancement(etapes);
   const chargement = busy || av.actif;
   const kindCut = keyKind?.kind === 'taillee';
@@ -1159,31 +1119,10 @@ export default function App() {
       bords={dense?.bords}
     />
   );
-  const marquageLine = marquage && (marquage.marque || marquage.reference || marquage.code) && (
-    <div className="border-b border-slate-200 px-4 py-2.5 text-sm">
-      <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{marquage.parCode ? 'Ébauche reconnue par sa forme' : 'Marquage gravé'}</div>
-      {(marquage.marque || marquage.reference) && <div className="font-bold text-slate-900">{[marquage.marque?.nom, marquage.reference?.texte].filter(Boolean).join(' · ')}</div>}
-      <div className="text-xs text-slate-500">{marquage.message}</div>
-      {marquage.code && (
-        <div className="mt-1 text-xs text-slate-600" title="Empreinte de la silhouette : la même ébauche garde ce code (ou un code voisin) quand la photo est tournée, prise de biais, au verso, ou que la clé est taillée.">
-          Code ébauche : <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono font-semibold text-slate-900">{marquage.code}</span>
-        </div>
-      )}
-      {marquage.equivalents && (
-        <div className="mt-1 flex flex-wrap gap-1">
-          {Object.entries(marquage.equivalents).map(([f, refs]) => (
-            <span key={f} className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-700">
-              {f} {refs.join(' / ')}
-            </span>
-          ))}
-        </div>
-      )}
-    </div>
-  );
   const panelBody =
     panel === 'echelle' ? (
       <>
-        {marquageLine}
+        {image && <FabRefFields imageId={image.id} onInfo={setInfo} />}
         {measure('echelle')}
       </>
     ) : (
@@ -1203,11 +1142,6 @@ export default function App() {
           <h1 className="m-0 truncate text-base font-bold tracking-wide sm:text-lg">Analyse Photo clé plate</h1>
           <p className="m-0 truncate text-[11px] text-sky-100/80">Profondeur des creux à l’échelle réelle</p>
         </div>
-        {marquage && (marquage.marque || marquage.reference) && (
-          <span title={marquage.message} className="hidden shrink-0 rounded-full bg-white/15 px-3 py-1 text-xs font-bold text-white ring-1 ring-white/30 sm:inline">
-            {[marquage.marque?.nom, marquage.reference?.texte].filter(Boolean).join(' · ')}
-          </span>
-        )}
         {keyKind && (
           <span
             className={`shrink-0 rounded-full px-3 py-1 text-xs font-bold shadow ring-1 ${kindCut ? 'bg-emerald-500 text-white ring-emerald-300/60' : 'bg-amber-400 text-amber-950 ring-amber-200/70'}`}
