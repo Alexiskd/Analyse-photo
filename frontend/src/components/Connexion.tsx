@@ -19,8 +19,8 @@ function Champ({ label, children }: { label: string; children: ReactNode }) {
 
 /**
  * Page de connexion, avant tout accès à l'app : connexion, inscription (nom d'utilisateur, mot de passe, trois
- * questions personnelles, puis abonnement de 100 € par mois réglé sur Stripe) et mot de passe oublié (les trois
- * questions). La session est un cookie HttpOnly posé par le serveur.
+ * questions personnelles, puis abonnement de 89,99 € par mois réglé sur Stripe) ; « Mot de passe oublié ? » sous la
+ * connexion ouvre les trois questions personnelles. La session est un cookie HttpOnly posé par le serveur.
  */
 export function Connexion({ onConnecte }: { onConnecte: (m: auth.Moi) => void }) {
   const [onglet, setOnglet] = useState<Onglet>('connexion');
@@ -80,7 +80,7 @@ export function Connexion({ onConnecte }: { onConnecte: (m: auth.Moi) => void })
       return setMessage({ ok: false, texte: 'Choisissez trois questions différentes et répondez à chacune.' });
     void lancer(async () => {
       const { paiement } = await auth.inscription(nom.trim(), mdp, choix);
-      setMessage({ ok: true, texte: 'Compte créé : ouverture du paiement Stripe (100 € par mois)…' });
+      setMessage({ ok: true, texte: 'Compte créé : ouverture du paiement Stripe (89,99 € par mois)…' });
       window.location.href = paiement;
     });
   };
@@ -114,15 +114,19 @@ export function Connexion({ onConnecte }: { onConnecte: (m: auth.Moi) => void })
             <p className="m-0 text-xs text-slate-500">Profondeur des creux à l’échelle réelle</p>
           </div>
         </div>
-        <div className="mb-5 grid grid-cols-3 gap-1 rounded-full bg-slate-100 p-1 text-xs font-semibold">
+        <div className="mb-5 grid grid-cols-2 gap-1 rounded-full bg-slate-100 p-1 text-xs font-semibold">
           {(
             [
               ['connexion', 'Connexion'],
               ['inscription', 'Inscription'],
-              ['oubli', 'Mot de passe'],
             ] as const
           ).map(([o, l]) => (
-            <button key={o} type="button" onClick={() => changer(o)} className={`rounded-full py-1.5 transition ${onglet === o ? 'bg-white text-[#1f3a5f] shadow' : 'text-slate-500 hover:text-slate-800'}`}>
+            <button
+              key={o}
+              type="button"
+              onClick={() => changer(o)}
+              className={`rounded-full py-1.5 transition ${onglet === o || (o === 'connexion' && onglet === 'oubli') ? 'bg-white text-[#1f3a5f] shadow' : 'text-slate-500 hover:text-slate-800'}`}
+            >
               {l}
             </button>
           ))}
@@ -139,6 +143,11 @@ export function Connexion({ onConnecte }: { onConnecte: (m: auth.Moi) => void })
             <button className={bouton} disabled={occupe}>
               Se connecter
             </button>
+            <p className="m-0 text-center">
+              <button type="button" onClick={() => changer('oubli')} className="text-xs font-semibold text-sky-700 underline-offset-2 hover:underline">
+                Mot de passe oublié ?
+              </button>
+            </p>
           </form>
         )}
 
@@ -183,7 +192,7 @@ export function Connexion({ onConnecte }: { onConnecte: (m: auth.Moi) => void })
               </div>
             ))}
             <button className={bouton} disabled={occupe}>
-              Créer le compte et payer l’abonnement · 100 € / mois
+              Créer le compte et payer l’abonnement · 89,99 € / mois
             </button>
             <p className="m-0 text-center text-[11px] text-slate-500">Paiement sécurisé par Stripe ; résiliable à tout moment.</p>
           </form>
@@ -191,6 +200,8 @@ export function Connexion({ onConnecte }: { onConnecte: (m: auth.Moi) => void })
 
         {onglet === 'oubli' && (
           <form onSubmit={oubli} className="space-y-3">
+            <p className="m-0 text-sm font-semibold text-[#1f3a5f]">Mot de passe oublié</p>
+            <p className="m-0 text-xs text-slate-500">Répondez à vos trois questions personnelles pour choisir un nouveau mot de passe.</p>
             <Champ label="Nom d’utilisateur">
               <input className={champ} value={nom} onChange={(e) => setNom(e.target.value)} autoComplete="username" disabled={!!mesQuestions} required />
             </Champ>
@@ -214,6 +225,11 @@ export function Connexion({ onConnecte }: { onConnecte: (m: auth.Moi) => void })
             <button className={bouton} disabled={occupe}>
               {mesQuestions ? 'Changer le mot de passe' : 'Afficher mes questions'}
             </button>
+            <p className="m-0 text-center">
+              <button type="button" onClick={() => changer('connexion')} className="text-xs font-semibold text-sky-700 underline-offset-2 hover:underline">
+                ← Retour à la connexion
+              </button>
+            </p>
           </form>
         )}
 

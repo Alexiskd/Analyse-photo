@@ -1,9 +1,9 @@
 /**
- * Abonnement Stripe (100 € par mois), par l'API REST de Stripe (clé STRIPE_API_KEY, variable d'environnement Render) :
+ * Abonnement Stripe (89,99 € par mois), par l'API REST de Stripe (clé STRIPE_API_KEY, variable d'environnement Render) :
  * session de paiement Checkout en mode abonnement, relecture de la session au retour, état de l'abonnement.
  */
 const API = 'https://api.stripe.com/v1';
-export const PRIX_CENTIMES = 10000;
+export const PRIX_CENTIMES = 8999;
 
 export const stripeDisponible = () => !!process.env.STRIPE_API_KEY;
 

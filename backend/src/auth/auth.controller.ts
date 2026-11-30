@@ -29,7 +29,7 @@ const questionsFactices = (nom: string) => {
 
 /**
  * Connexion avant l'accès à l'app : inscription (nom d'utilisateur, mot de passe, trois questions personnelles, puis
- * abonnement Stripe de 100 € par mois), connexion (jeton JWT dans un cookie HttpOnly), mot de passe changé avec les
+ * abonnement Stripe de 89,99 € par mois), connexion (jeton JWT dans un cookie HttpOnly), mot de passe changé avec les
  * trois questions. Le compte « admin123 » n'a pas d'abonnement.
  */
 @Controller('api/auth')
@@ -93,7 +93,7 @@ export class AuthController {
     if (!this.acces(u)) {
       if (!stripeDisponible()) throw new ServiceUnavailableException('Abonnement inactif et paiement indisponible pour le moment.');
       // Abonnement à payer (ou à reprendre) : lien de paiement Stripe.
-      throw new HttpException({ message: 'Abonnement à régler (100 € par mois).', paiement: await creerPaiement(u.id, u.nom, base(req)) }, HttpStatus.PAYMENT_REQUIRED);
+      throw new HttpException({ message: 'Abonnement à régler (89,99 € par mois).', paiement: await creerPaiement(u.id, u.nom, base(req)) }, HttpStatus.PAYMENT_REQUIRED);
     }
     res.setHeader('Set-Cookie', cookieSession(signerJeton({ sub: u.id, nom: u.nom, role: u.role }, authStore.cle, DUREE_SESSION_S), https(req)));
     return { nom: u.nom, role: u.role, abonnement: u.abonnement };
