@@ -58,12 +58,10 @@ const LABELS: Record<Entree, string[]> = { ...PO_LABELS, photo: PHOTO_FEATURES, 
 
 /** Un ou deux perceptrons par outil. */
 export const OUTILS: PerceptronDef[] = [
-  // Repérage de la clé (remplace le détourage, retiré) : seuil des contours et outil ombre / clé, puis tête.
+  // Repérage de la clé (remplace le détourage, retiré) : seuil des contours et outil ombre / clé.
   { outil: 'reperage', nom: 'seuil', role: 'regression', entree: 'photo', min: -0.7, max: 0.7, lr: 0.3, description: 'Repérage : log du facteur appliqué au seuil des contours (> 0 : contours plus forts exigés, moins de fond pris ; < 0 : plus de contours, clé moins rognée).' },
   { outil: 'reperage', nom: 'fiabilite', role: 'classe', entree: 'photo', lr: 0.3, description: 'Probabilité que la clé soit bien repérée (ni fond pris, ni clé rognée).' },
   { outil: 'ombre', nom: 'sensibilite', role: 'regression', entree: 'photo', min: -0.08, max: 0.08, lr: 0.3, description: 'Outil ombre / clé : décalage de la borne haute d’assombrissement (> 0 : ombre plus claire retirée ; < 0 : moins d’ombre retirée, clé épargnée).' },
-  { outil: 'tete', nom: 'decalage', role: 'regression', entree: 'cle', min: -0.15, max: 0.15, lr: 0.4, description: 'Bas de la tête (et axe X) glissé d’une fraction de la hauteur de tête (+ vers le haut de la tête).' },
-  { outil: 'tete', nom: 'inclinaison', role: 'regression', entree: 'cle', min: -0.05, max: 0.05, lr: 0.4, description: 'Pente ajoutée aux bords de la tête (radians, repère de la clé) ; appris des réorientations faites à la main après l’alignement.' },
   { outil: 'butee', nom: 'decalage', role: 'regression', entree: 'cle', min: -0.15, max: 0.15, lr: 0.5, description: 'Décalage du cran de butée le long de la clé (fraction butée → pointe, + vers la pointe).' },
   { outil: 'butee', nom: 'fiabilite', role: 'classe', entree: 'cle', lr: 0.3, description: 'Probabilité que le cran de butée automatique soit juste (pondère la confiance).' },
   { outil: 'cran', nom: 'est-cran', role: 'classe', entree: 'marche', lr: 0.4, description: 'Outil « à cran » : probabilité qu’une marche du profil soit le cran de butée (et pas une dent).' },

@@ -120,10 +120,6 @@ export function corrigerDonnees(m: DonneesMesurees, r: ScanForm, questionnaires 
   else if (r.axe === 'ok') confirmes.push('axe X : juste');
   if (r.reperage === 'fond' || r.reperage === 'rogne') placements.push(r.reperage === 'fond' ? 'repérage : fond pris pour la clé' : 'repérage : clé rognée');
   else if (r.reperage === 'ok') confirmes.push('repérage : juste');
-  if (typeof r.teteDecalage === 'number' && r.teteDecalage) placements.push(`bas de la tête replacé à la main (${r.teteDecalage > 0 ? '+' : ''}${Math.round(r.teteDecalage * 1000) / 10} % de la hauteur de tête)`);
-  else if (r.tete === 'trop-haut' || r.tete === 'trop-bas') placements.push(`bas de la tête ${r.tete === 'trop-haut' ? 'trop haut' : 'trop bas'}${e(r.teteEcart)}`);
-  else if (r.tete === 'ok') confirmes.push('tête : juste');
-  if (typeof r.teteInclinaison === 'number' && Math.abs(r.teteInclinaison) > 0.0015) placements.push(`tête réorientée à la main (${r.teteInclinaison > 0 ? '+' : ''}${(Math.round((r.teteInclinaison * 1800) / Math.PI) / 10).toString()}°)`);
   if (r.orientation && r.orientation !== 'ok') placements.push(`orientation : ${{ miroir: 'en miroir', retournee: 'retournée', 'pointe-haute': 'pointe trop haute', 'pointe-basse': 'pointe trop basse' }[r.orientation]}${e(r.orientationEcart)}`);
   if (r.reperes && r.reperes !== 'ok') placements.push(`repères ${{ faux: 'faux', manquants: 'manquants', trop: 'en trop' }[r.reperes]}`);
   if (r.positionCreux === 'vers-tete' || r.positionCreux === 'vers-pointe') placements.push(`repères décalés vers la ${r.positionCreux === 'vers-tete' ? 'tête' : 'pointe'}`);
@@ -135,7 +131,7 @@ export function corrigerDonnees(m: DonneesMesurees, r: ScanForm, questionnaires 
 
 /** Réponses qui décrivent l'état du scan (et non un déplacement) : apprises une seule fois par scan. */
 const ETATS: Array<keyof ScanForm> = [
-  'cleTypeReel', 'creuxReel', 'reperes', 'doubleProfil', 'profondeursReelles', 'profondeurs', 'reperage', 'ombre', 'tete',
+  'cleTypeReel', 'creuxReel', 'reperes', 'doubleProfil', 'profondeursReelles', 'profondeurs', 'reperage', 'ombre',
   'orientation', 'nettete', 'eclairage', 'qualite', 'echelle', 'pointeForme', 'marque',
 ];
 
