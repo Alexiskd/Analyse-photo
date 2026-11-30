@@ -117,6 +117,11 @@ export interface Axes {
   mmPerPxY?: number;
   /** Hauteur du repère Butée (px), modifiable ; défaut : hauteur de la clé au cran de butée. */
   buteeHeightPx?: number;
+  /**
+   * Axe X de l'échelle affiché sur le bas de la tête : décalage (px, le long de Y) entre le repère de mesure (posé sur
+   * le dos de la lame, d'où partent le profil dense et les profondeurs) et l'axe X dessiné. Négatif sous la lame.
+   */
+  decalageX?: number;
   /** Échelle posée automatiquement d'après l'échelle estimée (aucune distance saisie) : incertitude et origine. */
   estimee?: { incertitudePct: number; source: 'apprise' | 'typique'; echantillons: number };
 }

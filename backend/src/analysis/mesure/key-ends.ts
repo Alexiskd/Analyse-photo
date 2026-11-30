@@ -335,9 +335,10 @@ const quantile = (v: number[], q: number) => {
  * 2) dans ce repère redressé, haut et bas de la tête = droites tangentes à la tête (points extrêmes, à 0,03 % près),
  *    parallèles à la lame — donc parallèles entre elles quelle que soit la forme de la tête.
  * Le bas de la tête sert d'axe X. Résultat exprimé dans le repère donné (origine au cran, u, n vers les dents) :
- * t = a + b·s (b commun : pente de la lame), debutTete = bout de la tête le long du nouvel axe (< 0).
+ * t = a + b·s (b commun : pente de la lame), debutTete = bout de la tête le long du nouvel axe (< 0) ; lame = dos de
+ * la lame (même forme), d'où partent le profil dense et la barre « Côté bas lame ».
  */
-export function bordsTete(seg: Segmentation, origin: Point, u: Point, n: Point): { bas: BordTete; haut: BordTete; debutTete: number; lame: { b: number; colonnes: number } } | null {
+export function bordsTete(seg: Segmentation, origin: Point, u: Point, n: Point): { bas: BordTete; haut: BordTete; debutTete: number; lame: { a: number; b: number; colonnes: number } } | null {
   const f = keyFrame(seg);
   if (!f) return null;
   const { width: w, height: h, labels, scale } = seg;
@@ -390,5 +391,5 @@ export function bordsTete(seg: Segmentation, origin: Point, u: Point, n: Point):
   };
   const at = (s2: number, t2: number): Point => [origin[0] + s2 * vb[0] + t2 * wb[0], origin[1] + s2 * vb[1] + t2 * wb[1]];
   const bord = (c: number): BordTete => ({ a: aDe(c), b, seg: [at(debutTete, c), at(0, c)], colonnes: sp.length });
-  return { bas: bord(cBas), haut: bord(cHaut), debutTete, lame: { b, colonnes: fl.n } };
+  return { bas: bord(cBas), haut: bord(cHaut), debutTete, lame: { a: fl.a, b, colonnes: fl.n } };
 }
