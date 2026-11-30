@@ -1008,7 +1008,10 @@ class LearningStore {
     if (!pg) return;
     this.saving = this.saving
       .then(() => pg.query(`UPDATE photos SET rendu = COALESCE(rendu, '{}'::jsonb) || $2::jsonb WHERE id = $1`, [id, JSON.stringify(info)]))
-      .then(() => undefined)
+      .then((r) => {
+        // Scan pas encore inséré (photo encore en cours d'enregistrement) : infos gardées et ajoutées à l'insertion.
+        if (!r.rowCount) this.renduEnAttente.set(id, { ...(this.renduEnAttente.get(id) ?? {}), ...info });
+      })
       .catch((e: Error) => console.warn(`[cleservia] rendu non complété : ${e.message}`));
   }
 
@@ -1516,9 +1519,17 @@ class LearningStore {
    * Scan enregistré dans cleservia dès l'envoi : photo complète (JPEG de la version courante), dimensions et nom.
    * Réécrit à chaque nouvelle version (rotation, alignement, mise à l'échelle).
    */
+  /** Infos de rendu arrivées avant l'insertion du scan (annotate) : ajoutées dès que le scan est enregistré. */
+  private renduEnAttente = new Map<string, Record<string, unknown>>();
+
   async saveScan(id: string, jpeg: Buffer, width: number, height: number, info: Record<string, unknown> = {}) {
     await this.load();
     if (!this.pg) return;
+    const attente = this.renduEnAttente.get(id);
+    if (attente) {
+      this.renduEnAttente.delete(id);
+      info = { ...attente, ...info };
+    }
     this.saving = this.saving
       .then(async () => {
         await this.pg!.query(

@@ -83,9 +83,11 @@ const json = (body: unknown): RequestInit => ({
 export const imageUrl = (img: ImageInfo, format: 'jpeg' | 'png' = 'jpeg') =>
   `/api/images/${img.id}?v=${img.version}&format=${format}`;
 
-export function uploadImage(file: Blob, name = 'photo.png'): Promise<ImageInfo> {
+export function uploadImage(file: Blob, name = 'photo.png', detourage?: Record<string, unknown> | null): Promise<ImageInfo> {
   const form = new FormData();
   form.append('file', file, name);
+  // Détourage fait dans le navigateur : ses infos sont enregistrées en base avec le scan.
+  if (detourage) form.append('detourage', JSON.stringify(detourage));
   return request<ImageInfo>('/api/images', { method: 'POST', body: form });
 }
 
