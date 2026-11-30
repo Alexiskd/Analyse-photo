@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DonneesMesurees, corrigerDonnees, facteurEchelle, fusionnerReponses } from '../src/analysis/apprentissage/correction';
+import { DonneesMesurees, corrigerDonnees, facteurEchelle, fusionnerReponses, nouvellesReponses } from '../src/analysis/apprentissage/correction';
 import { mesuresDuScan } from '../src/analysis/apprentissage/learning-store';
 
 const mesure: DonneesMesurees = { cleType: 'ebauche', creux: 4, nbProfils: 1, marque: null, reference: null, mmPerPx: 0.085, profondeursMm: [7.5, 6.7, 7.5, 6.3] };
@@ -83,4 +83,19 @@ test('correction : mesures lues dans la photo et le placement enregistrés', () 
   // Sans profondeurs de repères : celles des creux ; sans placement : rien.
   assert.deepEqual(mesuresDuScan(null, 3, {}, { creux: [{ profondeurMm: 2.1 }] }).profondeursMm, [2.1]);
   assert.deepEqual(mesuresDuScan(null, 3, null, null), { cleType: null, creux: 3, nbProfils: null, marque: null, reference: null, mmPerPx: null, profondeursMm: [] });
+});
+
+test('questionnaires répétés d’un même scan : seules les réponses nouvelles sont apprises', () => {
+  // Premier envoi : tout est appris.
+  assert.deepEqual(nouvellesReponses({ creuxReel: 4, creuxDetectes: 6, reperes: 'trop' }, null).ignorees, []);
+  // Même état renvoyé avec un déplacement de butée : l'état est écarté, le déplacement gardé.
+  const deja = fusionnerReponses([{ creuxReel: 4, creuxDetectes: 6, reperes: 'trop' }]);
+  const { a, ignorees } = nouvellesReponses({ creuxReel: 4, creuxDetectes: 6, reperes: 'trop', butee: 'trop-pointe' }, deja);
+  assert.deepEqual(ignorees.sort(), ['creuxReel', 'reperes']);
+  assert.equal(a.creuxReel, undefined);
+  assert.equal(a.butee, 'trop-pointe');
+  // Nombre réel changé (4 → 5) : seul l'écart à la réponse précédente compte (5 réels face aux 4 déjà appris).
+  const b = nouvellesReponses({ creuxReel: 5, creuxDetectes: 6, reperes: 'manquants' }, deja).a;
+  assert.equal(b.creuxReel, 5);
+  assert.equal(b.creuxDetectes, 4);
 });

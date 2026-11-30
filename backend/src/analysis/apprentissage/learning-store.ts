@@ -13,7 +13,7 @@ import { typeFromStats, typeRule } from '../mesure/type-cle';
 import { PROFONDEUR_OUTILS } from '../mesure/sous-outils';
 import { capaciteStockage, paliersStockage } from './stockage';
 import { Verdict as VerdictModele, echantillonsClasse, empreinte, reentrainerPerceptron, reentrainerRegression } from './reentrainement';
-import { DonneesCorrigees, DonneesMesurees, corrigerDonnees, fusionnerReponses } from './correction';
+import { DonneesCorrigees, DonneesMesurees, corrigerDonnees, fusionnerReponses, nouvellesReponses } from './correction';
 import { EchelleEstimee, EchelleQuery, EchelleSaisie, coteAttendue, estimerEchelle, plausible, zoomFeatures } from '../mesure/echelle-estimee';
 
 export type Verdict = 'ok' | 'ombre' | 'rogne';
@@ -234,8 +234,8 @@ CREATE TABLE IF NOT EXISTS scan_feedback (
   reponses jsonb,
   effets jsonb
 );
--- Aucune requête ne cherche les questionnaires par photo : index retiré (PgHero : jamais utilisé).
-DROP INDEX IF EXISTS scan_feedback_photo;
+-- Réponses déjà apprises d'un scan relues à chaque questionnaire (doublons écartés) : index par photo.
+CREATE INDEX IF NOT EXISTS scan_feedback_photo ON scan_feedback (photo_id);
 CREATE TABLE IF NOT EXISTS ponderations (
   id bigserial PRIMARY KEY,
   created_at timestamptz NOT NULL DEFAULT now(),
@@ -716,9 +716,12 @@ class LearningStore {
    * Les autres réponses (butée, pointe, repères, détourage, qualité, priorités, commentaire) sont gardées pour
    * l'analyse et les prochains réglages.
    */
-  async form(id: string, r: ScanForm) {
+  async form(id: string, rRecu: ScanForm) {
     await this.load();
     const effets: string[] = [];
+    // Questionnaire enregistré tel quel ; seules les réponses nouvelles pour ce scan entraînent les outils.
+    const { a: r, ignorees } = nouvellesReponses(rRecu, await this.reponsesDuScan(id));
+    if (ignorees.length) effets.push(`déjà appris pour ce scan (non réappliqué) : ${ignorees.join(', ')}`);
     const real = r.creuxReel, det = r.creuxDetectes;
     if (typeof real === 'number' && typeof det === 'number' && real >= 0 && det >= 0 && real !== det) {
       const before = this.creuxSensitivity();
@@ -761,12 +764,12 @@ class LearningStore {
         await this.pg.query(
           `INSERT INTO scan_feedback (photo_id, cle_type_reel, creux_reel, creux_detectes, ombre, butee, pointe, reperes, detourage, qualite, priorites, commentaire, reponses, effets)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
-          [id, r.cleTypeReel ?? null, real ?? null, det ?? null, r.ombre ?? null, r.butee ?? null, r.pointe ?? null, r.reperes ?? null, null, r.qualite ?? null, r.priorites ?? [], r.commentaire ?? null, JSON.stringify(r), JSON.stringify(effets)],
+          [id, rRecu.cleTypeReel ?? null, rRecu.creuxReel ?? null, rRecu.creuxDetectes ?? null, rRecu.ombre ?? null, rRecu.butee ?? null, rRecu.pointe ?? null, rRecu.reperes ?? null, null, rRecu.qualite ?? null, rRecu.priorites ?? [], rRecu.commentaire ?? null, JSON.stringify(rRecu), JSON.stringify(effets)],
         );
         if (r.ombre && r.ombre !== 'sans') await this.pg.query('UPDATE photos SET feedback = $2 WHERE id = $1', [id, r.ombre]);
         await this.saveModel('questionnaire', id);
       } else if (this.file) {
-        this.forms = [...this.forms, { photoId: id, createdAt, reponses: r, effets }].slice(-MAX_FILE_PHOTOS);
+        this.forms = [...this.forms, { photoId: id, createdAt, reponses: rRecu, effets }].slice(-MAX_FILE_PHOTOS);
         const p = this.file.photos.find((x) => x.id === id);
         if (p && r.ombre && r.ombre !== 'sans') p.feedback = r.ombre;
         await this.saveFile();
@@ -782,6 +785,18 @@ class LearningStore {
     if (++this.depuisReentrainement >= REENTRAINEMENT_TOUS_LES) void this.reentrainer('reentrainement-auto').catch(() => null);
     if (corrige) effets.push(corrige.corrections.length ? `données corrigées enregistrées — ${corrige.corrections.join(' ; ')}` : 'données du scan confirmées par le formulaire (aucune valeur à corriger)');
     return { effets, corrige, ...this.info() };
+  }
+
+  /** Réponses déjà reçues pour un scan (fusionnées, la plus récente l'emporte), null s'il n'y en a aucune. */
+  private async reponsesDuScan(id: string): Promise<ScanForm | null> {
+    try {
+      const list: ScanForm[] = this.pg
+        ? (await this.pg.query('SELECT reponses FROM scan_feedback WHERE photo_id = $1 AND reponses IS NOT NULL ORDER BY id', [id])).rows.map((x) => x.reponses as ScanForm)
+        : this.forms.filter((f) => f.photoId === id).map((f) => f.reponses as ScanForm);
+      return list.length ? fusionnerReponses(list) : null;
+    } catch {
+      return null;
+    }
   }
 
   /** Dernier réentraînement (résumé) et questionnaires reçus depuis. */
