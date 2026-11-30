@@ -130,8 +130,7 @@ nav::-webkit-scrollbar {
   box-shadow: 0 0 14px rgba(0, 183, 255, 0.55);
 }
 .logo-scintille:hover img {
-  filter: drop-shadow(0 0 4px rgba(0, 183, 255, 0.9));
-  transform: rotate(-8deg);
+  filter: brightness(1.15) drop-shadow(0 0 4px rgba(0, 183, 255, 0.9));
 }
 .logo-scintille:hover::before {
   animation: logo-reflet 0.9s ease-out;

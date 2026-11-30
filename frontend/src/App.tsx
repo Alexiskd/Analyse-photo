@@ -1575,8 +1575,8 @@ export default function App() {
     <Box sx={{ height: '100dvh', display: 'flex', flexDirection: 'column', bgcolor: 'background.default' }}>
       <header className="relative z-10 flex items-center gap-3 bg-gradient-to-r from-slate-900 via-[#1f3a5f] to-sky-800 px-4 pb-2.5 pt-[calc(env(safe-area-inset-top)+10px)] text-white shadow-md">
         {/* Logo de la clé (couleurs du site) : scintille au survol. */}
-        <div className="logo-scintille grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white/10 ring-1 ring-sky-300/30">
-          <img src="/logo.webp" alt="Analyse Photo clé plate" width={32} height={32} className="h-8 w-8" draggable={false} />
+        <div className="logo-scintille grid h-10 w-10 shrink-0 place-items-center rounded-xl ring-1 ring-sky-300/40">
+          <img src="/logo.webp" alt="Analyse Photo clé plate" width={40} height={40} className="h-10 w-10" draggable={false} />
           <span className="etincelle e1" aria-hidden="true" />
           <span className="etincelle e2" aria-hidden="true" />
           <span className="etincelle e3" aria-hidden="true" />
