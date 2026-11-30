@@ -40,6 +40,8 @@ jobs:
         working-directory: desktop
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          # Signature locale (ad hoc) aussi pour les PR : indispensable sur les Mac Apple Silicon.
+          CSC_FOR_PULL_REQUEST: 'true'
         run: |
           npm install --no-audit --no-fund
           npm run dist:${{ matrix.cible }}
@@ -59,7 +61,8 @@ jobs:
         run: |
           app=$(ls -d dist/mac*/*.app | head -1)
           bin="$app/Contents/MacOS/$(ls "$app/Contents/MacOS" | head -1)"
-          AUTOTEST_SORTIE="$PWD/autotest.json" "$bin" --autotest
+          codesign -dv "$app" 2>&1 | head -5 || true
+          AUTOTEST_SORTIE="$PWD/autotest.json" "$bin" --autotest --enable-logging=stderr || { echo "code $?"; ls ~/Library/Logs/DiagnosticReports 2>/dev/null | tail -3; exit 1; }
           cat autotest.json
       - name: Zip de l'installateur
         working-directory: desktop/dist
