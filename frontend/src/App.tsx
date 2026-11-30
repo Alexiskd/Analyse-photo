@@ -1111,6 +1111,22 @@ export default function App() {
 
 
 
+  /**
+   * Orientation : seule la photo (la clé) tourne. L'échelle reste alignée sur la fenêtre (X horizontal, Y vertical) :
+   * ses axes sont recalculés dans la photo pour le nouvel angle, origine, longueur et barres attachées inchangées ;
+   * le profil dense est relu sous l'échelle.
+   */
+  const tournerPhoto = (angle: number) => {
+    if (!image) return;
+    const pl = placeOf(image);
+    setImage({ ...image, place: { ...pl, angle } });
+    setAxes((a) => {
+      if (!a) return a;
+      const f = a.frame;
+      const al = alignFrameToDisplay(f, angle, pl.flip);
+      return { ...a, frame: { ...f, u: al.u, n: al.n } };
+    });
+  };
   const onImageClick = (pt: Point, inside: boolean) => {
     if (!image) return;
     if (!inside) return setInfo('Cliquez directement sur la clé, dans la zone de la photo.');
@@ -1175,8 +1191,7 @@ export default function App() {
       const ecart = (a: number) => Math.abs(Math.atan2(Math.sin(a - pl.angle), Math.cos(a - pl.angle)));
       const angle = ecart(a0) <= ecart(a0 + Math.PI) ? a0 : a0 + Math.PI;
       const delta = (Math.atan2(Math.sin(angle - pl.angle), Math.cos(angle - pl.angle)) * 180) / Math.PI;
-      const img = { ...image, place: { ...pl, angle } };
-      setImage(img);
+      tournerPhoto(angle);
       setInfo(`Orientation corrigée de ${delta >= 0 ? '+' : ''}${delta.toFixed(1)}° : la lame est horizontale.`);
       return;
     }
@@ -1554,7 +1569,7 @@ export default function App() {
           {image && mode === 'orient' && (
             <Compass
               angle={placeOf(image).angle}
-              onRotate={(d) => setImage((im) => (im ? { ...im, place: { ...placeOf(im), angle: placeOf(im).angle + d } } : im))}
+              onRotate={(d) => tournerPhoto(placeOf(image).angle + d)}
             />
           )}
           {chargement && <LoadingSteps etapes={etapes} compact={mobile} attente={attente} />}
