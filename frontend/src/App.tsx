@@ -37,6 +37,8 @@ import { EcartsCard } from './components/EcartsCard';
 import { KeyKindBadge, type KeyKindInfo, keyKindOf } from './components/KeyKindBadge';
 import { DepthsDialog } from './components/DepthsDialog';
 import { Compass } from './components/Compass';
+import { ControleBadge } from './components/ControleBadge';
+import { controlerGeometrie } from './lib/controle';
 import { FabRefFields } from './components/FabRefFields';
 import { LoadingSteps } from './components/LoadingSteps';
 import { ErrorPanel } from './components/ErrorPanel';
@@ -95,6 +97,8 @@ export default function App() {
   const [brightness, setBrightness] = useState(0);
   const [contrast, setContrast] = useState(1);
   const [showOriginal, setShowOriginal] = useState(false);
+  /** Cran de butée du placement automatique : trouvé (épaulement net) et confiance, par photo. */
+  const [buteeInfo, setButeeInfo] = useState<{ imageId: string; trouvee: boolean; confiance: number } | null>(null);
   /** Bords haut et bas de la tête détectés (affichés sur la photo), par photo. */
   const [teteBords, setTeteBords] = useState<{ imageId: string; haut: Annotation; bas: Annotation } | null>(null);
   const [info, setInfo] = useState(INITIAL_INFO);
@@ -791,6 +795,21 @@ export default function App() {
     const tete = image && teteBords?.imageId === image.id ? [{ label: 'Haut tête', seg: teteBords.haut }, { label: 'Bas tête', seg: teteBords.bas }] : [];
     return editedGuides || tete.length ? [...(editedGuides ?? []), ...tete] : null;
   }, [showOriginal, editedGuides, teteBords, image]);
+  // Contrôle géométrique (bas tête ∥ axe X ∥ côté bas lame, axe X confondu avec le bas tête, haut ∥ bas tête, butée) :
+  // objet d'erreur affiché sur la photo, résultats gardés.
+  const controle = useMemo(() => {
+    if (!image || !axes || !dense) return null;
+    const tete = teteBords?.imageId === image.id ? teteBords : null;
+    return controlerGeometrie({
+      axes,
+      teteHaut: tete?.haut ?? null,
+      teteBas: tete?.bas ?? null,
+      hautLame: editedGuides?.[0]?.seg ?? null,
+      basLame: editedGuides?.[1]?.seg ?? null,
+      dense,
+      butee: buteeInfo?.imageId === image.id ? buteeInfo : null,
+    });
+  }, [image, axes, dense, teteBords, editedGuides, buteeInfo]);
 
   /**
    * Outil replacé à la main dans la visionneuse (comme une fenêtre : corps glissé = déplacé, extrémité glissée = étendue).
@@ -1034,6 +1053,7 @@ export default function App() {
       const deg = Math.round(((((angle * 180) / Math.PI) % 360) + 540) % 360 - 180);
       step('orientation', 'ok', `${deg}°${flip ? ', miroir' : ''}`);
       step('butee', ends ? 'ok' : 'erreur', ends ? (ends.shoulderFound ? `confiance ${Math.round(ends.confidence * 100)} %` : 'cran estimé') : 'introuvables');
+      if (ends) setButeeInfo({ imageId: img.id, trouvee: !!ends.shoulderFound, confiance: ends.confidence ?? 0 });
       step('axe', pl.axe ? 'ok' : 'saute', pl.axe ? `${Math.round(pl.axe.lengthPx)} px` : undefined);
       return { img: { ...img, place: { angle, scale: 1, center, flip } }, angle: deg };
     } catch (e) {
@@ -1379,6 +1399,7 @@ export default function App() {
           (r.shoulderFound ? `, confiance ${Math.round(r.confidence * 100)} %.` : ' — épaulement peu net, cran de butée estimé : vérifiez ou utilisez « X,Y » manuel.'),
       );
       step('butee', 'ok', r.shoulderFound ? `confiance ${Math.round(r.confidence * 100)} %` : 'cran estimé');
+      setButeeInfo({ imageId: img.id, trouvee: !!r.shoulderFound, confiance: r.confidence ?? 0 });
     } catch (e) {
       setAxes(await pixelAxes(img));
       step('butee', 'erreur');
@@ -1622,6 +1643,7 @@ export default function App() {
             compact={mobile}
           />
           {keyKind && <KeyKindBadge info={keyKind} double={double ? (dense?.creux.length ?? 0) : null} />}
+          {controle && !chargement && <ControleBadge controle={controle} />}
           {image && mode === 'orient' && (
             <Compass
               angle={placeOf(image).angle}
