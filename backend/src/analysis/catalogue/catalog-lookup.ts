@@ -7,6 +7,7 @@
  * les mêmes données que les API internes du site, sans les appeler.
  * Pages publiques uniquement : robots.txt respecté, aucune connexion ni contournement d'accès.
  */
+import { horsLigne } from '../../hors-ligne';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { rankSources } from './catalog-sources';
@@ -293,6 +294,8 @@ async function allowedByRobots(url: URL): Promise<boolean> {
 }
 
 async function fetchHtml(url: string): Promise<string | null> {
+  // Version hors ligne : aucune recherche sur internet.
+  if (horsLigne()) return null;
   const u = new URL(url);
   if (!/^https?:$/.test(u.protocol) || !(await allowedByRobots(u))) return null;
   try {

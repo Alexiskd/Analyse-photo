@@ -33,6 +33,18 @@ jobs:
           echo "échecs: ${fails:-0} (3 préexistants connus)"
           test "${fails:-0}" -le 3
 
+  test-portable:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund --onnxruntime-node-install-cuda=skip
+      - run: npm run build
+      - name: Version portable (base cleservia compilée PGlite, hors ligne, redémarrage)
+        run: node portable/test-portable.mjs
+
   test-django:
     runs-on: ubuntu-latest
     steps:

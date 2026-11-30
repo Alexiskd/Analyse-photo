@@ -1,0 +1,30 @@
+name: Clé USB
+
+# Construit le logiciel portable (Windows + Mac, hors ligne) et le dépose en fichier à télécharger :
+# onglet Actions → « Clé USB » → dernière exécution → Artifacts → « Analyse-photo-cle-USB ».
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    paths: ['portable/**', 'backend/**', 'frontend/**', '.github/workflows/cle-usb.yml']
+  workflow_dispatch:
+
+jobs:
+  cle-usb:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Construction du dossier de la clé (Node.js Windows / Mac inclus)
+        run: node portable/construire-cle-usb.mjs --zip
+      - name: Taille
+        run: du -sh cle-usb/Analyse-photo cle-usb/Analyse-photo/* cle-usb/Analyse-photo.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Analyse-photo-cle-USB
+          path: cle-usb/Analyse-photo.zip
+          compression-level: 0
+          retention-days: 30

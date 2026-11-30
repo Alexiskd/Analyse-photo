@@ -3,6 +3,7 @@
  * la clé détourée est recadrée, redressée selon son axe (X horizontal), améliorée, puis lue sous
  * 4 orientations (0°, 90°, 180°, 270°) ; chaque mot est replacé dans le repère de la clé.
  */
+import { exigerEnLigne } from '../../hors-ligne';
 import { tmpdir } from 'node:os';
 import sharp from 'sharp';
 import { createWorker, PSM, type Worker } from 'tesseract.js';
@@ -17,6 +18,8 @@ let idle: NodeJS.Timeout | null = null;
 /** Moteur OCR partagé, libéré après 2 minutes d'inactivité (mémoire limitée sur Render). */
 async function getWorker(): Promise<Worker> {
   if (idle) clearTimeout(idle);
+  // Données de langue téléchargées au premier usage : impossible hors ligne.
+  exigerEnLigne('Lecture OCR');
   workerPromise ??= (async () => {
     const w = await createWorker('eng', 1, { cachePath: tmpdir() });
     await w.setParameters({

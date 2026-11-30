@@ -1,0 +1,24 @@
+ANALYSE PHOTO CLÉ PLATE — LOGICIEL HORS LIGNE
+=============================================
+
+Logiciel complet installé sur l'ordinateur : il fonctionne sans internet et sans Render. La base de données
+cleservia (scans, photos, placements, références, fabricants, perceptrons) est intégrée au logiciel.
+
+WINDOWS
+  1. Double-cliquez « Analyse-Photo-Installation-….exe ».
+  2. Si Windows affiche « Windows a protégé votre ordinateur » : « Informations complémentaires » > « Exécuter quand même »
+     (le logiciel n'est pas signé par un éditeur payant).
+  3. Choisissez le dossier d'installation ; un raccourci est créé sur le Bureau et dans le menu Démarrer.
+
+MAC (Apple Silicon M1, M2, M3…)
+  1. Ouvrez « Analyse-Photo-….dmg » et glissez l'app dans Applications.
+  2. Premier lancement : clic droit (Ctrl+clic) sur l'app > Ouvrir > Ouvrir (app non signée par Apple).
+     Si macOS indique que l'app est endommagée : Terminal, puis
+     xattr -dr com.apple.quarantine "/Applications/Analyse Photo.app"
+
+DONNÉES
+  Windows : %APPDATA%\Analyse Photo      Mac : ~/Library/Application Support/Analyse Photo
+  Pour sauvegarder ou changer d'ordinateur, copiez ce dossier (logiciel fermé).
+
+Hors ligne, la recherche des cotes dans les catalogues en ligne et la lecture OCR ne sont pas disponibles ; tout le
+reste de l'app (détourage, échelle, creux, profondeurs, double profil, références, rapport des scans) fonctionne en local.
