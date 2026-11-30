@@ -337,8 +337,10 @@ const quantile = (v: number[], q: number) => {
  * Le bas de la tête sert d'axe X. Résultat exprimé dans le repère donné (origine au cran, u, n vers les dents) :
  * t = a + b·s (b commun : pente de la lame), debutTete = bout de la tête le long du nouvel axe (< 0) ; lame = dos de
  * la lame (même forme), d'où partent le profil dense et la barre « Côté bas lame ».
+ * `corr` : affinage appris dans cleservia (perceptrons « tete/inclinaison » et « tete/decalage ») — pente ajoutée à
+ * celle de la lame (les deux bords restent parallèles) et bas de la tête glissé d'une fraction de la hauteur de tête.
  */
-export function bordsTete(seg: Segmentation, origin: Point, u: Point, n: Point): { bas: BordTete; haut: BordTete; debutTete: number; lame: { a: number; b: number; colonnes: number } } | null {
+export function bordsTete(seg: Segmentation, origin: Point, u: Point, n: Point, corr: { pente?: number; decalage?: number } = {}): { bas: BordTete; haut: BordTete; debutTete: number; lame: { a: number; b: number; colonnes: number } } | null {
   const f = keyFrame(seg);
   if (!f) return null;
   const { width: w, height: h, labels, scale } = seg;
@@ -365,7 +367,7 @@ export function bordsTete(seg: Segmentation, origin: Point, u: Point, n: Point):
   const dos = [...lo.entries()].filter(([k]) => k >= 0.2 * sMax && k <= 0.85 * sMax).map(([k, t]) => [k + 0.5, t] as [number, number]);
   const fl = droiteRobuste(dos);
   if (!fl) return null;
-  const b = fl.b;
+  const b = fl.b + (Number.isFinite(corr.pente) ? corr.pente! : 0);
   const lb = Math.hypot(1, b);
   const vb: Point = [(ux + b * nx) / lb, (uy + b * ny) / lb];
   let wb: Point = [-vb[1], vb[0]];
@@ -379,7 +381,9 @@ export function bordsTete(seg: Segmentation, origin: Point, u: Point, n: Point):
     sp.push(s2), tp.push(px * wb[0] + py * wb[1]);
   }
   if (sp.length < 50) return null;
-  const cBas = quantile(tp, 0.0003), cHaut = quantile(tp, 0.9997);
+  const cHaut = quantile(tp, 0.9997);
+  const cBas0 = quantile(tp, 0.0003);
+  const cBas = cBas0 + (Number.isFinite(corr.decalage) ? corr.decalage! : 0) * (cHaut - cBas0);
   const debutTete = quantile(sp, 0.002);
   // Droites t = a + b·s dans le repère donné : point de la droite redressée t' = c à s = 0 (le long de n).
   const aDe = (c: number) => {

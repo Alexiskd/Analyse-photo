@@ -214,6 +214,8 @@ export class LearningController {
   form(@Param('imageId', ParseUUIDPipe) imageId: string, @Body() body: { reponses?: Record<string, unknown>; stats?: Record<string, unknown> }) {
     const r = body?.reponses ?? {};
     const pick = <T extends string>(v: unknown, ok: readonly T[]) => (ok.includes(v as T) ? (v as T) : undefined);
+    // Valeur numérique bornée (± max), sinon absente.
+    const borne = (v: unknown, max: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(-max, Math.min(max, v)) : undefined);
     const int = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 99 ? Math.round(v) : null);
     const form: ScanForm = {
       cleTypeReel: pick(r.cleTypeReel, ['taillee', 'ebauche', 'inconnu'] as const),
@@ -229,8 +231,11 @@ export class LearningController {
       reperes: pick(r.reperes, ['ok', 'faux', 'manquants', 'trop'] as const),
       profondeurs: pick(r.profondeurs, ['justes', 'trop-profondes', 'pas-assez'] as const),
       positionCreux: pick(r.positionCreux, ['ok', 'vers-tete', 'vers-pointe'] as const),
-      detourage: pick(r.detourage, ['ok', 'fond', 'rogne', 'flou', 'mauvais'] as const),
-      detourageZones: Array.isArray(r.detourageZones) ? r.detourageZones.filter((x): x is 'tete' | 'lame' | 'pointe' | 'dents' => ['tete', 'lame', 'pointe', 'dents'].includes(x as string)) : [],
+      reperage: pick(r.reperage, ['ok', 'fond', 'rogne'] as const),
+      tete: pick(r.tete, ['ok', 'trop-haut', 'trop-bas'] as const),
+      teteEcart: pick(r.teteEcart, ECARTS),
+      teteDecalage: borne(r.teteDecalage, 0.5),
+      teteInclinaison: borne(r.teteInclinaison, 0.1),
       nettete: pick(r.nettete, ['nette', 'legere', 'floue'] as const),
       eclairage: pick(r.eclairage, ['bon', 'sombre', 'surexpose', 'reflets'] as const),
       fond: pick(r.fond, ['clair', 'fonce', 'motif', 'encombre'] as const),

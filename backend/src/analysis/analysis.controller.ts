@@ -121,22 +121,11 @@ export class AnalysisController {
 
   @Post()
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 80 * 1024 * 1024 } }))
-  upload(@UploadedFile() file?: Express.Multer.File, @Body() body: { detourage?: string } = {}): Promise<ImageInfo> {
+  upload(@UploadedFile() file?: Express.Multer.File): Promise<ImageInfo> {
     if (!file?.buffer?.length) throw new BadRequestException('Aucune photo reçue');
-    // Détourage fait dans le navigateur (champ « detourage », JSON) : ses infos sont enregistrées avec le scan.
-    let detourage: Record<string, unknown> | null = null;
-    if (typeof body?.detourage === 'string' && body.detourage.length < 20_000) {
-      try {
-        const d = JSON.parse(body.detourage) as unknown;
-        if (d && typeof d === 'object' && !Array.isArray(d)) detourage = d as Record<string, unknown>;
-      } catch {
-        detourage = null;
-      }
-    }
-    // Réponse immédiate (photo affichée) ; détourage local puis préparé en arrière-plan.
+    // Réponse immédiate (photo affichée) ; repérage de la clé préparé en arrière-plan.
     return this.store.add(file.buffer).then((info) => {
       this.store.warm(info.id);
-      if (detourage) void learning.annotate(info.id, { detourage: { ...detourage, moteur: 'navigateur', fondFourni: true } });
       return info;
     });
   }
@@ -210,14 +199,22 @@ export class AnalysisController {
    * droites t = a + b·s. Le bord bas donne l'axe X (inclinaison b, décalage a le long de n).
    */
   @Post(':id/head-edges')
-  async headEdges(@Param('id', ParseUUIDPipe) id: string, @Body() body: Record<string, unknown>): Promise<{ bas: BordTete; haut: BordTete; debutTete: number; lame: { a: number; b: number; colonnes: number } }> {
+  async headEdges(@Param('id', ParseUUIDPipe) id: string, @Body() body: Record<string, unknown>): Promise<{ bas: BordTete; haut: BordTete; debutTete: number; lame: { a: number; b: number; colonnes: number }; appris: { pente: number; decalage: number } }> {
     const pt = (v: unknown): v is Point => Array.isArray(v) && v.length === 2 && v.every((c) => typeof c === 'number' && Number.isFinite(c));
     const { origin, u, n } = body ?? {};
     if (!pt(origin) || !pt(u) || !pt(n)) throw new BadRequestException('origin, u, n ([x, y]) attendus.');
     await this.store.ready(id);
-    const r = bordsTete(this.store.segmentation(id), origin, u, n);
+    // Affinage appris dans cleservia (corrections à la main et avis « tête ») : pente et bas de la tête corrigés.
+    let cle: number[] | undefined;
+    try {
+      cle = this.store.descriptors(id).cle;
+    } catch {
+      cle = undefined;
+    }
+    const appris = learning.teteCorrection(cle);
+    const r = bordsTete(this.store.segmentation(id), origin, u, n, appris);
     if (!r) throw new UnprocessableEntityException('Tête de la clé non détectée.');
-    return r;
+    return { ...r, appris };
   }
 
   @Post(':id/axis-tangent')

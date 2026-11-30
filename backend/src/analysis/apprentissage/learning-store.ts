@@ -7,7 +7,7 @@
  */
 import { promises as fs } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { SHADOW_OPTIONS, ShadowOptions } from '../detourage/shadow-cut';
+import { ReperageOptions, reperageOptions } from '../detourage/reperage';
 import { Descripteurs, perceptrons } from './perceptrons';
 import { typeFromStats, typeRule } from '../mesure/type-cle';
 import { PROFONDEUR_OUTILS } from '../mesure/sous-outils';
@@ -49,9 +49,15 @@ export interface ScanForm {
   reperes?: 'ok' | 'faux' | 'manquants' | 'trop';
   profondeurs?: 'justes' | 'trop-profondes' | 'pas-assez';
   positionCreux?: 'ok' | 'vers-tete' | 'vers-pointe';
-  /** Détourage : bon, fond restant, clé rognée, contour flou ; « mauvais » = ancien formulaire. */
-  detourage?: 'ok' | 'fond' | 'rogne' | 'flou' | 'mauvais';
-  detourageZones?: string[];
+  /** Repérage de la clé (remplace le détourage, retiré) : juste, fond pris pour la clé, clé rognée. */
+  reperage?: 'ok' | 'fond' | 'rogne';
+  /** Bords de la tête : justes, bas de la tête trop haut ou trop bas. */
+  tete?: 'ok' | 'trop-haut' | 'trop-bas';
+  teteEcart?: Ecart;
+  /** Bas de la tête replacé à la main : déplacement en fraction de la hauteur de tête (+ vers le haut de la tête). */
+  teteDecalage?: number;
+  /** Photo réorientée à la main après l'alignement sur la tête : pente à ajouter aux bords de la tête (radians). */
+  teteInclinaison?: number;
   nettete?: 'nette' | 'legere' | 'floue';
   eclairage?: 'bon' | 'sombre' | 'surexpose' | 'reflets';
   fond?: 'clair' | 'fonce' | 'motif' | 'encombre';
@@ -117,7 +123,7 @@ const REENTRAINEMENT_TOUS_LES = 10;
 const OUTIL_REFAIT: Record<string, string> = { 'butee/fiabilite': '2026-11-27T12:50:00.000Z', 'cran/est-cran': '2026-11-27T12:50:00.000Z' };
 
 /** Version du calibrage (stockée en [3] des réglages) : un calibrage plus récent est rejoué au démarrage. */
-export const CALIBRATION_VERSION = 6;
+export const CALIBRATION_VERSION = 7;
 /** Pas de correction de la butée par avis (fraction de la longueur butée → pointe). */
 const BUTEE_STEP = 0.015;
 /** Pas de correction de la pointe par avis (fraction de la longueur butée → pointe). */
@@ -132,11 +138,30 @@ const ECHELLE_STEP = 0.03;
 const CREUX_EXPONENT = 0.35;
 
 /**
- * Réglages appris des questionnaires et avis : [0] sensibilité des creux (× seuil de proéminence), [1] couverture
- * minimale d'une bande d'ombre, [2] irrégularité maximale (écart interquartile / médiane) d'une bande d'ombre,
- * [3] version du calibrage, [4] décalage appris du cran de butée (fraction de la longueur butée → pointe, + vers la pointe).
+ * Réglages appris des questionnaires et avis : [0] sensibilité des creux (× seuil de proéminence), [1] et [2] retirés
+ * (seuils de l'ancienne gomme d'ombre du détourage, toujours 0), [3] version du calibrage, [4] décalage appris du cran
+ * de butée (fraction de la longueur butée → pointe, + vers la pointe).
  */
-export const REGLAGES_PRIOR = [1, SHADOW_OPTIONS.minCoverage, SHADOW_OPTIONS.maxSpread, CALIBRATION_VERSION, 0];
+export const REGLAGES_PRIOR = [1, 0, 0, CALIBRATION_VERSION, 0];
+/** Pas d'affinage des outils du repérage (log du seuil des contours, borne d'ombre) et de la tête (fraction, radians). */
+const REPERAGE_STEP = 0.15;
+const OMBRE_STEP = 0.02;
+const TETE_STEP = 0.03;
+
+/**
+ * Retrait des données du détourage (outil supprimé, remplacé par le repérage) dans cleservia, une seule fois
+ * (calibrage v7) : poids et historique de ses perceptrons, paramètres et rendus de la gomme enregistrés avec chaque
+ * photo, réponses « détourage » des questionnaires. Les scans, placements, mesures et références restent.
+ */
+export const RETRAIT_DETOURAGE_SQL = `
+DELETE FROM perceptrons WHERE outil = 'detourage';
+DELETE FROM ponderations WHERE modele LIKE 'perceptron:detourage/%';
+UPDATE photos SET params = params - 'options' - 'features' - 'columns'
+  WHERE params ?| array['options', 'features', 'columns'];
+UPDATE photos SET rendu = rendu - 'detourage' - 'complementContour' - 'sides'
+  WHERE rendu ?| array['detourage', 'complementContour', 'sides'];
+UPDATE scan_feedback SET detourage = NULL, reponses = reponses - 'detourage' - 'detourageZones'
+  WHERE detourage IS NOT NULL OR reponses ?| array['detourage', 'detourageZones'];`;
 
 export interface KindInput {
   creux: number;
@@ -482,6 +507,8 @@ class LearningStore {
         this.resetCran = true;
         console.log('[cleservia] recalibrage v6 : décalage de la butée remis à 0 (nouveau placement du cran).');
       }
+      // v7 : détourage retiré (remplacé par le repérage) → ses données sont effacées de cleservia.
+      if (stored && !(Number(stored[3]) >= 7)) await this.retirerDetourage();
       await this.reprendreEchelles();
     } else {
       const path = filePath();
@@ -506,35 +533,47 @@ class LearningStore {
   info() {
     return {
       backend: this.backend,
-      reglages: { updates: this.reglages.updates, creuxSensibilite: this.creuxSensitivity(), ombre: this.shadowOptions(), buteeDecalage: this.buteeOffset() },
+      reglages: { updates: this.reglages.updates, creuxSensibilite: this.creuxSensitivity(), reperage: this.reperageOptions(), buteeDecalage: this.buteeOffset() },
       perceptrons: perceptrons.list().map((p) => ({ outil: p.outil, nom: p.nom, role: p.role, updates: p.updates })),
     };
   }
 
   /**
-   * Seuils de décision du retrait d'ombre (réglés par les avis), puis ajustés photo par photo par les deux perceptrons
-   * du détourage : « ombre restée » (p → 1 : couverture exigée × 0,75) et « clé rognée » (p → 1 : bande × 0,75 plus régulière).
+   * Options du repérage de la clé ajustées photo par photo par les perceptrons « reperage/seuil » (seuil des contours)
+   * et « ombre/sensibilite » (outil ombre / clé). Sans apprentissage : outils inchangés.
    */
-  shadowOptions(photo?: number[]): ShadowOptions {
-    const base = { minCoverage: this.reglages.weights[1], maxSpread: this.reglages.weights[2] };
-    if (!photo) return base;
-    const k = (nom: string) => (perceptrons.updates('detourage', nom) ? 1 - 0.5 * (perceptrons.predict('detourage', nom, photo) - 0.5) : 1);
-    return {
-      minCoverage: Math.max(0.05, Math.min(0.8, r3(base.minCoverage * k('ombre-restee')))),
-      maxSpread: Math.max(0.15, Math.min(0.6, r3(base.maxSpread * k('cle-rognee')))),
-    };
+  reperageOptions(photo?: number[]): ReperageOptions {
+    const p = (outil: string, nom: string) => (photo && perceptrons.updates(outil, nom) ? perceptrons.predict(outil, nom, photo) : 0);
+    return reperageOptions(p('reperage', 'seuil'), p('ombre', 'sensibilite'));
   }
 
-  /**
-   * Avis sur l'ombre → seuils : « ombre restée » abaisse la couverture exigée (× 0,9) ;
-   * « clé rognée » exige une bande plus présente (× 1,1) et plus régulière (× 0,9).
-   */
-  private applyShadowVerdict(v: 'ombre' | 'rogne') {
-    const [sens, cov, spr] = this.reglages.weights;
-    this.reglages.weights = v === 'ombre'
-      ? [sens, Math.max(0.05, r3(cov * 0.9)), spr, this.reglages.weights[3], this.reglages.weights[4] ?? 0]
-      : [sens, Math.min(0.8, r3(cov * 1.1)), Math.max(0.15, r3(spr * 0.9)), this.reglages.weights[3], this.reglages.weights[4] ?? 0];
-    this.reglages.updates++;
+  /** Affinage appris des bords de la tête (descripteur de la clé) : pente ajoutée et glissement du bas de la tête. */
+  teteCorrection(cle?: number[] | null): { pente: number; decalage: number } {
+    const p = (nom: string) => (cle && perceptrons.updates('tete', nom) ? perceptrons.predict('tete', nom, cle) : 0);
+    return { pente: Math.round(p('inclinaison') * 1e6) / 1e6, decalage: r3(p('decalage')) };
+  }
+
+  /** Avis sur l'ombre (outil ombre / clé) : un pas sur « ombre/sensibilite » (ombre restée → plus franc). */
+  private trainOmbre(id: string, photo: number[] | undefined, v: string | undefined, e?: Ecart): string[] {
+    if (!photo || (v !== 'ombre' && v !== 'rogne')) return [];
+    const cible = perceptrons.predict('ombre', 'sensibilite', photo) + (v === 'ombre' ? 1 : -1) * OMBRE_STEP * m(e);
+    return [perceptrons.train('ombre', 'sensibilite', photo, cible, 'questionnaire', id)];
+  }
+
+  /** Effacement unique des données du détourage (calibrage v7). */
+  private async retirerDetourage() {
+    if (!this.pg) return;
+    try {
+      // Table des perceptrons créée par leur banque : présente avant l'effacement.
+      await this.pg.query(`CREATE TABLE IF NOT EXISTS perceptrons (outil text NOT NULL, nom text NOT NULL, role text NOT NULL, entrees jsonb NOT NULL, poids jsonb NOT NULL, biais real NOT NULL DEFAULT 0, updates integer NOT NULL DEFAULT 0, updated_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (outil, nom))`);
+      await this.pg.query(RETRAIT_DETOURAGE_SQL);
+      const w = this.reglages.weights;
+      this.reglages = { weights: [w[0], 0, 0, CALIBRATION_VERSION, w[4] ?? 0], updates: this.reglages.updates + 1 };
+      await this.saveModel('retrait-detourage', null);
+      console.log('[cleservia] v7 : données du détourage retirées (perceptrons, historique, paramètres de gomme, réponses).');
+    } catch (e) {
+      console.warn(`[cleservia] retrait du détourage incomplet : ${(e as Error).message}`);
+    }
   }
 
   /**
@@ -649,6 +688,18 @@ class LearningStore {
       const tilt = r.orientation === 'pointe-haute' ? 1 : r.orientation === 'pointe-basse' ? -1 : 0;
       if (cle && tilt) t('alignement', 'correction', cle, perceptrons.predict('alignement', 'correction', cle) + tilt * ALIGN_STEP * m(r.orientationEcart));
     }
+    // Repérage : fond pris pour la clé → contours plus forts exigés (+) ; clé rognée → plus de contours (−).
+    if (r.reperage === 'fond' || r.reperage === 'rogne')
+      t('reperage', 'seuil', d.photo, perceptrons.predict('reperage', 'seuil', d.photo) + (r.reperage === 'fond' ? 1 : -1) * REPERAGE_STEP);
+    // Outil ombre / clé.
+    out.push(...this.trainOmbre(id, d.photo, r.ombre, r.ombreIntensite));
+    // Tête : bas replacé à la main (valeur exacte), sinon avis « trop haut / trop bas » ; réorientation à la main.
+    if (cle && typeof r.teteDecalage === 'number' && Number.isFinite(r.teteDecalage))
+      t('tete', 'decalage', cle, perceptrons.predict('tete', 'decalage', cle) + r.teteDecalage);
+    else if (cle && (r.tete === 'trop-haut' || r.tete === 'trop-bas'))
+      t('tete', 'decalage', cle, perceptrons.predict('tete', 'decalage', cle) + (r.tete === 'trop-bas' ? 1 : -1) * TETE_STEP * m(r.teteEcart));
+    if (cle && typeof r.teteInclinaison === 'number' && Number.isFinite(r.teteInclinaison) && Math.abs(r.teteInclinaison) > 0.0015)
+      t('tete', 'inclinaison', cle, perceptrons.predict('tete', 'inclinaison', cle) + r.teteInclinaison);
     if (d.dos && r.axe && r.axe !== 'ok') t('axe', 'decalage', d.dos, perceptrons.predict('axe', 'decalage', d.dos) + (r.axe === 'trop-bas' ? 1 : -1) * AXE_STEP * m(r.axeEcart));
     if (cle && r.echelle && r.echelle !== 'ok') {
       // Écart signalé (≈ 1 %, 3 %, 5 % et plus) → pas en log du facteur.
@@ -686,10 +737,6 @@ class LearningStore {
       this.reglages.updates++;
       effets.push(`cran de butée décalé ${r.butee === 'trop-tete' ? 'vers la pointe' : 'vers la tête'} (${(before * 100).toFixed(1)} % → ${(after * 100).toFixed(1)} % de la longueur)`);
     }
-    if (r.ombre === 'ombre' || r.ombre === 'rogne') {
-      this.applyShadowVerdict(r.ombre);
-      effets.push(r.ombre === 'ombre' ? 'retrait d’ombre plus franc' : 'retrait d’ombre plus prudent');
-    }
     effets.push(...this.trainPerceptrons(id, await perceptrons.descripteurs(id), r));
     effets.push(...(await this.adjustSeuils(id, r).catch(() => [] as string[])));
     // Lot 8 : facteur d'échelle de la référence utilisée pour ce scan (rendu.echelle.cle), corrigé par l'avis.
@@ -714,7 +761,7 @@ class LearningStore {
         await this.pg.query(
           `INSERT INTO scan_feedback (photo_id, cle_type_reel, creux_reel, creux_detectes, ombre, butee, pointe, reperes, detourage, qualite, priorites, commentaire, reponses, effets)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
-          [id, r.cleTypeReel ?? null, real ?? null, det ?? null, r.ombre ?? null, r.butee ?? null, r.pointe ?? null, r.reperes ?? null, r.detourage ?? null, r.qualite ?? null, r.priorites ?? [], r.commentaire ?? null, JSON.stringify(r), JSON.stringify(effets)],
+          [id, r.cleTypeReel ?? null, real ?? null, det ?? null, r.ombre ?? null, r.butee ?? null, r.pointe ?? null, r.reperes ?? null, null, r.qualite ?? null, r.priorites ?? [], r.commentaire ?? null, JSON.stringify(r), JSON.stringify(effets)],
         );
         if (r.ombre && r.ombre !== 'sans') await this.pg.query('UPDATE photos SET feedback = $2 WHERE id = $1', [id, r.ombre]);
         await this.saveModel('questionnaire', id);
@@ -1024,13 +1071,9 @@ class LearningStore {
   /** Avis de l'utilisateur sur l'ombre d'une photo : « ombre » restée → seuil abaissé ; clé « rognée » → relevé. */
   async feedback(id: string, verdict: Verdict) {
     await this.load();
-    if (verdict !== 'ok') this.applyShadowVerdict(verdict);
-    // Perceptrons du détourage entraînés par l'avis (ombre restée / clé rognée / juste).
+    // Outil ombre / clé affiné par l'avis (ombre restée / clé rognée).
     const d = await perceptrons.descripteurs(id);
-    if (d?.photo) {
-      perceptrons.train('detourage', 'ombre-restee', d.photo, verdict === 'ombre' ? 1 : 0, 'avis', id);
-      perceptrons.train('detourage', 'cle-rognee', d.photo, verdict === 'rogne' ? 1 : 0, 'avis', id);
-    }
+    this.trainOmbre(id, d?.photo, verdict);
     this.saving = this.saving.then(async () => {
       if (this.pg) {
         await this.pg.query('UPDATE photos SET feedback = $2 WHERE id = $1', [id, verdict]);
@@ -1110,8 +1153,10 @@ class LearningStore {
         count(*) FILTER (WHERE pointe = 'ok')::int AS pointe_ok,
         count(*) FILTER (WHERE reperes IS NOT NULL)::int AS n_reperes,
         count(*) FILTER (WHERE reperes = 'ok')::int AS reperes_ok,
-        count(*) FILTER (WHERE detourage IS NOT NULL)::int AS n_detourage,
-        count(*) FILTER (WHERE detourage = 'ok')::int AS detourage_ok
+        count(*) FILTER (WHERE reponses ? 'reperage')::int AS n_reperage,
+        count(*) FILTER (WHERE reponses->>'reperage' = 'ok')::int AS reperage_ok,
+        count(*) FILTER (WHERE reponses ? 'tete')::int AS n_tete,
+        count(*) FILTER (WHERE reponses->>'tete' = 'ok')::int AS tete_ok
       FROM scan_feedback`);
     out.questionnaires = rows[0];
     const series = await this.pg.query(
@@ -1637,7 +1682,7 @@ class LearningStore {
 function sanitizeReglages(m: Model): Model {
   const w = Array.isArray(m.weights) ? m.weights.map(Number) : [];
   const at = (i: number, lo: number, hi: number) => (Number.isFinite(w[i]) ? Math.max(lo, Math.min(hi, w[i])) : REGLAGES_PRIOR[i]);
-  return { weights: [at(0, 0.3, 2), at(1, 0.05, 0.8), at(2, 0.15, 0.6), Number.isFinite(w[3]) ? w[3] : 0, Number.isFinite(w[4]) ? clampOffset(w[4]) : 0], updates: Number.isFinite(m.updates) ? m.updates : 0 };
+  return { weights: [at(0, 0.3, 2), at(1, 0, 0), at(2, 0, 0), Number.isFinite(w[3]) ? w[3] : 0, Number.isFinite(w[4]) ? clampOffset(w[4]) : 0], updates: Number.isFinite(m.updates) ? m.updates : 0 };
 }
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
 /** Décalage de butée borné à ± 8 % de la longueur. */

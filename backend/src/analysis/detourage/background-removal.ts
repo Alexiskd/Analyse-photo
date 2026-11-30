@@ -4,11 +4,11 @@
  * la photo est affichée telle quelle.
  */
 import sharp from 'sharp';
-import { ShadowOptions, ShadowReport } from './shadow-cut';
+import { ShadowReport } from './shadow-cut';
 import { EdgeCompleteReport } from './edge-complete';
 import { FloodReport } from './border-flood';
 import { upscaleMask } from './pipeline';
-import { reperageCle } from './reperage';
+import { ReperageOptions, reperageCle } from './reperage';
 
 export interface BackgroundResult {
   alpha: Uint8Array;
@@ -26,16 +26,16 @@ export interface BackgroundResult {
 }
 
 /** Masque alpha (0 = fond, 255 = clé) aux dimensions de la photo, par la gomme de fond locale. */
-export async function removeBackground(rgb: Uint8Array, width: number, height: number, opts?: ShadowOptions): Promise<Uint8Array> {
+export async function removeBackground(rgb: Uint8Array, width: number, height: number, opts?: ReperageOptions): Promise<Uint8Array> {
   return (await removeBackgroundDetailed(rgb, width, height, opts)).alpha;
 }
 
 /** Détourage + rapport du retrait d'ombre (paramètres et rendu de la photo). */
-export async function removeBackgroundDetailed(rgb: Uint8Array, width: number, height: number, _opts?: ShadowOptions): Promise<BackgroundResult> {
+export async function removeBackgroundDetailed(rgb: Uint8Array, width: number, height: number, opts: ReperageOptions = {}): Promise<BackgroundResult> {
   // Laissé après l'envoi de la réponse : la photo s'affiche d'abord.
   await new Promise((r) => setImmediate(r));
   // Plus de détourage : la clé est seulement repérée (écart au fond + seuil d'Otsu, reperage.ts), en quelques ms.
-  const r = reperageCle(rgb, width, height);
+  const r = reperageCle(rgb, width, height, opts);
   const small = new Uint8Array(r.mask.length);
   for (let i = 0; i < small.length; i++) small[i] = r.mask[i] ? 255 : 0;
   const alpha = r.scale < 1 ? upscaleMask(small, r.width, r.height, width, height) : small;

@@ -167,6 +167,24 @@ test('outil tête : bords haut et bas de la tête, le bas donne l’inclinaison 
   assert.ok(Math.abs(r.haut.a - r.bas.a - 280 / Math.cos((deg * Math.PI) / 180)) < 4, `hauteur ${(r.haut.a - r.bas.a).toFixed(1)}`);
 });
 
+test('outil tête : affinage appris (pente ajoutée, bas de la tête glissé), bords toujours parallèles', async () => {
+  const { bordsTete } = await import('../src/analysis/mesure/key-ends');
+  const { rgb, w, h, toImg } = rotatedKey(4);
+  const seg = segment(maskOf(rgb, w, h), w, h);
+  const butee = toImg(320, 130);
+  const r0 = bordsTete(seg, butee, [1, 0], [0, -1])!;
+  const r1 = bordsTete(seg, butee, [1, 0], [0, -1], { pente: 0.02, decalage: 0.1 })!;
+  assert.ok(Math.abs(r1.bas.b - r0.bas.b - 0.02) < 1e-9, `pente ${r1.bas.b - r0.bas.b}`);
+  assert.equal(r1.haut.b, r1.bas.b, 'haut et bas de la tête parallèles');
+  const haut0 = r0.haut.a - r0.bas.a;
+  // Bas glissé de 10 % de la hauteur de tête vers le haut ; le haut ne bouge pas (à la pente près).
+  const sansPente = bordsTete(seg, butee, [1, 0], [0, -1], { decalage: 0.1 })!;
+  assert.ok(Math.abs(sansPente.bas.a - r0.bas.a - 0.1 * haut0) < 1, `bas glissé de ${(sansPente.bas.a - r0.bas.a).toFixed(1)} px`);
+  assert.ok(Math.abs(sansPente.haut.a - r0.haut.a) < 1e-6, 'haut inchangé');
+  // Sans correction : résultat identique à l'appel sans option.
+  assert.deepEqual(bordsTete(seg, butee, [1, 0], [0, -1], { pente: 0, decalage: 0 }), r0);
+});
+
 test('outil tête : tête ronde, clé tournée de 25° → direction prise sur la lame, tangentes haute et basse parallèles', async () => {
   const { bordsTete } = await import('../src/analysis/mesure/key-ends');
   const [w, h] = [1600, 1200];

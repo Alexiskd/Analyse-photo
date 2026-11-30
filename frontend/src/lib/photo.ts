@@ -30,8 +30,6 @@ export interface PreparedPhoto {
   preview: ImageBitmap | null;
   width: number;
   height: number;
-  /** Détourage fait dans le navigateur (infos enregistrées en base avec le scan). */
-  detourage?: Record<string, unknown> | null;
 }
 
 type Canvas = OffscreenCanvas | HTMLCanvasElement;
