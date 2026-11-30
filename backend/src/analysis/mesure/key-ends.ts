@@ -301,23 +301,31 @@ export interface BordTete {
   colonnes: number;
 }
 
-/** Ajustement robuste d'une droite t = a + b·s (moindres carrés, points écartés au-delà de 2,5 MAD, 3 passes). */
-function droiteRobuste(pts: Array<[number, number]>): { a: number; b: number; n: number } | null {
-  let cur = pts;
-  let res: { a: number; b: number; n: number } | null = null;
-  for (let it = 0; it < 3 && cur.length >= 5; it++) {
-    let ss = 0, st = 0, sss = 0, sst = 0;
-    for (const [s, t] of cur) (ss += s), (st += t), (sss += s * s), (sst += s * t);
-    const n = cur.length, den = n * sss - ss * ss;
-    const b = Math.abs(den) > 1e-9 ? (n * sst - ss * st) / den : 0;
-    const a = (st - b * ss) / n;
-    res = { a, b, n };
-    const r = cur.map(([s, t]) => Math.abs(t - (a + b * s)));
-    const med = [...r].sort((x, y) => x - y)[r.length >> 1];
-    const lim = Math.max(1, 2.5 * 1.4826 * med);
-    const next = cur.filter((_, i) => r[i] <= lim);
-    if (next.length === cur.length) break;
-    cur = next;
+/**
+ * Deux droites parallèles t = aA + b·s et t = aB + b·s (même pente b, ordonnées propres) ajustées ensemble par moindres
+ * carrés, points écartés au-delà de 2,5 MAD de leur droite, 3 passes : haut et bas de la tête toujours parallèles.
+ */
+function droitesParalleles(A: Array<[number, number]>, B: Array<[number, number]>): { aA: number; aB: number; b: number; nA: number; nB: number } | null {
+  let a = A, c = B;
+  let res: { aA: number; aB: number; b: number; nA: number; nB: number } | null = null;
+  for (let it = 0; it < 3 && a.length >= 5 && c.length >= 5; it++) {
+    const moy = (p: Array<[number, number]>) => p.reduce((m, [s, t]) => [m[0] + s / p.length, m[1] + t / p.length], [0, 0]);
+    const [sA, tA] = moy(a), [sB, tB] = moy(c);
+    let num = 0, den = 0;
+    for (const [s, t] of a) (num += (s - sA) * (t - tA)), (den += (s - sA) ** 2);
+    for (const [s, t] of c) (num += (s - sB) * (t - tB)), (den += (s - sB) ** 2);
+    const b = den > 1e-9 ? num / den : 0;
+    const aA = tA - b * sA, aB = tB - b * sB;
+    res = { aA, aB, b, nA: a.length, nB: c.length };
+    const garde = (p: Array<[number, number]>, a0: number) => {
+      const r = p.map(([s, t]) => Math.abs(t - (a0 + b * s)));
+      const med = [...r].sort((x, y) => x - y)[r.length >> 1];
+      const lim = Math.max(1, 2.5 * 1.4826 * med);
+      return p.filter((_, i) => r[i] <= lim);
+    };
+    const na = garde(a, aA), nc = garde(c, aB);
+    if (na.length === a.length && nc.length === c.length) break;
+    (a = na), (c = nc);
   }
   return res;
 }
@@ -326,9 +334,10 @@ function droiteRobuste(pts: Array<[number, number]>): { a: number; b: number; n:
  * Haut et bas de la tête de la clé (outil de détection de la tête) : dans le repère de l'échelle (origine au cran de
  * butée, u vers la pointe, n vers les dents), colonnes de la tête (s < 0) proches de l'épaulement, bord bas = point
  * le plus bas de chaque colonne, bord haut = le plus haut ; droite ajustée sur chacun (arrondis et coins écartés).
- * Le bord bas sert d'axe X : sa pente donne l'inclinaison de la clé, son ordonnée à l'origine le décalage de l'axe.
+ * Les deux bords sont ajustés parallèles (même pente). Le bord bas sert d'axe X : sa pente donne l'inclinaison de la
+ * clé, son ordonnée à l'origine le décalage de l'axe ; debutTete (s < 0) est le bout de la tête le long de l'axe.
  */
-export function bordsTete(seg: Segmentation, origin: Point, u: Point, n: Point): { bas: BordTete; haut: BordTete } | null {
+export function bordsTete(seg: Segmentation, origin: Point, u: Point, n: Point): { bas: BordTete; haut: BordTete; debutTete: number } | null {
   const f = keyFrame(seg);
   if (!f) return null;
   const { width: w, height: h, labels, scale } = seg;
@@ -355,14 +364,10 @@ export function bordsTete(seg: Segmentation, origin: Point, u: Point, n: Point):
   const headLen = -ks[0];
   const s0 = -0.62 * headLen, s1 = -Math.max(2, 0.02 * headLen);
   const pick = (m: Map<number, number>) => ks.filter((k) => k + 0.5 >= s0 && k + 0.5 <= s1).map((k) => [k + 0.5, m.get(k)!] as [number, number]);
-  const fb = droiteRobuste(pick(lo)), fh = droiteRobuste(pick(hi));
-  if (!fb || !fh) return null;
+  const d = droitesParalleles(pick(lo), pick(hi));
+  if (!d) return null;
   const at = (s: number, t: number): Point => [origin[0] + s * ux + t * nx, origin[1] + s * uy + t * ny];
-  const bord = (d: { a: number; b: number; n: number }): BordTete => ({
-    a: d.a,
-    b: d.b,
-    seg: [at(ks[0], d.a + d.b * ks[0]), at(0, d.a)],
-    colonnes: d.n,
-  });
-  return { bas: bord(fb), haut: bord(fh) };
+  // Bords tracés sur toute la tête, du bout de la tête au cran de butée (s = 0).
+  const bord = (a: number, colonnes: number): BordTete => ({ a, b: d.b, seg: [at(ks[0], a + d.b * ks[0]), at(0, a)], colonnes });
+  return { bas: bord(d.aA, d.nA), haut: bord(d.aB, d.nB), debutTete: ks[0] };
 }
