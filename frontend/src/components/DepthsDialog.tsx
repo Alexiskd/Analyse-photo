@@ -48,7 +48,6 @@ export function DepthsDialog({ onClose }: { onClose: () => void }) {
   const [rows, setRows] = useState<api.ScanDepths[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [all, setAll] = useState(true);
   const [counts, setCounts] = useState<api.BaseInfo | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   /** Réadaptation du modèle sur les scans corrigés : en cours, détail ouvert, erreur. */
@@ -87,18 +86,6 @@ export function DepthsDialog({ onClose }: { onClose: () => void }) {
   useEffect(load, []);
 
   const withMm = rows?.filter((r) => effectif(r).profondeursMm.length) ?? [];
-  const shown = all ? (rows ?? []) : withMm;
-  // Scans regroupés par fabricant et référence saisis (les plus fournies d'abord), ceux sans référence à la fin.
-  const groupes = (() => {
-    const m = new Map<string, { cle: string; titre: string; rows: api.ScanDepths[] }>();
-    for (const r of shown) {
-      const cle = r.fabRef?.cle ?? '';
-      const titre = r.fabRef ? [r.fabRef.fabricant, r.fabRef.reference].filter(Boolean).join(' · ') : 'Sans référence saisie';
-      if (!m.has(cle)) m.set(cle, { cle, titre, rows: [] });
-      m.get(cle)!.rows.push(r);
-    }
-    return [...m.values()].sort((a, b) => (a.cle === '' ? 1 : 0) - (b.cle === '' ? 1 : 0) || b.rows.length - a.rows.length || a.titre.localeCompare(b.titre));
-  })();
   // Compteurs sur les valeurs corrigées par le formulaire quand il y en a.
   const nCut = rows?.filter((r) => effectif(r).cleType === 'taillee').length ?? 0;
   const nBlank = rows?.filter((r) => effectif(r).cleType === 'ebauche').length ?? 0;
@@ -255,86 +242,67 @@ export function DepthsDialog({ onClose }: { onClose: () => void }) {
         {rows && (
           <div className="mb-2.5 flex flex-wrap items-center gap-2">
             <span className="flex-1 text-xs text-slate-600">
-              {withMm.length} scan{withMm.length > 1 ? 's' : ''} en mm sur {rows.length} enregistré{rows.length > 1 ? 's' : ''}.
+              <b className="text-slate-900">{rows.length}</b> scan{rows.length > 1 ? 's' : ''} en base, du plus récent au plus ancien · {withMm.length} avec profondeurs en mm.
             </span>
-            <Button size="small" onClick={() => setAll(!all)} sx={{ textTransform: 'none' }}>
-              {all ? 'Seulement en mm' : 'Tous les scans'}
-            </Button>
             <Button
               size="small"
               variant="contained"
-              disabled={!withMm.length}
-              onClick={() => download(new Blob([toCsv(withMm)], { type: 'text/csv;charset=utf-8' }), 'profondeurs-creux-mm.csv')}
+              disabled={!rows.length}
+              onClick={() => download(new Blob([toCsv(rows)], { type: 'text/csv;charset=utf-8' }), 'scans-cleservia.csv')}
               sx={{ textTransform: 'none', borderRadius: 5 }}
             >
               Exporter (CSV)
             </Button>
           </div>
         )}
-        {rows && !shown.length && <p className="p-4 text-center text-sm text-slate-500">Aucun scan avec des profondeurs en mm pour l’instant (échelle posée par la référence de la clé).</p>}
-        {groupes.map((g) => (
-        <section key={g.cle} className="mb-3">
-          <h3 className="m-0 mb-1.5 flex items-baseline gap-2 px-1 text-sm font-bold text-slate-900">
-            {g.titre}
-            <span className="text-xs font-medium text-slate-500">
-              {g.rows.length} scan{g.rows.length > 1 ? 's' : ''}
-            </span>
-          </h3>
-        <ul className="m-0 flex list-none flex-col gap-2 p-0">
-          {g.rows.map((r) => {
-            const e = effectif(r);
-            return (
-            <li key={r.id} className="rounded-2xl bg-white p-3 shadow-sm ring-1 ring-slate-200">
-              <button onClick={() => toggle(r.id)} className="float-right ml-2 rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-200">
-                {open === r.id ? 'Masquer' : 'Tout afficher'}
-              </button>
-              <div className="flex flex-wrap items-baseline gap-x-2 text-sm">
-                <b className="text-slate-900">{r.fabRef ? [r.fabRef.fabricant, r.fabRef.reference].filter(Boolean).join(' · ') : (r.reference ?? 'Référence inconnue')}</b>
-                {e.cleType && (
-                  <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${e.cleType === 'taillee' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'}`}>
-                    {e.cleType === 'taillee' ? 'Clé taillée' : 'Ébauche'}
-                  </span>
-                )}
-                {e.nbProfils && (
-                  <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${e.nbProfils === 2 ? 'bg-sky-100 text-sky-900' : 'bg-slate-100 text-slate-700'}`}>
-                    {e.nbProfils === 2 ? '2 profils' : '1 profil'}
-                  </span>
-                )}
-                {typeof e.creux === 'number' && <span className="text-xs text-slate-500">{e.creux} creux</span>}
-                {e.corrige && <span className="rounded-full bg-violet-100 px-2 py-0.5 text-[11px] font-bold text-violet-900">Corrigé par le formulaire</span>}
-                {e.confirme && <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 ring-1 ring-emerald-200">Confirmé par le formulaire</span>}
-                <span className="text-xs text-slate-500">{date(r.createdAt)}</span>
-                {r.fichier && <span className="truncate text-xs text-slate-400">{r.fichier}</span>}
-              </div>
-              {r.corrige && (r.corrige.corrections.length > 0 || r.corrige.placements.length > 0) && (
-                // Ce que le formulaire a corrigé (valeurs remplacées) et les placements signalés faux.
-                <ul className="m-0 mt-1.5 list-none space-y-0.5 rounded-xl bg-violet-50 p-2 text-xs text-violet-950 ring-1 ring-violet-100">
-                  {r.corrige.corrections.map((c) => (
-                    <li key={c}>✎ {c}</li>
-                  ))}
-                  {r.corrige.placements.map((c) => (
-                    <li key={c} className="text-violet-800/80">• à corriger : {c}</li>
-                  ))}
-                </ul>
-              )}
-              {e.profondeursMm.length ? (
-                <div className="mt-1.5 flex flex-wrap gap-1.5">
-                  {e.profondeursMm.map((v, i) => (
-                    <span key={i} className="rounded-full bg-slate-100 px-2.5 py-1 text-[13px] font-medium text-slate-800">
-                      {i + 1} : {mm(v)} mm
-                    </span>
-                  ))}
-                </div>
-              ) : (
-                <p className="m-0 mt-1 text-xs text-slate-500">Pas d’échelle en mm pour ce scan.</p>
-              )}
-              {open === r.id && <ScanDetailView id={r.id} detail={details[r.id]} />}
-            </li>
-            );
-          })}
-        </ul>
-        </section>
-        ))}
+        {rows && !rows.length && <p className="p-4 text-center text-sm text-slate-500">Aucun scan enregistré en base pour l’instant.</p>}
+        {rows && rows.length > 0 && (
+          <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
+            {rows.map((r, n) => {
+              const e = effectif(r);
+              const titre = r.fabRef ? [r.fabRef.fabricant, r.fabRef.reference].filter(Boolean).join(' · ') : (r.reference ?? null);
+              return (
+                <li key={r.id} className="rounded-xl bg-white p-2.5 shadow-sm ring-1 ring-slate-200">
+                  <div className="flex items-center gap-2.5">
+                    <span className="w-8 shrink-0 text-right text-[11px] font-semibold tabular-nums text-slate-400">{rows.length - n}</span>
+                    <img src={`/api/learning/photos/${r.id}/image`} alt="" loading="lazy" className="h-10 w-16 shrink-0 rounded-md bg-slate-100 object-contain ring-1 ring-slate-200" onError={(ev) => ((ev.target as HTMLImageElement).style.visibility = 'hidden')} />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-baseline gap-x-1.5 text-[13px]">
+                        <b className="truncate text-slate-900">{titre ?? 'Sans référence'}</b>
+                        {e.cleType && (
+                          <span className={`rounded-full px-1.5 py-px text-[10px] font-bold ${e.cleType === 'taillee' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'}`}>
+                            {e.cleType === 'taillee' ? 'Taillée' : 'Ébauche'}
+                          </span>
+                        )}
+                        {e.nbProfils === 2 && <span className="rounded-full bg-sky-100 px-1.5 py-px text-[10px] font-bold text-sky-900">2 profils</span>}
+                        {typeof e.creux === 'number' && <span className="text-[11px] text-slate-500">{e.creux} creux</span>}
+                        {e.corrige && <span className="rounded-full bg-violet-100 px-1.5 py-px text-[10px] font-bold text-violet-900">Corrigé</span>}
+                      </div>
+                      <div className="truncate text-[11px] text-slate-500">
+                        {date(r.createdAt)}
+                        {r.fichier && <> · {r.fichier}</>}
+                      </div>
+                    </div>
+                    <button onClick={() => toggle(r.id)} className="shrink-0 rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-200">
+                      {open === r.id ? 'Masquer' : 'Détail'}
+                    </button>
+                  </div>
+                  {e.profondeursMm.length > 0 && (
+                    <div className="mt-1.5 flex flex-wrap gap-1 pl-[106px]">
+                      {e.profondeursMm.map((v, i) => (
+                        <span key={i} className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[12px] font-medium tabular-nums text-slate-800">
+                          {i + 1} : {mm(v)}
+                        </span>
+                      ))}
+                      <span className="self-center text-[11px] text-slate-400">mm</span>
+                    </div>
+                  )}
+                  {open === r.id && <ScanDetailView id={r.id} detail={details[r.id]} />}
+                </li>
+              );
+            })}
+          </ul>
+        )}
       </DialogContent>
     </Dialog>
   );
