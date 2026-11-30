@@ -303,11 +303,9 @@ function sourceReady(s: CanvasImageSource): boolean {
 
 const DENSE_COLOR = 'rgba(255, 213, 0, 0.35)';
 const CREUX_COLOR = '#ff4081';
-/** Sommet des dents (outil « dents »). */
-const DENT_COLOR = '#22d3ee';
 
 /**
- * Profil dense : un trait par repère (axe X → contour), fonds de creux numérotés avec leur profondeur.
+ * Profil dense : un trait par repère (axe X → contour).
  * Chaque repère s'arrête sur la ligne du côté plat (`flat`, segment du guide « Côté plat ») : la base du trait
  * est ramenée à l'intersection avec cette ligne (raccourcie sous la tête ronde, prolongée si elle la dépassait).
  */
@@ -315,8 +313,8 @@ function drawDense(
   ctx: CanvasRenderingContext2D,
   view: View,
   d: DenseProfile,
-  labels = true,
-  compact = false,
+  _labels = true,
+  _compact = false,
   flat: [Point, Point] | null = null,
 ) {
   ctx.save();
@@ -345,43 +343,7 @@ function drawDense(
     ctx.lineTo(b[0], b[1]);
   }
   ctx.stroke();
-  // Smartphone : libellés des creux (numéro + profondeur) un peu plus petits sur petit écran.
-  ctx.font = `bold ${compact ? 10 : 11}px Roboto, Arial`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'bottom';
-  for (const c of d.creux) {
-    const [x, y] = toScreen(view, c.bottom);
-    ctx.fillStyle = CREUX_COLOR;
-    ctx.beginPath();
-    ctx.arc(x, y, 3.5, 0, Math.PI * 2);
-    ctx.fill();
-    // Profondeur affichée par le repère du creux (un seul libellé) quand les profondeurs des repères sont connues.
-    if (!labels) continue;
-    const depth = c.depthMm !== null ? `${c.depthMm.toFixed(2)} mm` : `${c.depthPx.toFixed(1)} px`;
-    ctx.fillStyle = 'rgba(15,18,22,0.85)';
-    const label = `${c.index} · ${depth}`;
-    const tw = ctx.measureText(label).width + 6;
-    ctx.fillRect(x - tw / 2, y - 22, tw, 14);
-    ctx.fillStyle = CREUX_COLOR;
-    ctx.fillText(label, x, y - 9);
-  }
-  // Outil « dents » : sommet de chaque dent des deux bords (losange) et son numéro, posé vers l'extérieur de la lame.
-  ctx.textBaseline = 'middle';
-  for (const t of d.dents ?? []) {
-    const [x, y] = toScreen(view, t.sommet);
-    ctx.fillStyle = DENT_COLOR;
-    ctx.beginPath();
-    ctx.moveTo(x, y - 4);
-    ctx.lineTo(x + 4, y);
-    ctx.lineTo(x, y + 4);
-    ctx.lineTo(x - 4, y);
-    ctx.closePath();
-    ctx.fill();
-    if (compact) continue;
-    const [px, py] = toScreen(view, t.pied);
-    const dl = Math.hypot(x - px, y - py) || 1;
-    ctx.fillText(`D${t.index}`, x + ((x - px) / dl) * 12, y + ((y - py) / dl) * 12);
-  }
+  // Creux (points roses) : dessinés sur le haut de chaque repère de creux (calque des repères) ; dents non affichées.
   ctx.restore();
 }
 
@@ -739,6 +701,16 @@ export function Viewer(p: Props) {
       ctx.moveTo(x1, y1);
       ctx.lineTo(x2, y2);
       ctx.stroke();
+      // Position du creux (point rose) : sur le haut du repère — extrémité vers les dents (nord de l'écran), ou vers le
+      // bas pour un creux du bord du bas (double profil, repère violet).
+      const bas = latest.current.annotationColors?.[i] === '#b388ff';
+      const [cx, cy] = (bas ? y1 > y2 : y1 < y2) ? [x1, y1] : [x2, y2];
+      ctx.save();
+      ctx.fillStyle = CREUX_COLOR;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
       // Numéro du repère et, si l'échelle est connue, sa profondeur en mm (distance au bas de la clé).
       const d = latest.current.depths ? (latest.current.depths[i] ?? null) : depthMm([a, b], axes);
       ctx.fillText(d === null ? String(i + 1) : `${i + 1} · ${mm3(d)} mm`, x2 + 7, y2 - 2);
