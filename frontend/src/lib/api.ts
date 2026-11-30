@@ -300,7 +300,7 @@ export interface ScanDepths {
   } | null;
 }
 /** Profondeurs en mm de tous les scans enregistrés dans cleservia (plus récents d'abord). */
-export const scanDepths = (limit = 500) => request<ScanDepths[]>(`/api/learning/profondeurs?limit=${limit}`);
+export const scanDepths = (limit: number | 'all' = 'all') => request<ScanDepths[]>(`/api/learning/profondeurs?limit=${limit}`);
 
 /** Tout ce qui est enregistré en base pour un scan : photo, placement (mesures complètes), questionnaires. */
 export interface ScanDetail {

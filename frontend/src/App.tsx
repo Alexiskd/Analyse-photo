@@ -31,7 +31,7 @@ const SHOW_BITTING = false;
 /** Profil de taille superposé à la photo (courbe de hauteur de lame + coupes numérotées) : lu automatiquement. */
 const SHOW_PROFILE = true;
 import { AntiOcrShield } from './components/AntiOcr';
-import { DenseProfileCard } from './components/DenseProfileCard';
+import { EcartsCard } from './components/EcartsCard';
 import { KeyKindBadge, type KeyKindInfo, keyKindOf } from './components/KeyKindBadge';
 import { DepthsDialog } from './components/DepthsDialog';
 import { FabRefFields } from './components/FabRefFields';
@@ -437,7 +437,7 @@ export default function App() {
    * (le long de Y), et non plus depuis la dent la plus haute. Conversion px → mm enregistrée selon l'échelle
    * donnée par l'utilisateur, résultat arrondi au dixième de mm. null sans échelle en mm.
    */
-  const markerDepths = useMemo(() => {
+  const depthsOf = (real: boolean) => {
     if (!axes || axes.unit === 'px' || !dense?.lines.length) return null;
     const gp = (editedGuides ?? teethAndFlatGuides(axes.frame, dense.lines, null, false, dense.niveaux))[1];
     if (!gp) return null;
@@ -450,7 +450,7 @@ export default function App() {
     // Lot 11 : repères automatiques des creux → hauteur du fond au-dessus de la droite du dos, mesurée par le serveur.
     const key = (p: Point) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`;
     // Profondeur réelle calibrée (130 sous-outils, 13 perceptrons) si disponible, sinon hauteur mesurée au-dessus du dos.
-    const fromServer = new Map(flatEdited ? [] : dense.creux.filter((c) => (c.profondeurReelleMm ?? c.hauteurDosMm) != null).map((c) => [key(c.bottom), (c.profondeurReelleMm ?? c.hauteurDosMm) as number]));
+    const fromServer = new Map(flatEdited ? [] : dense.creux.filter((c) => (real ? (c.profondeurReelleMm ?? c.hauteurDosMm) : c.hauteurDosMm) != null).map((c) => [key(c.bottom), (real ? (c.profondeurReelleMm ?? c.hauteurDosMm) : c.hauteurDosMm) as number]));
     const collee = editedGuides && editedGuides.length >= 2;
     return gluedAnnotations.map((a) => {
       const s = fromServer.get(key(a[1])) ?? fromServer.get(key(a[0]));
@@ -460,7 +460,10 @@ export default function App() {
       const h = depthMm(a, axes);
       return h === null ? null : Math.round(Math.max(0, h - flatMm) * 10) / 10;
     });
-  }, [axes, dense, gluedAnnotations, editedGuides, flatEdited]);
+  };
+  const markerDepths = useMemo(() => depthsOf(true), [axes, dense, gluedAnnotations, editedGuides, flatEdited]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Écart mesuré fond du creux → bas plat (bord opposé en double profil), sans correction : panneau Repères profondeur.
+  const ecartDepths = useMemo(() => depthsOf(false), [axes, dense, gluedAnnotations, editedGuides, flatEdited]); // eslint-disable-line react-hooks/exhaustive-deps
   const markerDepthsRef = useRef<Array<number | null> | null>(null);
   markerDepthsRef.current = markerDepths;
   /**
@@ -1341,7 +1344,7 @@ export default function App() {
   // Placement validé : ajout, retrait de repères et double profil verrouillés jusqu'à « Validé » (déverrouiller).
   const toolDisabled = (t: (typeof tools)[number]) => busy || (!!t.needsImage && !(image && keyKind)) || (!!t.locked && fixe);
 
-  const measure = (part: 'reperes' | 'echelle') => (
+  const measure = (part: 'echelle') => (
     <MeasureTable
       part={part}
       annotations={gluedAnnotations}
@@ -1366,8 +1369,16 @@ export default function App() {
       </>
     ) : (
       <>
-        {measure('reperes')}
-        {dense && <DenseProfileCard dense={dense} />}
+        <EcartsCard
+          annotations={gluedAnnotations}
+          depths={ecartDepths}
+          dense={dense}
+          double={double}
+          selected={selected}
+          onSelect={setSelected}
+          estimeePct={mmAxes?.estimee?.incertitudePct ?? null}
+          onButeeAdjust={mmAxes ? adjustButee : undefined}
+        />
       </>
     );
 
@@ -1459,7 +1470,7 @@ export default function App() {
         {!mobile && image && panel && (
           <aside className="flex w-[380px] shrink-0 flex-col overflow-auto border-l border-slate-200 bg-white">
             <div className="sticky top-0 z-[1] border-b border-slate-200 bg-white/95 px-4 py-2.5 text-sm font-bold text-slate-800 backdrop-blur">
-              {panel === 'echelle' ? 'Échelle de la clé' : `Repères de profondeur (${annotations.length})`}
+              {panel === 'echelle' ? 'Échelle de la clé' : 'Repères de profondeur'}
             </div>
             {panelBody}
           </aside>
@@ -1506,7 +1517,7 @@ export default function App() {
             slotProps={{ paper: { sx: { borderTopLeftRadius: 24, borderTopRightRadius: 24, maxHeight: '74dvh', pb: 'env(safe-area-inset-bottom)' } } }}
           >
             <div className="mx-auto mb-1 mt-2.5 h-1.5 w-10 rounded-full bg-slate-300" />
-            <div className="px-4 pb-1 text-sm font-bold text-slate-800">{panel === 'echelle' ? 'Échelle de la clé' : `Repères de profondeur (${annotations.length})`}</div>
+            <div className="px-4 pb-1 text-sm font-bold text-slate-800">{panel === 'echelle' ? 'Échelle de la clé' : 'Repères de profondeur'}</div>
             <Box sx={{ overflow: 'auto' }}>{panelBody}</Box>
           </SwipeableDrawer>
         </>

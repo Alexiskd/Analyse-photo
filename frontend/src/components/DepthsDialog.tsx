@@ -78,7 +78,7 @@ export function DepthsDialog({ onClose }: { onClose: () => void }) {
     setLoading(true);
     setError(null);
     api
-      .scanDepths(2000)
+      .scanDepths('all')
       .then(setRows)
       .then(() => api.baseCounts().then(setCounts).catch(() => setCounts(null)))
       .catch((e: Error) => setError(e.message))
