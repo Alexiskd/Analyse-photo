@@ -12,6 +12,7 @@ import { filterSurface, refineMaskEdges } from './surface-filter';
 import { cutShadow, ShadowOptions, ShadowReport } from './shadow-cut';
 import { EdgeCompleteReport, completeFromEdges } from './edge-complete';
 import { FloodReport, borderFloodMask } from './border-flood';
+import { refineEdgesFullRes } from './edge-fullres';
 
 const WORK_EDGE = 1200;
 
@@ -73,6 +74,8 @@ export async function removeBackgroundDetailed(rgb: Uint8Array, width: number, h
     .toBuffer();
   if (full.length !== width * height) throw new Error('masque de taille inattendue');
   const alpha = new Uint8Array(full.buffer, full.byteOffset, full.length);
+  // Détourage précis : bord du masque repris à la pleine résolution de la photo (sous-pixel, anticrénelé).
+  if (scale < 1) refineEdgesFullRes(alpha, rgb, width, height, scale);
   const t4 = performance.now();
   let fg = 0;
   for (let i = 0; i < alpha.length; i += 16) if (alpha[i] >= 128) fg++;
