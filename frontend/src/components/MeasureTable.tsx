@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { AntiOcrText } from './AntiOcr';
-import { Box, Button, InputAdornment, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
+import { Box, Button, InputAdornment, Table, TableBody, TableCell, TableHead, TableRow, TextField } from '@mui/material';
+import { Kpi, KpiGrid, Note, Section, tableSx } from './ResultUi';
 import type { Annotation, Axes } from '../types';
 import { mm3 } from '../lib/depth';
 
@@ -62,12 +63,20 @@ export function MeasureTable({ annotations, onButeeAdjust, selected, onSelect, s
   const mean = vals.length ? vals.reduce((s, v) => s + v, 0) / vals.length : null;
   const max = vals.length ? Math.max(...vals) : null;
 
+  const estimee = hasScale ? axes!.estimee ?? null : null;
+  const footer = hasScale
+    ? scaleSource
+    : showScale
+      ? 'Pas encore d’échelle en mm : saisir la distance réelle X et/ou Y ci-dessus pour obtenir les profondeurs exactes en mm.'
+      : est
+        ? `Profondeurs estimées (± ${est.incertitudePct} %) d’après ${origine(est)}. Saisir l’échelle dans « Échelle clé » pour la mesure exacte.`
+        : 'Profondeurs en px : saisir l’échelle dans « Échelle clé » pour les obtenir en mm.';
+
   return (
     <>
       {showScale && onRealDim && (
-        <Box sx={{ px: 1.5, pt: 1.5, pb: 1, borderBottom: 1, borderColor: 'divider' }}>
-          <Typography variant="subtitle2" sx={{ mb: 1 }}>Échelle (distances réelles)</Typography>
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 1.5 }}>
+        <Section title="Échelle (distances réelles)" chips={estimee ? [{ label: `Estimée ± ${estimee.incertitudePct} %`, tone: 'info' }] : hasScale ? [{ label: 'Saisie', tone: 'ok' }] : []}>
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 1.5, p: 1.5 }}>
             <DimInput
               label="X : butée → pointe"
               value={curX}
@@ -83,75 +92,68 @@ export function MeasureTable({ annotations, onButeeAdjust, selected, onSelect, s
               onCommit={(v) => onRealDim('y', v)}
             />
           </Box>
-          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
-            Saisir la distance réelle entre les deux points : seule l’échelle change, rien n’est déplacé sur la photo.
-            {' '}Chaque échelle saisie est enregistrée et sert à estimer celle des prochaines clés.
-          </Typography>
+          <Note>
+            {estimee
+              ? `Échelle estimée posée automatiquement d’après ${estimee.source === 'apprise' ? `${estimee.echantillons} échelle${estimee.echantillons > 1 ? 's' : ''} saisie${estimee.echantillons > 1 ? 's' : ''} sur des clés ressemblantes` : 'les cotes typiques d’une clé plate'}. Saisir une distance réelle pour la remplacer : seule l’échelle change, rien n’est déplacé sur la photo.`
+              : 'Saisir la distance réelle entre les deux points : seule l’échelle change, rien n’est déplacé sur la photo. Chaque échelle saisie est enregistrée et sert à estimer celle des prochaines clés.'}
+          </Note>
           {!hasScale && estimate && (
-            <Typography variant="caption" sx={{ display: 'block', mt: 0.5, color: 'info.main' }}>
+            <Note tone="info">
               Échelle estimée : ≈ {fr(Math.round(estimate.mmPerPx * 100000) / 100)} µm/px (± {estimate.incertitudePct} %) — {origine(estimate)}.
-            </Typography>
+            </Note>
           )}
-        </Box>
-      )}
-      {showDepths && hasScale && vals.length > 0 && (
-        <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap', px: 1.5, py: 1, fontSize: 13 }}>
-          <span>{vals.length} repère{vals.length > 1 ? 's' : ''}</span>
-          <span>Profondeur moyenne : <b>{mm3(mean!)} mm</b></span>
-          <span>Max : <b>{mm3(max!)} mm</b></span>
-        </Box>
+          <Note tone={hasScale ? undefined : 'warn'}>{footer}</Note>
+        </Section>
       )}
       {showDepths && (
-      <>
-      <Table size="small" stickyHeader>
-        <TableHead>
-          <TableRow>
-            <TableCell align="center">Repère</TableCell>
-            <TableCell align="center">{est ? 'Profondeur estimée (mm)' : 'Profondeur (mm)'}</TableCell>
-          </TableRow>
-        </TableHead>
-        <TableBody>
-          {hasScale && onButeeAdjust && (
-            <TableRow>
-              <TableCell align="center" sx={{ color: '#ff8a00', fontWeight: 600 }}>0 · Butée</TableCell>
-              <TableCell align="center">
-                <Box sx={{ display: 'inline-flex', gap: 0.5 }}>
-                  <Button size="small" variant="outlined" sx={{ minWidth: 32, px: 0.5 }} title="Raccourcir le repère Butée" onClick={() => onButeeAdjust(-1)}>−</Button>
-                  <Button size="small" variant="outlined" sx={{ minWidth: 32, px: 0.5 }} title="Allonger le repère Butée" onClick={() => onButeeAdjust(1)}>+</Button>
-                </Box>
-              </TableCell>
-            </TableRow>
+        <Section
+          title="Repères de profondeur"
+          chips={[{ label: `${annotations.length} repère${annotations.length > 1 ? 's' : ''}`, tone: 'accent' }, ...(estimee ? [{ label: `Échelle estimée ± ${estimee.incertitudePct} %`, tone: 'info' as const }] : [])]}
+        >
+          {hasScale && vals.length > 0 && (
+            <KpiGrid>
+              <Kpi strong label="Profondeur moy." value={`${mm3(mean!)} mm`} />
+              <Kpi label="Max" value={`${mm3(max!)} mm`} />
+              <Kpi label="Repères mesurés" value={vals.length} />
+            </KpiGrid>
           )}
-          {annotations.map((_, i) => {
-            const v = hasScale && depths ? (depths[i] ?? null) : null;
-            const e = est ? (estimated![i] ?? null) : null;
-            return (
-              <TableRow key={i} hover selected={selected.has(i)} onClick={() => toggle(i)} sx={{ cursor: 'pointer' }}>
-                <TableCell align="center">{i + 1}</TableCell>
-                <TableCell align="center" data-anti-ocr sx={e !== null ? { color: 'info.main', fontStyle: 'italic' } : undefined}>
-                  {v !== null ? <AntiOcrText text={mm3(v)} size={13} /> : e !== null ? `≈ ${e.toLocaleString('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}` : '—'}
-                </TableCell>
+          <Table size="small" stickyHeader sx={tableSx}>
+            <TableHead>
+              <TableRow>
+                <TableCell align="center">Repère</TableCell>
+                <TableCell align="center">{est ? 'Profondeur estimée (mm)' : 'Profondeur (mm)'}</TableCell>
               </TableRow>
-            );
-          })}
-        </TableBody>
-      </Table>
-      {!annotations.length && (
-        <Typography variant="body2" color="text.secondary" sx={{ p: 2 }}>
-          Aucun repère. Les repères des creux se posent automatiquement dès que la clé est détectée.
-        </Typography>
+            </TableHead>
+            <TableBody>
+              {hasScale && onButeeAdjust && (
+                <TableRow>
+                  <TableCell align="center" sx={{ color: '#ff8a00', fontWeight: 700 }}>0 · Butée</TableCell>
+                  <TableCell align="center">
+                    <Box sx={{ display: 'inline-flex', gap: 0.5 }}>
+                      <Button size="small" variant="outlined" sx={{ minWidth: 30, height: 24, px: 0.5, borderRadius: 1.5 }} title="Raccourcir le repère Butée" onClick={() => onButeeAdjust(-1)}>−</Button>
+                      <Button size="small" variant="outlined" sx={{ minWidth: 30, height: 24, px: 0.5, borderRadius: 1.5 }} title="Allonger le repère Butée" onClick={() => onButeeAdjust(1)}>+</Button>
+                    </Box>
+                  </TableCell>
+                </TableRow>
+              )}
+              {annotations.map((_, i) => {
+                const v = hasScale && depths ? (depths[i] ?? null) : null;
+                const e = est ? (estimated![i] ?? null) : null;
+                return (
+                  <TableRow key={i} hover selected={selected.has(i)} onClick={() => toggle(i)} sx={{ cursor: 'pointer' }}>
+                    <TableCell align="center" sx={{ fontWeight: 700, color: '#b35a00' }}>{i + 1}</TableCell>
+                    <TableCell align="center" data-anti-ocr sx={e !== null ? { color: 'info.main', fontStyle: 'italic' } : { fontWeight: 600 }}>
+                      {v !== null ? <AntiOcrText text={mm3(v)} size={13} weight={600} /> : e !== null ? `≈ ${e.toLocaleString('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}` : '—'}
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+          {!annotations.length && <Note>Aucun repère. Les repères des creux se posent automatiquement dès que la clé est détectée.</Note>}
+          <Note tone={hasScale ? undefined : 'warn'}>{footer}</Note>
+        </Section>
       )}
-      </>
-      )}
-      <Typography variant="caption" color={hasScale ? 'text.secondary' : 'warning.main'} sx={{ display: 'block', px: 2, py: 1 }}>
-        {hasScale
-          ? scaleSource
-          : showScale
-            ? 'Pas encore d’échelle en mm : saisir la distance réelle X et/ou Y ci-dessus pour obtenir les profondeurs exactes en mm.'
-            : est
-              ? `Profondeurs estimées (± ${est.incertitudePct} %) d’après ${origine(est)}. Saisir l’échelle dans « Échelle clé » pour la mesure exacte.`
-              : 'Profondeurs en px : saisir l’échelle dans « Échelle clé » pour les obtenir en mm.'}
-      </Typography>
     </>
   );
 }

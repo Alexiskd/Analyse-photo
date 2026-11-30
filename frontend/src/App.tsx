@@ -475,9 +475,12 @@ export default function App() {
     if (!px) return setInfo(axis === 'x' ? 'Butée → pointe non détectée.' : 'Côté plat → dent la plus haute non détecté.');
     const k = mm / px;
     const isMm = axes.unit === 'mm';
-    const mmPerPx = axis === 'x' ? k : isMm ? axes.mmPerPx : k;
-    const mmPerPxY = axis === 'y' ? k : isMm ? (axes.mmPerPxY ?? axes.mmPerPx) : k;
-    setAxes({ ...axes, unit: 'mm', mmPerPx, mmPerPxY, keyLengthMm: Math.round(axes.frame.lengthPx * mmPerPx * 1000) / 1000, stepMm: 1, pose: null, fromMarkers: undefined });
+    // Échelle estimée remplacée par une saisie : l'autre axe garde son estimation, corrigée du même rapport (zoom réel).
+    const yEst = axes.mmPerPxY ?? axes.mmPerPx;
+    const r = axes.estimee ? (axis === 'x' ? k / axes.mmPerPx : k / yEst) : 1;
+    const mmPerPx = axis === 'x' ? k : isMm ? axes.mmPerPx * r : k;
+    const mmPerPxY = axis === 'y' ? k : isMm ? yEst * r : k;
+    setAxes({ ...axes, unit: 'mm', mmPerPx, mmPerPxY, keyLengthMm: Math.round(axes.frame.lengthPx * mmPerPx * 1000) / 1000, stepMm: 1, pose: null, fromMarkers: undefined, estimee: undefined });
     setRefScale({ imageId: image.id, libelle: 'distances saisies (repères)' });
     // Échelle saisie : enregistrée et apprise (pondération + perceptron de l'axe) pour estimer les prochaines clés.
     const em = echelleMesures();
@@ -505,6 +508,25 @@ export default function App() {
     };
   }, [image?.id, !!dense, keyKind?.kind, dense?.nbProfils, axes?.frame.lengthPx]); // eslint-disable-line react-hooks/exhaustive-deps
   const estimation = image && echEst?.imageId === image.id ? echEst.e : null;
+  // Échelle estimée posée automatiquement par défaut : toute clé encore en px passe en mm (X d'après mm/px estimé,
+  // Y d'après la largeur estimée si connue). Une distance saisie dans « Échelle clé » la remplace.
+  useEffect(() => {
+    if (!image || !axes || axes.unit !== 'px' || !estimation || !(estimation.mmPerPx > 0)) return;
+    const m = refMesures();
+    const kx = estimation.mmPerPx;
+    const ky = estimation.largeurMm && m?.largeurPx ? estimation.largeurMm / m.largeurPx : kx;
+    setAxes({
+      ...axes,
+      unit: 'mm',
+      mmPerPx: kx,
+      mmPerPxY: ky,
+      keyLengthMm: Math.round(axes.frame.lengthPx * kx * 1000) / 1000,
+      stepMm: 1,
+      pose: null,
+      fromMarkers: undefined,
+      estimee: { incertitudePct: estimation.incertitudePct, source: estimation.source, echantillons: estimation.echantillons },
+    });
+  }, [estimation, axes?.unit, image?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   /**
    * Profondeur ESTIMÉE de chaque repère en mm tant qu'aucune échelle n'est saisie : même mesure que la profondeur
    * exacte (du côté plat au fond du creux, en px sur la photo) × l'échelle estimée.
@@ -1245,7 +1267,7 @@ export default function App() {
   const scaleSource = mmAxes?.fromMarkers
     ? `Échelle chiffrée : écarts réels saisis (${mmAxes.fromMarkers}). X, écarts, longueurs chiffrés ; profondeurs en clair.`
     : mmAxes
-    ? `Échelle chiffrée : axes X,Y (clé de ${(Math.round(mmAxes.keyLengthMm * factor.x * 1000) / 1000).toLocaleString('fr-FR')}). X, écarts, longueurs chiffrés ; profondeurs en clair.`
+    ? `Échelle chiffrée${mmAxes.estimee ? ` estimée (± ${mmAxes.estimee.incertitudePct} %)` : ''} : axes X,Y (clé de ${(Math.round(mmAxes.keyLengthMm * factor.x * 1000) / 1000).toLocaleString('fr-FR')}). X, écarts, longueurs chiffrés ; profondeurs en clair.`
     : 'Mesures en px : saisir la distance réelle X et/ou Y dans « Échelle clé » pour obtenir les longueurs en mm.';
 
 
@@ -1344,8 +1366,8 @@ export default function App() {
       </>
     ) : (
       <>
-        {dense && <DenseProfileCard dense={dense} />}
         {measure('reperes')}
+        {dense && <DenseProfileCard dense={dense} />}
       </>
     );
 
