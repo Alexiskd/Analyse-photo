@@ -146,3 +146,20 @@ test('cran de butée : le flanc en pente d’une dent plus haute que les autres 
   assert.ok(res?.shoulderFound);
   assert.ok(Math.abs(res.butee[0] - 420) < 12, `butée en x = ${res.butee[0]} (attendu ≈ 420, la jonction tête / lame)`);
 });
+
+test('outil tête : bords haut et bas de la tête, le bas donne l’inclinaison et le décalage de l’axe X', async () => {
+  const { bordsTete } = await import('../src/analysis/mesure/key-ends');
+  const deg = 4;
+  const { rgb, w, h, toImg } = rotatedKey(deg);
+  const seg = segment(maskOf(rgb, w, h), w, h);
+  // Axe horizontal mal orienté (la clé est tournée de 4°), origine 30 px sous le bas de la tête au cran.
+  const butee = toImg(320, 130);
+  const r = bordsTete(seg, butee, [1, 0], [0, -1])!;
+  assert.ok(r, 'tête détectée');
+  const t = Math.tan((deg * Math.PI) / 180);
+  assert.ok(Math.abs(r.bas.b + t) < 0.006, `pente du bas ${r.bas.b.toFixed(4)} (${(-t).toFixed(4)} attendu)`);
+  assert.ok(Math.abs(r.haut.b + t) < 0.006, `pente du haut ${r.haut.b.toFixed(4)}`);
+  assert.ok(Math.abs(r.bas.a - 30 / Math.cos((deg * Math.PI) / 180)) < 2, `décalage du bas ${r.bas.a.toFixed(2)}`);
+  // Hauteur de la tête : 280 px (y clé de −180 à 100).
+  assert.ok(Math.abs(r.haut.a - r.bas.a - 280 / Math.cos((deg * Math.PI) / 180)) < 4, `hauteur ${(r.haut.a - r.bas.a).toFixed(1)}`);
+});
