@@ -106,3 +106,59 @@ nav::-webkit-scrollbar {
     border-radius: 16px;
   }
 }
+
+/* Logo de l'en-tête : reflet qui balaie la clé et étincelles cyan au survol (couleurs du site). */
+.logo-scintille {
+  position: relative;
+  overflow: hidden;
+  cursor: default;
+  transition: transform 0.25s ease, box-shadow 0.25s ease;
+}
+.logo-scintille img {
+  transition: filter 0.25s ease, transform 0.25s ease;
+}
+.logo-scintille::before {
+  content: '';
+  position: absolute;
+  inset: -40%;
+  background: linear-gradient(115deg, transparent 40%, rgba(233, 247, 255, 0.85) 50%, transparent 60%);
+  transform: translateX(-120%);
+  pointer-events: none;
+}
+.logo-scintille:hover {
+  transform: scale(1.06);
+  box-shadow: 0 0 14px rgba(0, 183, 255, 0.55);
+}
+.logo-scintille:hover img {
+  filter: drop-shadow(0 0 4px rgba(0, 183, 255, 0.9));
+  transform: rotate(-8deg);
+}
+.logo-scintille:hover::before {
+  animation: logo-reflet 0.9s ease-out;
+}
+.etincelle {
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  background: #e9f7ff;
+  clip-path: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%);
+  opacity: 0;
+  pointer-events: none;
+  filter: drop-shadow(0 0 3px #00b7ff);
+}
+.etincelle.e1 { top: 4px; right: 5px; }
+.etincelle.e2 { bottom: 6px; left: 5px; width: 5px; height: 5px; }
+.etincelle.e3 { top: 15px; left: 18px; width: 4px; height: 4px; }
+.logo-scintille:hover .etincelle { animation: logo-etincelle 1.2s ease-in-out infinite; }
+.logo-scintille:hover .e2 { animation-delay: 0.35s; }
+.logo-scintille:hover .e3 { animation-delay: 0.7s; }
+@keyframes logo-reflet {
+  to { transform: translateX(120%); }
+}
+@keyframes logo-etincelle {
+  0%, 100% { opacity: 0; transform: scale(0.3) rotate(0deg); }
+  50% { opacity: 1; transform: scale(1.2) rotate(45deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .logo-scintille:hover::before, .logo-scintille:hover .etincelle { animation: none; }
+}
