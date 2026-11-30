@@ -285,7 +285,8 @@ export function teethAndFlatGuides(
   const i0 = Math.min(heights.length - 1, Math.ceil(heights.length * 0.06)), i1 = Math.max(i0 + 1, Math.floor(heights.length * 0.97));
   const top = niveaux ? niveaux.haut : Math.max(...heights.slice(i0, i1));
   const flat = niveaux ? niveaux.bas : Math.min(...bases);
-  const x0 = lines[0].x, x1 = lines[lines.length - 1].x;
+  // Barres toujours entre la butée (X = 0) et la pointe (X = xMax).
+  const x0 = 0, x1 = f.xMax > 0 ? f.xMax : lines[lines.length - 1].x;
   const at = (x: number, y: number): Point => [f.origin[0] + x * u[0] + y * n[0], f.origin[1] + x * u[1] + y * n[1]];
   const fmt = (y: number) => (mmPerPxY && mmPerPxY > 0 ? `${(Math.round(y * mmPerPxY * 100) / 100).toFixed(2)} mm` : `${Math.round(y)} px`);
   return [
@@ -293,4 +294,22 @@ export function teethAndFlatGuides(
     { seg: [at(x0, top), at(x1, top)], label: `Côté haut lame · ${fmt(top - flat)}` },
     { seg: [at(x0, flat), at(x1, flat)], label: 'Côté bas lame · 0' },
   ];
+}
+
+/**
+ * Barre (côté haut / bas lame) ramenée entre la butée et la pointe : même droite, extrémités posées à X = 0 (butée) et
+ * X = xMax (pointe) du repère de l'échelle. Une barre réduite à un point (ou perpendiculaire à X) garde sa hauteur.
+ */
+export function entreButeePointe(seg: [Point, Point], f: KeyFrame): [Point, Point] {
+  const lu = Math.hypot(f.u[0], f.u[1]) || 1;
+  const u: Point = [f.u[0] / lu, f.u[1] / lu];
+  const n = yDir(f);
+  const o = f.origin;
+  const sx = (p: Point) => (p[0] - o[0]) * u[0] + (p[1] - o[1]) * u[1];
+  const ty = (p: Point) => (p[0] - o[0]) * n[0] + (p[1] - o[1]) * n[1];
+  const [s0, s1] = [sx(seg[0]), sx(seg[1])], [t0, t1] = [ty(seg[0]), ty(seg[1])];
+  const t = (x: number) => (Math.abs(s1 - s0) < 1e-6 ? (t0 + t1) / 2 : t0 + ((t1 - t0) * (x - s0)) / (s1 - s0));
+  const xMax = f.xMax > 0 ? f.xMax : Math.max(s0, s1);
+  const at = (x: number, y: number): Point => [o[0] + x * u[0] + y * n[0], o[1] + x * u[1] + y * n[1]];
+  return [at(0, t(0)), at(xMax, t(xMax))];
 }
