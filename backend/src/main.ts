@@ -28,7 +28,8 @@ async function bootstrap() {
   });
   const port = Number(process.env.PORT ?? 3000);
   // Version portable : écoute seulement sur cet ordinateur (HOTE=127.0.0.1), rien n'est exposé au réseau.
-  await app.listen(port, process.env.HOTE || undefined);
+  if (process.env.HOTE) await app.listen(port, process.env.HOTE);
+  else await app.listen(port);
   console.log(`Maison Bouvet — Analyse Photo : http://localhost:${port}`);
 }
 void bootstrap();
