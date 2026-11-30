@@ -101,14 +101,9 @@ export const rotateImage = (id: string, clockwise: boolean) =>
 export const detectCoin = (id: string) => request<DetectCoinResult>(`/api/images/${id}/detect-coin`, json({}));
 
 /** Bords haut et bas de la tête (droites t = a + b·s dans le repère origine, u, n de l'échelle). */
-export interface BordTete {
-  a: number;
-  b: number;
-  seg: [Point, Point];
-  colonnes: number;
-}
-export const headEdges = (id: string, origin: Point, u: Point, n: Point) =>
-  request<{ bas: BordTete; haut: BordTete; debutTete: number; lame: { a: number; b: number; colonnes: number }; appris?: { pente: number; decalage: number } }>(`/api/images/${id}/head-edges`, json({ origin, u, n }));
+/** Dos de la lame : droite t = a + b·s dans le repère donné (origine au cran, u, n vers les dents). */
+export const bladeBack = (id: string, origin: Point, u: Point, n: Point) =>
+  request<{ a: number; b: number; colonnes: number }>(`/api/images/${id}/blade-back`, json({ origin, u, n }));
 
 
 export const keyFrame = (img: ImageInfo) => request<KeyFrame>(`/api/images/${img.id}/key-frame?v=${img.version}`);
@@ -242,7 +237,7 @@ export interface ModelStats {
   questionnaires?: {
     n: number; n_creux: number; creux_exacts: number; ecart_creux: number | null;
     n_ombre: number; ombre_ok: number; n_butee: number; butee_ok: number; n_pointe: number; pointe_ok: number;
-    n_reperes: number; reperes_ok: number; n_reperage?: number; reperage_ok?: number; n_tete?: number; tete_ok?: number;
+    n_reperes: number; reperes_ok: number; n_reperage?: number; reperage_ok?: number;
   };
   series?: { sensibiliteCreux: SeriesPoint[]; couvertureOmbre: SeriesPoint[]; decalageButee: SeriesPoint[] };
   usage?: { tailleMo?: number; maxMo?: number; lignes?: Record<string, number> };

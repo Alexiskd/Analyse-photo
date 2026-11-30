@@ -292,15 +292,6 @@ export function bottomTangent(seg: Segmentation, origin: [number, number], u: [n
   return mins[Math.min(2, mins.length - 1)];
 }
 
-/** Droite t = a + b·s dans le repère (origine, u, n) de l'échelle, avec ses extrémités en px de la photo. */
-export interface BordTete {
-  a: number;
-  b: number;
-  seg: [Point, Point];
-  /** Colonnes de la tête gardées pour l'ajustement. */
-  colonnes: number;
-}
-
 /** Droite t = a + b·s ajustée par moindres carrés, points écartés au-delà de 2,5 MAD, 3 passes. */
 function droiteRobuste(pts: Array<[number, number]>): { a: number; b: number; n: number } | null {
   let cur = pts;
@@ -322,33 +313,18 @@ function droiteRobuste(pts: Array<[number, number]>): { a: number; b: number; n:
   return res;
 }
 
-const quantile = (v: number[], q: number) => {
-  const s = [...v].sort((a, b) => a - b);
-  return s[Math.max(0, Math.min(s.length - 1, Math.round(q * (s.length - 1))))];
-};
-
 /**
- * Haut et bas de la tête de la clé (outil de détection de la tête), pour toute forme de tête (ronde, carrée, à
- * oreilles…) :
- * 1) direction de la clé prise sur la LAME : droite ajustée sur le bord bas de la lame (le dos, droit), entre 20 et
- *    85 % de la longueur (ni le cran ni le biseau de la pointe) ;
- * 2) dans ce repère redressé, haut et bas de la tête = droites tangentes à la tête (points extrêmes, à 0,03 % près),
- *    parallèles à la lame — donc parallèles entre elles quelle que soit la forme de la tête.
- * Le bas de la tête sert d'axe X. Résultat exprimé dans le repère donné (origine au cran, u, n vers les dents) :
- * t = a + b·s (b commun : pente de la lame), debutTete = bout de la tête le long du nouvel axe (< 0) ; lame = dos de
- * la lame (même forme), d'où partent le profil dense et la barre « Côté bas lame ».
- * `corr` : affinage appris dans cleservia (perceptrons « tete/inclinaison » et « tete/decalage ») — pente ajoutée à
- * celle de la lame (les deux bords restent parallèles) et bas de la tête glissé d'une fraction de la hauteur de tête.
+ * Dos de la lame (outil tête retiré) : droite ajustée sur le bord bas de la lame, entre 20 et 85 % de la longueur (ni le
+ * cran ni le biseau de la pointe). Donne la direction de la clé et la ligne d'où partent le profil dense et la barre
+ * « Côté bas lame ». Résultat dans le repère donné (origine au cran, u, n vers les dents) : t = a + b·s.
  */
-export function bordsTete(seg: Segmentation, origin: Point, u: Point, n: Point, corr: { pente?: number; decalage?: number } = {}): { bas: BordTete; haut: BordTete; debutTete: number; lame: { a: number; b: number; colonnes: number } } | null {
+export function dosLame(seg: Segmentation, origin: Point, u: Point, n: Point): { a: number; b: number; colonnes: number } | null {
   const f = keyFrame(seg);
   if (!f) return null;
   const { width: w, height: h, labels, scale } = seg;
   const lu = Math.hypot(u[0], u[1]) || 1, ln = Math.hypot(n[0], n[1]) || 1;
   const [ux, uy] = [u[0] / lu, u[1] / lu];
   const [nx, ny] = [n[0] / ln, n[1] / ln];
-  // Pixels de la clé dans le repère donné (px de la photo).
-  const S: number[] = [], T: number[] = [];
   const lo = new Map<number, number>();
   let sMax = -Infinity;
   for (let y = 0; y < h; y++) {
@@ -356,44 +332,13 @@ export function bordsTete(seg: Segmentation, origin: Point, u: Point, n: Point, 
       if (labels[y * w + x] !== f.componentId) continue;
       const px = x / scale - origin[0], py = y / scale - origin[1];
       const s = px * ux + py * uy, t = px * nx + py * ny;
-      S.push(s), T.push(t);
       if (s > sMax) sMax = s;
       const k = Math.floor(s);
       if (s > 0 && !(lo.get(k)! <= t)) lo.set(k, t);
     }
   }
   if (!(sMax > 20)) return null;
-  // 1) Bord bas de la lame (dos) → direction de la clé.
   const dos = [...lo.entries()].filter(([k]) => k >= 0.2 * sMax && k <= 0.85 * sMax).map(([k, t]) => [k + 0.5, t] as [number, number]);
   const fl = droiteRobuste(dos);
-  if (!fl) return null;
-  const b = fl.b + (Number.isFinite(corr.pente) ? corr.pente! : 0);
-  const lb = Math.hypot(1, b);
-  const vb: Point = [(ux + b * nx) / lb, (uy + b * ny) / lb];
-  let wb: Point = [-vb[1], vb[0]];
-  if (wb[0] * nx + wb[1] * ny < 0) wb = [-wb[0], -wb[1]];
-  // 2) Repère redressé (origine au cran) : tête = s' < 0 ; tangentes haute et basse.
-  const sp: number[] = [], tp: number[] = [];
-  for (let k = 0; k < S.length; k++) {
-    const px = S[k] * ux + T[k] * nx, py = S[k] * uy + T[k] * ny;
-    const s2 = px * vb[0] + py * vb[1];
-    if (s2 >= -1) continue;
-    sp.push(s2), tp.push(px * wb[0] + py * wb[1]);
-  }
-  if (sp.length < 50) return null;
-  const cHaut = quantile(tp, 0.9997);
-  const cBas0 = quantile(tp, 0.0003);
-  const cBas = cBas0 + (Number.isFinite(corr.decalage) ? corr.decalage! : 0) * (cHaut - cBas0);
-  const debutTete = quantile(sp, 0.002);
-  // Droites t = a + b·s dans le repère donné : point de la droite redressée t' = c à s = 0 (le long de n).
-  const aDe = (c: number) => {
-    // Point Q = origine + c·wb, droite Q + λ·vb ; s(Q + λ·vb) = 0.
-    const qs = c * (wb[0] * ux + wb[1] * uy), qt = c * (wb[0] * nx + wb[1] * ny);
-    const vs = vb[0] * ux + vb[1] * uy, vt = vb[0] * nx + vb[1] * ny;
-    const lam = -qs / (vs || 1e-9);
-    return qt + lam * vt;
-  };
-  const at = (s2: number, t2: number): Point => [origin[0] + s2 * vb[0] + t2 * wb[0], origin[1] + s2 * vb[1] + t2 * wb[1]];
-  const bord = (c: number): BordTete => ({ a: aDe(c), b, seg: [at(debutTete, c), at(0, c)], colonnes: sp.length });
-  return { bas: bord(cBas), haut: bord(cHaut), debutTete, lame: { a: fl.a, b, colonnes: fl.n } };
+  return fl ? { a: fl.a, b: fl.b, colonnes: fl.n } : null;
 }

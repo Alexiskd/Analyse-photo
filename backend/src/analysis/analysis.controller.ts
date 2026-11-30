@@ -29,7 +29,7 @@ import { AutoScale, MeasureOptions, autoScale, measure } from './mesure/measure'
 import { Pose, estimatePose } from './mesure/pose';
 import { KeyFrame, keyFrame, snapMarker } from './mesure/segmentation';
 import { ScaleEnds } from './mesure/scale-ends';
-import { BordTete, KeyEnds, bordsTete, bottomTangent, headBottomOffset } from './mesure/key-ends';
+import { KeyEnds, bottomTangent, dosLame, headBottomOffset } from './mesure/key-ends';
 import { perceptrons } from './apprentissage/perceptrons';
 import { learning } from './apprentissage/learning-store';
 import { DenseProfile } from './mesure/dense-profile';
@@ -198,23 +198,16 @@ export class AnalysisController {
    * Outil de détection de la tête : body { origin, u, n } (repère de l'échelle) → bords haut et bas de la tête,
    * droites t = a + b·s. Le bord bas donne l'axe X (inclinaison b, décalage a le long de n).
    */
-  @Post(':id/head-edges')
-  async headEdges(@Param('id', ParseUUIDPipe) id: string, @Body() body: Record<string, unknown>): Promise<{ bas: BordTete; haut: BordTete; debutTete: number; lame: { a: number; b: number; colonnes: number }; appris: { pente: number; decalage: number } }> {
+  /** Dos de la lame (droite t = a + b·s dans le repère donné) : direction de la clé et départ du profil dense. */
+  @Post(':id/blade-back')
+  async bladeBack(@Param('id', ParseUUIDPipe) id: string, @Body() body: Record<string, unknown>): Promise<{ a: number; b: number; colonnes: number }> {
     const pt = (v: unknown): v is Point => Array.isArray(v) && v.length === 2 && v.every((c) => typeof c === 'number' && Number.isFinite(c));
     const { origin, u, n } = body ?? {};
     if (!pt(origin) || !pt(u) || !pt(n)) throw new BadRequestException('origin, u, n ([x, y]) attendus.');
     await this.store.ready(id);
-    // Affinage appris dans cleservia (corrections à la main et avis « tête ») : pente et bas de la tête corrigés.
-    let cle: number[] | undefined;
-    try {
-      cle = this.store.descriptors(id).cle;
-    } catch {
-      cle = undefined;
-    }
-    const appris = learning.teteCorrection(cle);
-    const r = bordsTete(this.store.segmentation(id), origin, u, n, appris);
-    if (!r) throw new UnprocessableEntityException('Tête de la clé non détectée.');
-    return { ...r, appris };
+    const r = dosLame(this.store.segmentation(id), origin, u, n);
+    if (!r) throw new UnprocessableEntityException('Dos de la lame non détecté.');
+    return r;
   }
 
   @Post(':id/axis-tangent')

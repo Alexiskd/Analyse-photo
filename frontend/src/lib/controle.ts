@@ -1,7 +1,7 @@
 import type { Annotation, Axes, DenseProfile, Point } from '../types';
 
 /** Élément de la clé mis en cause par une règle non respectée. */
-export type ElementCle = 'tete' | 'lame' | 'butee';
+export type ElementCle = 'lame' | 'butee';
 
 export interface ErreurGeometrie {
   element: ElementCle;
@@ -15,7 +15,7 @@ export interface ErreurGeometrie {
 
 /**
  * Objet d'erreur du contrôle géométrique : les résultats restent affichés, mais chaque règle non respectée est listée
- * avec l'élément de la clé (tête, lame, butée) probablement mal détecté.
+ * avec l'élément de la clé (lame, butée) probablement mal détecté.
  */
 export interface ControleGeometrie {
   ok: boolean;
@@ -35,16 +35,12 @@ const dir = (s: Annotation): Point => {
 const angle = (a: Point, b: Point) => (Math.acos(Math.min(1, Math.abs(a[0] * b[0] + a[1] * b[1]))) * 180) / Math.PI;
 
 /**
- * Règles de la clé bien placée :
- * - haut tête ∥ bas tête (tête) ;
- * - bas tête ∥ axe X de l'échelle ∥ côté bas lame (tête, lame) ;
- * - axe X de l'échelle confondu avec le bas tête (tête) ;
+ * Règles de la clé bien placée (outil tête retiré) :
+ * - côté bas lame ∥ axe X de l'échelle (lame) ;
  * - butée sur l'épaulement : trouvée avec confiance, et clé au moins aussi haute que la lame au cran (butée).
  */
 export function controlerGeometrie(p: {
   axes: Axes | null;
-  teteHaut: Annotation | null;
-  teteBas: Annotation | null;
   /** Barre « Côté bas lame ». */
   basLame: Annotation | null;
   /** Barre « Côté haut lame ». */
@@ -65,17 +61,7 @@ export function controlerGeometrie(p: {
     const e = angle(a, b);
     if (e > T.angleDeg) erreurs.push({ element, regle, ecart: Math.round(e * 10) / 10, tolerance: T.angleDeg, unite: '°' });
   };
-  if (p.teteHaut && p.teteBas) regleAngle('tete', 'Haut tête et bas tête non parallèles', dir(p.teteHaut), dir(p.teteBas));
-  if (p.teteBas) {
-    regleAngle('tete', 'Bas tête non aligné sur l’axe X de l’échelle', dir(p.teteBas), u);
-    // Axe X dessiné : origine + decalageX le long de Y ; distance du milieu du bas tête à cette droite.
-    const o: Point = [f.origin[0] + (axes.decalageX ?? 0) * n[0], f.origin[1] + (axes.decalageX ?? 0) * n[1]];
-    const m: Point = [(p.teteBas[0][0] + p.teteBas[1][0]) / 2, (p.teteBas[0][1] + p.teteBas[1][1]) / 2];
-    const d = Math.abs((m[0] - o[0]) * n[0] + (m[1] - o[1]) * n[1]);
-    if (d > T.decalagePx) erreurs.push({ element: 'tete', regle: 'Axe X de l’échelle non confondu avec le bas tête', ecart: Math.round(d * 10) / 10, tolerance: T.decalagePx, unite: 'px' });
-  }
   if (p.basLame) regleAngle('lame', 'Côté bas lame non parallèle à l’axe X de l’échelle', dir(p.basLame), u);
-  if (p.basLame && p.teteBas) regleAngle('lame', 'Côté bas lame non parallèle au bas tête', dir(p.basLame), dir(p.teteBas));
   // Butée : trouvée avec assez de confiance…
   if (p.butee && (!p.butee.trouvee || p.butee.confiance < T.confianceButee))
     erreurs.push({ element: 'butee', regle: p.butee.trouvee ? 'Cran de butée peu sûr' : 'Cran de butée non trouvé (estimé)', ecart: Math.round(p.butee.confiance * 100), tolerance: T.confianceButee * 100, unite: '%' });

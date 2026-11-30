@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { ControleGeometrie, ElementCle } from '../lib/controle';
 
-const NOMS: Record<ElementCle, string> = { tete: 'Tête', lame: 'Lame', butee: 'Butée' };
+const NOMS: Record<ElementCle, string> = { lame: 'Lame', butee: 'Butée' };
 
 /** Avis possibles sur les outils sans poignée à glisser (envoyés à cleservia, qui affine l'outil). */
 export interface AvisOutils {
@@ -15,7 +15,7 @@ const AVIS: { [K in keyof AvisOutils]: { titre: string; choix: Array<[AvisOutils
 
 /**
  * Contrôle géométrique affiché sur la photo : les résultats restent visibles ; en cas d'erreur, pastille rouge avec
- * les éléments de la clé mal détectés (tête, lame, butée) et, au clic, le détail de chaque règle. Le panneau sert aussi
+ * les éléments de la clé mal détectés (lame, butée) et, au clic, le détail de chaque règle. Le panneau sert aussi
  * à corriger les outils sans poignée (repérage, ombre) ; les autres se replacent à la main sur la photo.
  */
 export function ControleBadge({ controle, onAvis }: { controle: ControleGeometrie; onAvis?: <K extends keyof AvisOutils>(outil: K, v: AvisOutils[K]) => void }) {
@@ -68,8 +68,8 @@ export function ControleBadge({ controle, onAvis }: { controle: ControleGeometri
             </div>
           )}
           <p className="m-0 text-slate-500">
-            Tête : glissez « Haut tête » ou « Bas tête » (l’axe X suit), réorientez à la boussole ; butée, pointe, barres et repères se glissent aussi. Chaque
-            correction affine l’outil dans cleservia ; « Valider » confirme le reste.
+            Butée, pointe, barres et repères se glissent à la main ; réorientez à la boussole. Chaque correction affine l’outil dans cleservia ;
+            « Valider » confirme le reste.
           </p>
         </div>
       )}
