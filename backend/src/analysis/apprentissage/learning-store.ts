@@ -5,6 +5,7 @@
  * Postgres Render si DATABASE_URL est défini (base « cleservia »), sinon un fichier JSON local
  * (CLESERVIA_FILE, défaut data/cleservia.json).
  */
+import { ouvrirBaseLocale } from './base-locale';
 import { promises as fs } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { SHADOW_OPTIONS, ShadowOptions } from '../detourage/shadow-cut';
@@ -452,11 +453,17 @@ class LearningStore {
 
   private async doLoad() {
     const url = process.env.DATABASE_URL;
-    if (url) {
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const { Pool } = require('pg') as { Pool: new (o: object) => PgClient };
-      const external = /\.render\.com/.test(url);
-      this.pg = new Pool({ connectionString: url, max: 3, ssl: external ? { rejectUnauthorized: false } : undefined });
+    // Version portable (clé USB) : base PostgreSQL compilée dans le logiciel (PGlite), dans le dossier CLESERVIA_LOCAL.
+    const local = process.env.CLESERVIA_LOCAL;
+    if (url || local) {
+      if (local) {
+        this.pg = await ouvrirBaseLocale(local);
+      } else {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const { Pool } = require('pg') as { Pool: new (o: object) => PgClient };
+        const external = /\.render\.com/.test(url!);
+        this.pg = new Pool({ connectionString: url, max: 3, ssl: external ? { rejectUnauthorized: false } : undefined });
+      }
       await this.pg.query(SCHEMA);
       const reg = await this.pg.query('SELECT weights, updates FROM shadow_model WHERE name = $1', ['reglages']);
       if (reg.rows[0]) this.reglages = sanitizeReglages({ weights: reg.rows[0].weights as number[], updates: Number(reg.rows[0].updates) });

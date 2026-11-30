@@ -1,3 +1,4 @@
+import { horsLigne } from '../../hors-ligne';
 import { Injectable, InternalServerErrorException, ServiceUnavailableException } from '@nestjs/common';
 
 export const MAX_REMOVE_BG_BYTES = 10 * 1024 * 1024;
@@ -20,7 +21,7 @@ export class BackgroundRemovalService {
   }
 
   private async rembgFallback(file: Express.Multer.File, cause: unknown): Promise<Buffer> {
-    const base = process.env.REMBG_SERVICE_URL?.replace(/\/+$/, '');
+    const base = horsLigne() ? undefined : process.env.REMBG_SERVICE_URL?.replace(/\/+$/, '');
     if (!base) {
       throw new InternalServerErrorException(
         `Détourage IA indisponible côté serveur : ${cause instanceof Error ? cause.message : String(cause)}`,

@@ -1,0 +1,26 @@
+ANALYSE PHOTO CLÉ PLATE — VERSION PORTABLE (clé USB, sans internet)
+=====================================================================
+
+Ce dossier est le logiciel complet : copiez-le tel quel sur une clé USB (ou un disque), puis branchez la clé sur
+n'importe quel ordinateur Windows ou Mac. Rien n'est installé sur l'ordinateur et rien ne passe par internet.
+
+LANCER
+  Windows : double-cliquez « Lancer Analyse-photo (Windows).bat ».
+  Mac     : double-cliquez « Lancer Analyse-photo (Mac).command ».
+            La première fois, si macOS refuse de l'ouvrir : clic droit (ou Ctrl+clic) > Ouvrir > Ouvrir.
+
+  L'app s'ouvre dans sa propre fenêtre (Edge ou Chrome en mode application, sinon le navigateur par défaut).
+  Fermer cette fenêtre arrête le logiciel.
+
+DONNÉES
+  La base cleservia (scans, photos, placements, références, fabricants, perceptrons) est enregistrée dans le dossier
+  « donnees » de la clé : elle suit la clé d'un ordinateur à l'autre. Pour la sauvegarder, copiez ce dossier.
+  Éjectez la clé seulement après avoir fermé le logiciel.
+
+CONTENU
+  app/       logiciel compilé (serveur, interface, lanceur)
+  runtime/   moteur Node.js officiel pour Windows x64, Mac Apple Silicon et Mac Intel
+  donnees/   base cleservia compilée (PostgreSQL embarqué, PGlite) — créée au premier lancement
+
+Hors ligne, la recherche des cotes dans les catalogues en ligne et la lecture OCR ne sont pas disponibles ; le reste
+de l'app (détourage, échelle, creux, profondeurs, références, rapport des scans) fonctionne entièrement en local.

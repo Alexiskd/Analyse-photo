@@ -10,3 +10,4 @@ backend/data/
 data/
 django/db.sqlite3
 django/demo.npz
+cle-usb/

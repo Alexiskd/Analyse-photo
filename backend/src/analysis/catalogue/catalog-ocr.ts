@@ -3,6 +3,7 @@
  * la capture est agrandie, passée en niveaux de gris, puis lue ligne par ligne ; les cotes sont
  * extraites des lignes avec le même analyseur que le DOM.
  */
+import { exigerEnLigne } from '../../hors-ligne';
 import { tmpdir } from 'node:os';
 import sharp from 'sharp';
 import { createWorker, PSM, type Worker } from 'tesseract.js';
@@ -13,6 +14,7 @@ let idle: NodeJS.Timeout | null = null;
 
 async function getWorker(): Promise<Worker> {
   if (idle) clearTimeout(idle);
+  exigerEnLigne('Lecture OCR des catalogues');
   workerPromise ??= (async () => {
     const w = await createWorker(['eng', 'fra', 'ita'], 1, { cachePath: tmpdir() });
     await w.setParameters({ tessedit_pageseg_mode: PSM.AUTO, preserve_interword_spaces: '1' });
