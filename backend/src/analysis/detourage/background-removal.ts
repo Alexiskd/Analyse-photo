@@ -53,7 +53,8 @@ export async function removeBackgroundDetailed(rgb: Uint8Array, width: number, h
     alpha,
     work: { mask: r.mask, width: r.width, height: r.height, scale: r.scale },
     ms: { reperage: r.ms, total: r.ms },
-    shadow: { sides: [], removedPx: 0, features: [], columns: 0 } as unknown as ShadowReport,
+    // Ombre séparée de la clé : pixels retirés enregistrés dans cleservia (rendu.removedPx).
+    shadow: { sides: [], removedPx: r.ombrePx, features: [], columns: 0 } as unknown as ShadowReport,
     complement: { addedPx: 0, applied: false, reason: 'repérage sans détourage' },
     flood: { applicable: false },
     thumbnail,
