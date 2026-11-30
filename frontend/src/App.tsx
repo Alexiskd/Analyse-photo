@@ -36,6 +36,7 @@ import { AntiOcrShield } from './components/AntiOcr';
 import { EcartsCard } from './components/EcartsCard';
 import { KeyKindBadge, type KeyKindInfo, keyKindOf } from './components/KeyKindBadge';
 import { DepthsDialog } from './components/DepthsDialog';
+import { Compass } from './components/Compass';
 import { FabRefFields } from './components/FabRefFields';
 import { LoadingSteps } from './components/LoadingSteps';
 import { ErrorPanel } from './components/ErrorPanel';
@@ -1166,8 +1167,8 @@ export default function App() {
       }
       const pl = placeOf(image);
       const dx0 = pt[0] - annotationStart[0], dy = pt[1] - annotationStart[1];
+      // Mode gardé : la boussole reste affichée pour affiner à la molette.
       setAnnotationStart(null);
-      setMode('pan');
       if (Math.hypot(dx0, dy) < 5) return setInfo('Orientation : points trop proches, recommencez.');
       const dx = pl.flip ? -dx0 : dx0;
       const a0 = -Math.atan2(dy, dx);
@@ -1452,7 +1453,7 @@ export default function App() {
       onClick: () => {
         setAnnotationStart(null);
         setMode(mode === 'orient' ? 'pan' : 'orient');
-        setInfo(mode === 'orient' ? 'Orientation inchangée.' : 'Orientation : cliquez deux points le long de la lame (même bord, aux deux bouts) pour la remettre horizontale (Échap pour annuler).');
+        setInfo(mode === 'orient' ? 'Orientation inchangée.' : 'Orientation : tournez la photo à la molette sur la boussole, ou cliquez deux points le long de la lame (même bord, aux deux bouts) pour la remettre horizontale (Échap pour terminer).');
       },
       active: mode === 'orient',
       needsImage: true,
@@ -1597,6 +1598,12 @@ export default function App() {
             compact={mobile}
           />
           {keyKind && <KeyKindBadge info={keyKind} double={double ? (dense?.creux.length ?? 0) : null} />}
+          {image && mode === 'orient' && (
+            <Compass
+              angle={placeOf(image).angle}
+              onRotate={(d) => setImage((im) => (im ? { ...im, place: { ...placeOf(im), angle: placeOf(im).angle + d } } : im))}
+            />
+          )}
           {chargement && <LoadingSteps etapes={etapes} compact={mobile} attente={attente} />}
           {!image && !busy && !erreur && (
             <div className="pointer-events-none absolute inset-0 z-[3] flex items-center justify-center p-5">
