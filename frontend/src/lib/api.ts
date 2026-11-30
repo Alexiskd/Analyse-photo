@@ -83,11 +83,9 @@ const json = (body: unknown): RequestInit => ({
 export const imageUrl = (img: ImageInfo, format: 'jpeg' | 'png' = 'jpeg') =>
   `/api/images/${img.id}?v=${img.version}&format=${format}`;
 
-export function uploadImage(file: Blob, name = 'photo.png', detourage?: Record<string, unknown> | null): Promise<ImageInfo> {
+export function uploadImage(file: Blob, name = 'photo.png'): Promise<ImageInfo> {
   const form = new FormData();
   form.append('file', file, name);
-  // Détourage fait dans le navigateur : ses infos sont enregistrées en base avec le scan.
-  if (detourage) form.append('detourage', JSON.stringify(detourage));
   return request<ImageInfo>('/api/images', { method: 'POST', body: form });
 }
 
@@ -110,11 +108,8 @@ export interface BordTete {
   colonnes: number;
 }
 export const headEdges = (id: string, origin: Point, u: Point, n: Point) =>
-  request<{ bas: BordTete; haut: BordTete; debutTete: number; lame: { a: number; b: number; colonnes: number } }>(`/api/images/${id}/head-edges`, json({ origin, u, n }));
+  request<{ bas: BordTete; haut: BordTete; debutTete: number; lame: { a: number; b: number; colonnes: number }; appris?: { pente: number; decalage: number } }>(`/api/images/${id}/head-edges`, json({ origin, u, n }));
 
-export const cutoutUrl = (img: ImageInfo) => `/api/images/${img.id}/cutout?v=${img.version}`;
-/** Masque du détourage (PNG de quelques Ko), posé sur la photo par le navigateur. */
-export const maskUrl = (img: ImageInfo) => `/api/images/${img.id}/mask?v=${img.version}`;
 
 export const keyFrame = (img: ImageInfo) => request<KeyFrame>(`/api/images/${img.id}/key-frame?v=${img.version}`);
 
@@ -247,7 +242,7 @@ export interface ModelStats {
   questionnaires?: {
     n: number; n_creux: number; creux_exacts: number; ecart_creux: number | null;
     n_ombre: number; ombre_ok: number; n_butee: number; butee_ok: number; n_pointe: number; pointe_ok: number;
-    n_reperes: number; reperes_ok: number; n_detourage: number; detourage_ok: number;
+    n_reperes: number; reperes_ok: number; n_reperage?: number; reperage_ok?: number; n_tete?: number; tete_ok?: number;
   };
   series?: { sensibiliteCreux: SeriesPoint[]; couvertureOmbre: SeriesPoint[]; decalageButee: SeriesPoint[] };
   usage?: { tailleMo?: number; maxMo?: number; lignes?: Record<string, number> };

@@ -8,10 +8,8 @@ import { ReferencesController } from './references/references.controller';
 import { FabRefController } from './references/fab-ref.controller';
 import { ImageStoreService } from './image-store.service';
 import { ScanRestoreMiddleware } from './scan-restore.middleware';
-import { BackgroundRemovalModule } from './background-removal/background-removal.module';
 
 @Module({
-  imports: [BackgroundRemovalModule],
   controllers: [AnalysisController, MeasureController, IdentifyController, CatalogController, BlanksController, LearningController, ReferencesController, FabRefController],
   providers: [ImageStoreService],
 })

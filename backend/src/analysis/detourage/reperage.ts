@@ -6,9 +6,23 @@
  */
 import { canny, medianBlur5, resizeArea, rgbToGray, sobel } from '../mesure/vision';
 import { workChannels } from '../mesure/segmentation';
-import { separerOmbre } from './ombre-cle';
+import { OMBRE_OPTIONS, OmbreOptions, separerOmbre } from './ombre-cle';
 
 export const REPERAGE_EDGE = 1200;
+
+/** Affinage appris dans cleservia (perceptrons « reperage/seuil » et « ombre/sensibilite »). */
+export interface ReperageOptions {
+  /** Facteur appliqué au seuil des contours (1 = inchangé). */
+  seuilFacteur?: number;
+  /** Seuils de l'outil ombre / clé. */
+  ombre?: OmbreOptions;
+}
+
+/** Options du repérage d'après les termes appris (0 = outil inchangé). */
+export function reperageOptions(seuilLog = 0, ombreDecalage = 0): ReperageOptions {
+  const lum: [number, number] = [OMBRE_OPTIONS.lum[0], Math.max(0.8, Math.min(0.99, OMBRE_OPTIONS.lum[1] + ombreDecalage))];
+  return { seuilFacteur: Math.exp(Math.max(-0.7, Math.min(0.7, seuilLog))), ombre: { ...OMBRE_OPTIONS, lum } };
+}
 
 export interface Reperage {
   /** Masque binaire (1 = clé) à la taille de travail. */
@@ -49,7 +63,7 @@ function morpho(m: Uint8Array, w: number, h: number, r: number): Uint8Array {
   return pass(pass(m, true), false);
 }
 
-export function reperageCle(rgb: Uint8Array, width: number, height: number): Reperage {
+export function reperageCle(rgb: Uint8Array, width: number, height: number, opts: ReperageOptions = {}): Reperage {
   const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
   const scale = Math.min(1, REPERAGE_EDGE / Math.max(width, height));
   const g0 = resizeArea(rgbToGray(rgb, width, height), scale);
@@ -61,7 +75,8 @@ export function reperageCle(rgb: Uint8Array, width: number, height: number): Rep
   const mag = new Int32Array(n);
   for (let i = 0; i < n; i++) mag[i] = Math.abs(grad.dx[i]) + Math.abs(grad.dy[i]);
   const tri = Int32Array.from(mag).sort();
-  const high = Math.max(60, tri[Math.floor(n * 0.97)]);
+  const k = Number.isFinite(opts.seuilFacteur) && opts.seuilFacteur! > 0 ? opts.seuilFacteur! : 1;
+  const high = Math.max(60 * Math.min(1, k), tri[Math.floor(n * 0.97)] * k);
   const edges = canny(g, high / 2, high, grad);
   // 2) Contours fermés (dilatation 2 px), fond = ce qui est relié au bord de la photo sans franchir un contour.
   const mur = morpho(edges, w, h, 3);
@@ -86,7 +101,7 @@ export function reperageCle(rgb: Uint8Array, width: number, height: number): Rep
   mask = morpho(mask, w, h, -3);
   // 4) Outil ombre / clé : l'ombre portée (éclairage, orientation, prise de vue) collée à la clé est retirée.
   const [R, G, B] = workChannels(rgb, width, height, scale);
-  const om = separerOmbre(mask, R, G, B, mag, w, h);
+  const om = separerOmbre(mask, R, G, B, mag, w, h, opts.ombre ?? OMBRE_OPTIONS);
   mask = om.mask;
   const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
   return { mask, width: w, height: h, scale, seuil: high, ombrePx: om.ombrePx, fond: om.fond, ms: Math.round(t1 - t0) };

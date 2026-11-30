@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { reperageCle } from '../src/analysis/detourage/reperage';
+import { reperageCle, reperageOptions } from '../src/analysis/detourage/reperage';
+import { OMBRE_OPTIONS } from '../src/analysis/detourage/ombre-cle';
 import { segmentWork } from '../src/analysis/mesure/segmentation';
 
 /** Bruit déterministe ([-1, 1]) par pixel. */
@@ -54,3 +55,18 @@ for (const ombre of [false, true]) {
     assert.ok(Math.abs(bas - 469) <= 3, `bord bas de la lame à ${bas}`);
   });
 }
+
+test('repérage : options apprises neutres = outil inchangé ; bornes du seuil et de l’ombre', () => {
+  const neutre = reperageOptions(0, 0);
+  assert.equal(neutre.seuilFacteur, 1);
+  assert.deepEqual(neutre.ombre, OMBRE_OPTIONS);
+  const fort = reperageOptions(5, 1);
+  assert.ok(Math.abs(fort.seuilFacteur! - Math.exp(0.7)) < 1e-9);
+  assert.equal(fort.ombre!.lum[1], 0.99);
+  const { rgb, w, h } = scene(true);
+  const a = reperageCle(rgb, w, h), b = reperageCle(rgb, w, h, neutre);
+  assert.deepEqual(b.mask, a.mask);
+  // Seuil des contours relevé : le seuil fort suit le facteur.
+  const c = reperageCle(rgb, w, h, reperageOptions(0.3, 0));
+  assert.ok(c.seuil >= a.seuil, `seuil ${a.seuil} → ${c.seuil}`);
+});

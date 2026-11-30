@@ -196,7 +196,7 @@ export class ImageStoreService {
     image.alpha = alpha;
     image.work = undefined;
     image.detourageMs = { gomme: 0, bord: 0, ombre: 0, masque: 0, total: 0, fondFourni: 1 };
-    void learning.annotate(image.id, { detourage: { fondFourni: true } });
+    void learning.annotate(image.id, { reperage: { fondFourni: true } });
   }
 
   /** Lance la gomme de fond locale sur la version courante de la photo. */
@@ -205,9 +205,9 @@ export class ImageStoreService {
     image.bgError = undefined;
     image.pending = learning
       .load()
-      // Seuils d'ombre ajustés par les perceptrons du détourage (descripteur de la photo).
-      .then(() => removeBackgroundDetailed(rgb, width, height, learning.shadowOptions(this.photoDescr(image))))
-      .then(async ({ alpha, shadow, complement, thumbnail, work, ms }) => {
+      // Seuil des contours et outil ombre / clé affinés par leurs perceptrons (descripteur de la photo).
+      .then(() => removeBackgroundDetailed(rgb, width, height, learning.reperageOptions(this.photoDescr(image))))
+      .then(async ({ alpha, shadow, thumbnail, work, ms }) => {
         if (image.rgb === rgb) {
           image.alpha = alpha;
           image.work = work;
@@ -234,9 +234,9 @@ export class ImageStoreService {
           createdAt: new Date().toISOString(),
           width,
           height,
-          params: { version: image.version, options: learning.shadowOptions(this.photoDescr(image)), features: shadow.features, columns: shadow.columns },
-          // Rendu + mesures du détourage pour l'affinage (durées, surface de la clé, objets retirés).
-          rendu: { sides: shadow.sides, removedPx: shadow.removedPx, complementContour: complement, detourage: this.detourageStats(image, ms) },
+          params: { version: image.version, reperage: learning.reperageOptions(this.photoDescr(image)) },
+          // Rendu + mesures du repérage pour l'affinage (durée, surface de la clé, objets retirés, ombre séparée).
+          rendu: { removedPx: shadow.removedPx, reperage: this.detourageStats(image, ms) },
           thumbnail,
         });
       })

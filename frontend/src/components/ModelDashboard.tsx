@@ -104,7 +104,8 @@ export function ModelDashboard({ onClose }: { onClose: () => void }) {
                 <Rate label="Butée bien placée" ok={q?.butee_ok} n={q?.n_butee} />
                 <Rate label="Pointe bien placée" ok={q?.pointe_ok} n={q?.n_pointe} />
                 <Rate label="Repères des creux" ok={q?.reperes_ok} n={q?.n_reperes} />
-                <Rate label="Détourage" ok={q?.detourage_ok} n={q?.n_detourage} />
+                <Rate label="Repérage" ok={q?.reperage_ok} n={q?.n_reperage} />
+                <Rate label="Tête" ok={q?.tete_ok} n={q?.n_tete} />
               </div>
             </section>
             {series && (

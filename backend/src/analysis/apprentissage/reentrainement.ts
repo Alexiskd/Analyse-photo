@@ -4,7 +4,7 @@
  * En service, chaque questionnaire ne donne qu'un petit pas à chaque perceptron : le premier scan pèse peu, le dernier
  * beaucoup, et un scan corrigé deux fois compte deux fois. Le réentraînement reprend TOUS les scans corrigés (réponses
  * fusionnées, la plus récente à chaque question) avec les descripteurs enregistrés à leur scan, et recalcule d'un coup
- * les perceptrons de reconnaissance — ceux dont la bonne réponse est connue (oui / non) : ombre restée, clé rognée,
+ * les perceptrons de reconnaissance — ceux dont la bonne réponse est connue (oui / non) : repérage fiable,
  * butée, pointe et axe fiables, cran ou dent, creux vrai ou faux, type de clé, double profil, orientation, netteté…
  *
  * Pour chacun :
@@ -39,12 +39,8 @@ export function echantillonsClasse(d: Descripteurs, r: ScanForm): Echantillon[] 
     if (x?.length) out.push({ outil, nom, x, y });
   };
   const { photo, cle } = d;
-  if (r.ombre === 'ombre' || r.detourage === 'fond') t('detourage', 'ombre-restee', photo, 1);
-  if (r.ombre === 'rogne' || r.detourage === 'rogne') t('detourage', 'cle-rognee', photo, 1);
-  if (r.ombre === 'ok' || r.ombre === 'sans' || r.detourage === 'ok') {
-    t('detourage', 'ombre-restee', photo, 0);
-    t('detourage', 'cle-rognee', photo, 0);
-  }
+  // Repérage de la clé (remplace le détourage, retiré).
+  if (r.reperage) t('reperage', 'fiabilite', photo, r.reperage === 'ok' ? 1 : 0);
   if (r.butee) {
     t('butee', 'fiabilite', cle, r.butee === 'ok' ? 1 : 0);
     t('cran', 'est-cran', d.marche, r.butee === 'ok' ? 1 : 0);

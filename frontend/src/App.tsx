@@ -21,7 +21,6 @@ import * as api from './lib/api';
 import { alignFrameToDisplay, alongY, teethAndFlatGuides, buteeHeightPx, buteeMarker, dist, fitPlaced, originAt, parallelToY, placeOf, toHeadBottom, yDir } from './lib/geometry';
 import { type PreparedPhoto, preparePhoto } from './lib/photo';
 import { type QualitePhoto, SEUILS_DEFAUT, type SeuilsPhoto, assessPhoto } from './lib/quality';
-import { composeCutout } from './lib/cutout';
 import { depthMm } from './lib/depth';
 import { adjustImage } from './lib/adjust';
 import { viewStore } from './lib/viewStore';
@@ -67,6 +66,34 @@ const errorText = (e: unknown) => {
   return `${x.titre} — ${x.action}`;
 };
 
+/** Corrections faites à la main sur une photo, cumulées puis envoyées à cleservia (affinage de chaque outil). */
+interface Corrections {
+  imageId: string;
+  butee: number;
+  pointe: number;
+  axe: number;
+  creux: number[];
+  reperes: number;
+  plat: number;
+  dent: number;
+  ajoutes: number;
+  retires: number;
+  double: boolean | null;
+  /** Bords de la tête glissés (px, + vers le haut de la tête). */
+  teteBas: number;
+  teteHaut: number;
+  /** Photo réorientée à la main (boussole, outil Orientation). */
+  rotation: boolean;
+  /** Avis sur le repérage de la clé et l'outil ombre / clé. */
+  reperage: 'ok' | 'fond' | 'rogne' | null;
+  ombre: 'ok' | 'ombre' | 'rogne' | null;
+  timer: number | null;
+}
+const correctionsVides = (imageId: string): Corrections => ({
+  imageId, butee: 0, pointe: 0, axe: 0, creux: [], reperes: 0, plat: 0, dent: 0, ajoutes: 0, retires: 0, double: null,
+  teteBas: 0, teteHaut: 0, rotation: false, reperage: null, ombre: null, timer: null,
+});
+
 export default function App() {
   const [image, setImage] = useState<LoadedImage | null>(null);
   const [bitmap, setBitmap] = useState<ImageBitmap | null>(null);
@@ -75,11 +102,9 @@ export default function App() {
   const [preview, setPreview] = useState<ImageBitmap | null>(null);
   const preloaded = useRef(new Map<string, ImageBitmap>());
   // Outil 2 : clé détourée composée dès que le masque est prêt, en parallèle du placement (clé « id:version »).
-  const cutoutCache = useRef(new Map<string, Promise<ImageBitmap>>());
   // Outil 6 : placement complet rendu par le serveur (axe X compris), réutilisé sans nouvel appel.
   const placed = useRef(new Map<string, Awaited<ReturnType<typeof api.placementInit>>>());
   // Début du chargement de la photo (mesure du temps d'affichage de la clé détourée).
-  const openedAt = useRef(0);
   // Lot 13 : seuils du contrôle qualité (appris dans cleservia), chargés une fois au démarrage.
   const seuils = useRef<SeuilsPhoto>(SEUILS_DEFAUT);
   useEffect(() => {
@@ -101,11 +126,11 @@ export default function App() {
   const [buteeInfo, setButeeInfo] = useState<{ imageId: string; trouvee: boolean; confiance: number } | null>(null);
   /** Bords haut et bas de la tête détectés (affichés sur la photo), par photo. */
   const [teteBords, setTeteBords] = useState<{ imageId: string; haut: Annotation; bas: Annotation } | null>(null);
+  /** Bords de la tête placés automatiquement (direction, normale, hauteur en px) : base des corrections à la main. */
+  const teteAuto = useRef<{ imageId: string; ub: Point; nb: Point; hauteur: number } | null>(null);
   const [info, setInfo] = useState(INITIAL_INFO);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [snapToEdge] = useState(true);
-  const [showCutout, setShowCutout] = useState(false);
-  const [cutout, setCutout] = useState<ImageBitmap | null>(null);
   // Profil dense (repères du cran de butée à la pointe, creux et statistiques), recalculé avec les axes.
   const [dense, setDense] = useState<DenseProfile | null>(null);
   const [showDense] = useState(true);
@@ -694,11 +719,11 @@ export default function App() {
    * glissement, à la place du questionnaire : elles recalibrent le modèle (butée, pointe, axe, creux, profondeurs) et
    * sont enregistrées en base avec le placement corrigé.
    */
-  const corr = useRef<{ imageId: string; butee: number; pointe: number; axe: number; creux: number[]; reperes: number; plat: number; dent: number; ajoutes: number; retires: number; double: boolean | null; timer: number | null } | null>(null);
+  const corr = useRef<Corrections | null>(null);
   const corrOf = (id: string) => {
     if (corr.current?.imageId !== id) {
       if (corr.current?.timer != null) window.clearTimeout(corr.current.timer);
-      corr.current = { imageId: id, butee: 0, pointe: 0, axe: 0, creux: [], reperes: 0, plat: 0, dent: 0, ajoutes: 0, retires: 0, double: null, timer: null };
+      corr.current = correctionsVides(id);
     }
     return corr.current;
   };
@@ -708,7 +733,7 @@ export default function App() {
     const enAttente = corr.current?.imageId === image.id ? corr.current : null;
     if (!enAttente && !validation) return;
     if (enAttente?.timer != null) window.clearTimeout(enAttente.timer);
-    const c = enAttente ?? { imageId: image.id, butee: 0, pointe: 0, axe: 0, creux: [], reperes: 0, plat: 0, dent: 0, ajoutes: 0, retires: 0, double: null, timer: null };
+    const c = enAttente ?? correctionsVides(image.id);
     corr.current = null;
     const len = Math.max(1, axes.frame.lengthPx);
     const ecart = (px: number) => (Math.abs(px) / len < 0.02 ? 'petit' : Math.abs(px) / len < 0.06 ? 'moyen' : 'grand');
@@ -720,7 +745,23 @@ export default function App() {
     // Échelle remontée vers les dents (+Y) : l'axe automatique était trop bas.
     if (Math.abs(c.axe) >= 1) Object.assign(r, { axe: c.axe > 0 ? 'trop-bas' : 'trop-haut', axeEcart: ecart(c.axe * 4) });
     // Validation : ce qui n'a pas été corrigé est confirmé juste (bonne réponse pour les perceptrons).
-    if (validation) Object.assign(r, { butee: 'ok', pointe: 'ok', axe: 'ok', reperes: 'ok', positionCreux: 'ok', ...Object.fromEntries(Object.entries(r)) });
+    // Tête : bas replacé à la main (fraction de la hauteur de tête, + vers le haut) ; photo réorientée à la main après
+    // l'alignement automatique sur la tête (pente à ajouter aux bords de la tête, radians).
+    const ta = teteAuto.current?.imageId === image.id ? teteAuto.current : null;
+    if (ta && ta.hauteur > 5 && Math.abs(c.teteBas) >= 1)
+      Object.assign(r, { teteDecalage: Math.round((c.teteBas / ta.hauteur) * 10000) / 10000, tete: c.teteBas > 0 ? 'trop-bas' : 'trop-haut' });
+    if (ta && c.rotation) {
+      const pl = placeOf(image);
+      // Direction de la clé horizontale à l'écran pour l'angle choisi, comparée à celle de l'alignement automatique.
+      let d: Point = pl.flip ? [-Math.cos(pl.angle), -Math.sin(pl.angle)] : [Math.cos(pl.angle), -Math.sin(pl.angle)];
+      if (d[0] * ta.ub[0] + d[1] * ta.ub[1] < 0) d = [-d[0], -d[1]];
+      const delta = Math.atan2(d[0] * ta.nb[0] + d[1] * ta.nb[1], d[0] * ta.ub[0] + d[1] * ta.ub[1]);
+      if (Math.abs(delta) > 0.0015) r.teteInclinaison = Math.round(delta * 1e5) / 1e5;
+    }
+    // Avis sur les outils sans poignée (repérage de la clé, ombre / clé).
+    if (c.reperage) r.reperage = c.reperage;
+    if (c.ombre) r.ombre = c.ombre;
+    if (validation) Object.assign(r, { butee: 'ok', pointe: 'ok', axe: 'ok', reperes: 'ok', positionCreux: 'ok', reperage: 'ok', ...(ta ? { tete: 'ok' } : {}), ...Object.fromEntries(Object.entries(r)) });
     if (c.ajoutes || c.retires) {
       // Repères ajoutés : il manquait des creux ; retirés : il y en avait de trop.
       r.reperes = c.retires > c.ajoutes ? 'trop' : 'manquants';
@@ -743,7 +784,7 @@ export default function App() {
       commentaire: validation ? 'Placement validé et fixé par l’utilisateur.' : 'Corrections par replacement manuel des outils (sans questionnaire).',
     });
     const s = dense?.stats;
-    const corrections = { buteePx: c.butee, pointePx: c.pointe, axePx: c.axe, creuxPx: c.creux, reperesReplaces: c.reperes, cotePlatPx: c.plat, dentHautePx: c.dent, reperesAjoutes: c.ajoutes, reperesRetires: c.retires, doubleProfil: c.double };
+    const corrections = { buteePx: c.butee, pointePx: c.pointe, axePx: c.axe, creuxPx: c.creux, reperesReplaces: c.reperes, cotePlatPx: c.plat, dentHautePx: c.dent, reperesAjoutes: c.ajoutes, reperesRetires: c.retires, doubleProfil: c.double, teteBasPx: c.teteBas, teteHautPx: c.teteHaut, teteInclinaison: r.teteInclinaison ?? null, reperage: c.reperage, ombre: c.ombre };
     pushPlacementRef.current(corrections, validation);
     try {
       const res = await api.sendScanForm(image, r, s ? { creux: s.count, depthMax: s.depthMax, depthStd: s.depthStd, nominal: s.nominal, removedPercent: s.removedPercent } : undefined);
@@ -816,8 +857,28 @@ export default function App() {
    * L'échelle X,Y relance le profil dense ; repères et lignes vertes changent seuls.
    */
   const onToolEdit = (e: ToolEdit) => {
-    // Bords de la tête (détectés) : non déplaçables.
-    if (e.kind === 'guide' && (!editedGuides || e.index >= editedGuides.length)) return;
+    // Bords de la tête : glissés à la main (restent parallèles) ; le bas emmène l'axe X. Appris par cleservia.
+    const nG = editedGuides?.length ?? 0;
+    if (e.kind === 'guide' && e.index >= nG) {
+      const tb = image && teteBords?.imageId === image.id ? teteBords : null;
+      if (!tb || !axes) return;
+      const bas = e.index - nG === 1;
+      const old = bas ? tb.bas : tb.haut;
+      const n = yDir(axes.frame);
+      const mid = (a: Annotation): Point => [(a[0][0] + a[1][0]) / 2, (a[0][1] + a[1][1]) / 2];
+      const m0 = mid(old), m1 = mid(e.seg);
+      const dy = (m1[0] - m0[0]) * n[0] + (m1[1] - m0[1]) * n[1];
+      if (Math.abs(dy) < 0.5) return;
+      const seg: Annotation = [[old[0][0] + dy * n[0], old[0][1] + dy * n[1]], [old[1][0] + dy * n[0], old[1][1] + dy * n[1]]];
+      setTeteBords({ ...tb, [bas ? 'bas' : 'haut']: seg });
+      if (bas) setAxes((a) => (a ? { ...a, decalageX: (a.decalageX ?? 0) + dy } : a));
+      noteCorrection((c) => {
+        if (bas) c.teteBas += dy;
+        else c.teteHaut += dy;
+      });
+      setInfo(`${bas ? 'Bas tête (et axe X)' : 'Haut tête'} replacé à la main de ${dy >= 0 ? '+' : ''}${dy.toFixed(1)} px. Correction envoyée à cleservia dans 2 s.`);
+      return;
+    }
     if (e.kind === 'axes') {
       if (axes) {
         const f0 = axes.frame, f1 = e.axes.frame;
@@ -886,34 +947,6 @@ export default function App() {
   };
   const viewPlace = useMemo(() => (image ? placeOf(image) : null), [image]);
 
-  // Clé détourée (fond transparent), chargée à la demande.
-  useEffect(() => {
-    setCutout(null);
-    if (!image || !showCutout || !bitmap) return;
-    let cancelled = false;
-    setInfo('Détourage de la clé (gomme locale)…');
-    // Masque léger du serveur posé sur la photo déjà chargée (pas de PNG détouré de toute la photo) ; déjà composé
-    // pendant le placement quand la photo vient d'être envoyée.
-    const cached = bitmap === preloaded.current.get(image.id) ? cutoutCache.current.get(`${image.id}:${image.version}`) : undefined;
-    (cached ?? composeCutout(bitmap, api.maskUrl(image)))
-      .then((bmp) => {
-        if (cancelled) return;
-        setCutout(bmp);
-        const ms = image.detourageMs;
-        const total = openedAt.current ? Math.round(performance.now() - openedAt.current) : null;
-        openedAt.current = 0;
-        setInfo(
-          'Clé détourée : arrière-plan retiré automatiquement (gomme locale)' +
-            (ms?.total ? ` — détourage ${ms.total} ms, préparation ${ms.preparation ?? 0} ms` : '') +
-            (total ? `, affichée ${total} ms après l'ouverture.` : '.'),
-        );
-      })
-      .catch((e) => !cancelled && setInfo(errorText(e)));
-    return () => {
-      cancelled = true;
-    };
-  }, [image?.id, image?.version, showCutout, bitmap]); // eslint-disable-line react-hooks/exhaustive-deps
-
   // Jetons chiffrés (JWE) des photos ouvertes → facteurs X / Y, déchiffrés par le serveur.
   const tokens = [image?.factorsToken, ...(faces ? [faces.recto.image.factorsToken, faces.verso.image.factorsToken] : [])].filter((t): t is string => !!t);
   useEffect(() => {
@@ -926,7 +959,7 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tokens.join('|')]);
 
-  // Autre face : photo (ou clé détourée) chargée pour l'affichage simultané recto / verso.
+  // Autre face : photo chargée pour l'affichage simultané recto / verso.
   const otherFace: Face = face === 'recto' ? 'verso' : 'recto';
   const otherSnap = faces ? faces[otherFace] : null;
   useEffect(() => {
@@ -936,23 +969,21 @@ export default function App() {
     api.fetchImage(api.imageUrl(otherSnap.image))
       .then((r) => (r.ok ? r.blob() : Promise.reject(new Error('Autre face indisponible'))))
       .then((b) => createImageBitmap(b))
-      .then((photo) => (showCutout ? composeCutout(photo, api.maskUrl(otherSnap.image)).finally(() => photo.close()) : photo))
       .then((bmp) => !cancelled && setOtherBitmap(bmp))
       .catch(() => undefined);
     return () => {
       cancelled = true;
     };
-  }, [otherSnap?.image.id, otherSnap?.image.version, showCutout]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [otherSnap?.image.id, otherSnap?.image.version]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Réglages visuels appliqués à l'affichage seulement : pixel × contraste + luminosité.
   const b = useDeferredValue(brightness);
   const c = useDeferredValue(contrast);
   const source = useMemo<CanvasImageSource | null>(() => {
-    if (showCutout && cutout) return cutout;
     if (!bitmap || showOriginal || (b === 0 && c === 1)) return bitmap;
     // Une seule passe par le filtre du canvas (plus de boucle JavaScript sur chaque pixel).
     return adjustImage(bitmap, b, c);
-  }, [bitmap, showOriginal, b, c, showCutout, cutout]);
+  }, [bitmap, showOriginal, b, c]);
 
   /** Vue qui montre toute la photo (complète, avec son placement : dents au nord, échelle liée à l'autre face). */
   const fit = (img: LoadedImage | null = image) => {
@@ -981,7 +1012,7 @@ export default function App() {
     // Photo préparée dans le navigateur (outil 1) : réduite haute qualité, WebP / JPEG 0,92, prête pour le détourage.
     const p = prepared ?? (await preparePhoto(file));
     step('envoi', 'encours');
-    const uploaded = await api.uploadImage(p.blob, file.name, p.detourage);
+    const uploaded = await api.uploadImage(p.blob, file.name);
     step('envoi', 'ok', `${Math.max(1, Math.round(p.blob.size / 1024))} Ko`);
     // Détourage, orientation, butée / pointe et axe X : calculés par le serveur en un seul appel.
     step('detourage', 'encours');
@@ -993,12 +1024,6 @@ export default function App() {
     const img: LoadedImage = { ...uploaded, fileName: file.name };
     // Lot 13 : mesure de qualité de l'aperçu enregistrée avec la photo (cleservia ajuste les seuils avec les avis).
     if (qualite.current) void api.sendQualite(img, qualite.current).catch(() => undefined);
-    // Détourage affiché sans attendre le placement : masque demandé et composé sur l'aperçu en parallèle.
-    if (p.preview) {
-      const k = `${img.id}:${img.version}`;
-      cutoutCache.current.set(k, composeCutout(p.preview, api.maskUrl(img)));
-      if (cutoutCache.current.size > 4) cutoutCache.current.delete(cutoutCache.current.keys().next().value as string);
-    }
     try {
       // Étape 3 préparée côté serveur : repère de la clé + butée / pointe en un seul aller-retour.
       const pl = await api.placementInit(img);
@@ -1074,7 +1099,6 @@ export default function App() {
       setEtapes(etapesVides());
       step('preparation', 'encours');
       // Aperçu immédiat : la photo s'affiche pendant l'envoi, le détourage et le placement automatique.
-      openedAt.current = performance.now();
       const prepared = await preparePhoto(file);
       step('preparation', 'ok', prepared.width ? `${prepared.width} × ${prepared.height} px` : undefined);
       if (prepared.preview && prepared.width) {
@@ -1102,8 +1126,6 @@ export default function App() {
       }
       const img = { ...uploaded, fileName: file.name };
       setShowOriginal(false);
-      // Plus de détourage : la photo est affichée telle quelle, la clé seulement repérée.
-      setShowCutout(false);
       setBrightness(0);
       setContrast(1);
       setImage(img);
@@ -1221,6 +1243,7 @@ export default function App() {
       const angle = ecart(a0) <= ecart(a0 + Math.PI) ? a0 : a0 + Math.PI;
       const delta = (Math.atan2(Math.sin(angle - pl.angle), Math.cos(angle - pl.angle)) * 180) / Math.PI;
       tournerPhoto(angle);
+      noteCorrection((c) => (c.rotation = true));
       setInfo(`Orientation corrigée de ${delta >= 0 ? '+' : ''}${delta.toFixed(1)}° : la lame est horizontale.`);
       return;
     }
@@ -1346,6 +1369,9 @@ export default function App() {
       const bout = r.debutTete;
       const frame: KeyFrame = { ...f, origin, u: ub, n: nb, yMin: 0, xMin: Math.min(0, bout), xMax: pointe, lengthPx: pointe };
       setTeteBords({ imageId: img.id, haut: r.haut.seg, bas: r.bas.seg });
+      // Placement automatique gardé : les corrections à la main sont mesurées par rapport à lui.
+      teteAuto.current = { imageId: img.id, ub, nb, hauteur: Math.abs(r.haut.a - r.bas.a) / lb };
+      if (corr.current?.imageId === img.id) Object.assign(corr.current, { teteBas: 0, teteHaut: 0, rotation: false });
       // Bord bas de la tête horizontal à l'écran, pointe à droite.
       setImage((im) => {
         if (!im || im.id !== img.id) return im;
@@ -1355,8 +1381,9 @@ export default function App() {
       });
       setAxes((cur) => (cur && cur.frame === f ? { ...cur, frame, decalageX } : cur));
       const deg = (Math.atan(r.bas.b) * 180) / Math.PI;
-      if (manuel || Math.abs(deg) >= 0.1 || Math.abs(r.bas.a) >= 0.5)
-        setInfo(`Axe X posé sur le bord bas de la tête (inclinaison corrigée de ${deg >= 0 ? '+' : ''}${deg.toFixed(1)}°, décalage ${r.bas.a.toFixed(1)} px).`);
+      const ap = r.appris && (r.appris.pente || r.appris.decalage) ? ` ; affinage appris : ${((r.appris.pente * 180) / Math.PI).toFixed(2)}°, bas ${(r.appris.decalage * 100).toFixed(1)} % de la tête` : '';
+      if (manuel || ap || Math.abs(deg) >= 0.1 || Math.abs(r.bas.a) >= 0.5)
+        setInfo(`Axe X posé sur le bord bas de la tête (inclinaison corrigée de ${deg >= 0 ? '+' : ''}${deg.toFixed(1)}°, décalage ${r.bas.a.toFixed(1)} px${ap}).`);
     } catch (e) {
       if (manuel) setInfo(`Tête non détectée : ${errorText(e)} — réorientez avec l’outil Orientation.`);
     }
@@ -1643,11 +1670,26 @@ export default function App() {
             compact={mobile}
           />
           {keyKind && <KeyKindBadge info={keyKind} double={double ? (dense?.creux.length ?? 0) : null} />}
-          {controle && !chargement && <ControleBadge controle={controle} />}
+          {controle && !chargement && (
+            <ControleBadge
+              controle={controle}
+              onAvis={
+                fixe
+                  ? undefined
+                  : (outil, v) => {
+                      noteCorrection((c) => Object.assign(c, { [outil]: v }));
+                      setInfo(`Avis « ${outil === 'reperage' ? 'repérage' : 'ombre'} » noté : envoyé à cleservia dans 2 s (affine l’outil sur les prochaines photos).`);
+                    }
+              }
+            />
+          )}
           {image && mode === 'orient' && (
             <Compass
               angle={placeOf(image).angle}
-              onRotate={(d) => tournerPhoto(placeOf(image).angle + d)}
+              onRotate={(d) => {
+                tournerPhoto(placeOf(image).angle + d);
+                noteCorrection((c) => (c.rotation = true));
+              }}
             />
           )}
           {chargement && <LoadingSteps etapes={etapes} compact={mobile} attente={attente} />}

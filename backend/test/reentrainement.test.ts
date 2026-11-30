@@ -12,14 +12,16 @@ function alea(seed = 11) {
 
 test('réentraînement : exemples « oui / non » tirés des descripteurs et des réponses du formulaire', () => {
   const d = { photo: [0.5, 0.1, 0.2, 1], cle: [0.5, 0.1, 0.2, 1, 0.4, 0.3, 0.2, 0, 0.8], marche: [0.5, 1, 0, 0.3, 0.1, 0.4], type: [1, 2, 3], creuxListe: [[0.1, 0.2, 0.9], [0.3, 0.1, 0.2], [0.2, 0.2, 0.7]], cran10: new Array(10).fill(0.5) };
-  const e = echantillonsClasse(d, { butee: 'trop-tete', cleTypeReel: 'taillee', creuxReel: 2, nettete: 'legere', ombre: 'ok' });
+  const e = echantillonsClasse(d, { butee: 'trop-tete', cleTypeReel: 'taillee', creuxReel: 2, nettete: 'legere', ombre: 'ok', reperage: 'fond', tete: 'ok' });
   const de = (k: string) => e.filter((x) => `${x.outil}/${x.nom}` === k);
   assert.equal(de('butee/fiabilite')[0].y, 0);
   assert.equal(de('cran/est-cran')[0].y, 0);
   assert.equal(de('cran/sous-outils')[0].y, 0);
   assert.equal(de('type/taillee')[0].y, 1);
   assert.equal(de('photo/nettete')[0].y, 0.4);
-  assert.deepEqual(de('detourage/ombre-restee').map((x) => x.y), [0]);
+  // Repérage (fond pris) faux ; plus aucun exemple pour le détourage retiré.
+  assert.deepEqual(de('reperage/fiabilite').map((x) => x.y), [0]);
+  assert.equal(e.filter((x) => x.outil === 'detourage').length, 0);
   // 3 creux trouvés, 2 réels : le plus faible score (0,2) est faux, les deux autres vrais ; le score n'est pas une entrée.
   assert.deepEqual(de('creux/fiabilite').map((x) => x.y), [1, 0, 1]);
   assert.deepEqual(de('creux/fiabilite')[0].x, [0.1, 0.2]);
