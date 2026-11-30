@@ -33,8 +33,8 @@ function toCsv(all: api.ScanDepths[]): string {
   const max = rows.reduce((m, r) => Math.max(m, r.profondeursMm.length), 0);
   const cell = (v: string | null) => (v === null ? '' : /[;"\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
   const num = (v: number | null | undefined) => (typeof v === 'number' ? v.toFixed(2).replace('.', ',') : '');
-  const head = ['date', 'reference', 'fichier', 'type', 'corrections du formulaire', ...Array.from({ length: max }, (_, i) => `creux ${i + 1} (mm)`)].join(';');
-  const lines = rows.map((r) => [r.createdAt, cell(r.reference), cell(r.fichier), cell(r.cleType), cell(r.corrections), ...Array.from({ length: max }, (_, i) => num(r.profondeursMm[i]))].join(';'));
+  const head = ['date', 'fabricant', 'reference', 'fichier', 'type', 'corrections du formulaire', ...Array.from({ length: max }, (_, i) => `creux ${i + 1} (mm)`)].join(';');
+  const lines = rows.map((r) => [r.createdAt, cell(r.fabRef?.fabricant || null), cell(r.fabRef?.reference ?? r.reference), cell(r.fichier), cell(r.cleType), cell(r.corrections), ...Array.from({ length: max }, (_, i) => num(r.profondeursMm[i]))].join(';'));
   return '﻿' + [head, ...lines].join('\r\n');
 }
 
@@ -88,6 +88,17 @@ export function DepthsDialog({ onClose }: { onClose: () => void }) {
 
   const withMm = rows?.filter((r) => effectif(r).profondeursMm.length) ?? [];
   const shown = all ? (rows ?? []) : withMm;
+  // Scans regroupés par fabricant et référence saisis (les plus fournies d'abord), ceux sans référence à la fin.
+  const groupes = (() => {
+    const m = new Map<string, { cle: string; titre: string; rows: api.ScanDepths[] }>();
+    for (const r of shown) {
+      const cle = r.fabRef?.cle ?? '';
+      const titre = r.fabRef ? [r.fabRef.fabricant, r.fabRef.reference].filter(Boolean).join(' · ') : 'Sans référence saisie';
+      if (!m.has(cle)) m.set(cle, { cle, titre, rows: [] });
+      m.get(cle)!.rows.push(r);
+    }
+    return [...m.values()].sort((a, b) => (a.cle === '' ? 1 : 0) - (b.cle === '' ? 1 : 0) || b.rows.length - a.rows.length || a.titre.localeCompare(b.titre));
+  })();
   // Compteurs sur les valeurs corrigées par le formulaire quand il y en a.
   const nCut = rows?.filter((r) => effectif(r).cleType === 'taillee').length ?? 0;
   const nBlank = rows?.filter((r) => effectif(r).cleType === 'ebauche').length ?? 0;
@@ -261,8 +272,16 @@ export function DepthsDialog({ onClose }: { onClose: () => void }) {
           </div>
         )}
         {rows && !shown.length && <p className="p-4 text-center text-sm text-slate-500">Aucun scan avec des profondeurs en mm pour l’instant (échelle posée par la référence de la clé).</p>}
+        {groupes.map((g) => (
+        <section key={g.cle} className="mb-3">
+          <h3 className="m-0 mb-1.5 flex items-baseline gap-2 px-1 text-sm font-bold text-slate-900">
+            {g.titre}
+            <span className="text-xs font-medium text-slate-500">
+              {g.rows.length} scan{g.rows.length > 1 ? 's' : ''}
+            </span>
+          </h3>
         <ul className="m-0 flex list-none flex-col gap-2 p-0">
-          {shown.map((r) => {
+          {g.rows.map((r) => {
             const e = effectif(r);
             return (
             <li key={r.id} className="rounded-2xl bg-white p-3 shadow-sm ring-1 ring-slate-200">
@@ -270,7 +289,7 @@ export function DepthsDialog({ onClose }: { onClose: () => void }) {
                 {open === r.id ? 'Masquer' : 'Tout afficher'}
               </button>
               <div className="flex flex-wrap items-baseline gap-x-2 text-sm">
-                <b className="text-slate-900">{r.reference ?? 'Référence inconnue'}</b>
+                <b className="text-slate-900">{r.fabRef ? [r.fabRef.fabricant, r.fabRef.reference].filter(Boolean).join(' · ') : (r.reference ?? 'Référence inconnue')}</b>
                 {e.cleType && (
                   <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${e.cleType === 'taillee' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'}`}>
                     {e.cleType === 'taillee' ? 'Clé taillée' : 'Ébauche'}
@@ -314,6 +333,8 @@ export function DepthsDialog({ onClose }: { onClose: () => void }) {
             );
           })}
         </ul>
+        </section>
+        ))}
       </DialogContent>
     </Dialog>
   );
