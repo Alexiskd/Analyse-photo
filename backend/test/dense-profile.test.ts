@@ -268,3 +268,16 @@ test('outil dents : lame non taillée → aucune dent ; double profil → dents 
   // Les sommets du bas sont sur le bord du bas (y ≈ 480), leurs pieds sur la ligne du haut (y ≈ 380).
   bas.forEach((d) => assert.ok(Math.abs(d.sommet[1] - 480) < 3 && Math.abs(d.pied[1] - 380) < 3, `bas ${d.index} : sommet ${d.sommet} pied ${d.pied}`));
 });
+
+test('comptage des creux : deux coupes serrées séparées par une vraie dent restent deux creux ; deux minima d’une même coupe en font un', async () => {
+  const { findCreux } = await import('../src/analysis/mesure/dense-profile');
+  // Lame de 100 px de haut (pas 1 px) : deux coupes de 30 px de profondeur à 22 px d'écart (< 30 % de la hauteur),
+  // séparées par une dent qui remonte au niveau nominal.
+  const nominal = 100;
+  const coupe = (x: number, c: number, w: number, d: number) => Math.max(0, d * (1 - Math.abs(x - c) / w));
+  const serrees = Array.from({ length: 200 }, (_, x) => nominal - coupe(x, 80, 10, 30) - coupe(x, 102, 10, 30));
+  assert.equal(findCreux(serrees, 200, nominal, 2, 1, 100).length, 2);
+  // Une seule coupe au fond légèrement bosselé (bosse de 3 px) : un seul creux.
+  const bosse = Array.from({ length: 200 }, (_, x) => nominal - coupe(x, 90, 25, 30) + (x === 90 ? 3 : 0));
+  assert.equal(findCreux(bosse, 200, nominal, 2, 1, 100).length, 1);
+});

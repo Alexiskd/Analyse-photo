@@ -116,7 +116,7 @@ const REENTRAINEMENT_TOUS_LES = 10;
 const OUTIL_REFAIT: Record<string, string> = { 'butee/fiabilite': '2026-11-27T12:50:00.000Z', 'cran/est-cran': '2026-11-27T12:50:00.000Z' };
 
 /** Version du calibrage (stockée en [3] des réglages) : un calibrage plus récent est rejoué au démarrage. */
-export const CALIBRATION_VERSION = 8;
+export const CALIBRATION_VERSION = 9;
 /** Pas de correction de la butée par avis (fraction de la longueur butée → pointe). */
 const BUTEE_STEP = 0.015;
 /** Pas de correction de la pointe par avis (fraction de la longueur butée → pointe). */
@@ -512,6 +512,9 @@ class LearningStore {
       if (stored && !(Number(stored[3]) >= 7)) await this.retirerDetourage();
       // v8 : outil tête retiré → ses données sont effacées de cleservia.
       if (stored && !(Number(stored[3]) >= 8)) await this.retirerOutil('tete', RETRAIT_TETE_SQL);
+      // v9 : sensibilité des creux recalculée avec UN exemple par scan (les questionnaires répétés d'un même scan la
+      // poussaient plusieurs fois : 0,59 → 0,84 sur un seul scan).
+      if (stored && !(Number(stored[3]) >= 9)) await this.recalibrerCreuxParScan();
       await this.reprendreEchelles();
     } else {
       const path = filePath();
@@ -617,6 +620,29 @@ class LearningStore {
     this.reglages = { weights: [r3(sens), cov, spr, 3, this.reglages.weights[4] ?? 0], updates: this.reglages.updates + 1 };
     if (this.pg) await this.saveModel('recalibrage-v3', null);
     console.log(`[cleservia] recalibrage v3 : sensibilité des creux ${r3(sens)} (${n} questionnaires).`);
+  }
+
+  /**
+   * Recalibrage v9 de la sensibilité des creux : un exemple par scan (creux trouvés au premier questionnaire, creux
+   * réels de la dernière réponse), sensibilité = exp(0,6 × moyenne de ln(trouvés ÷ réels)), bornée à [0,3 ; 2].
+   */
+  private async recalibrerCreuxParScan() {
+    if (!this.pg) return;
+    try {
+      const { rows } = await this.pg.query(
+        `SELECT (array_agg(creux_detectes ORDER BY id) FILTER (WHERE creux_detectes IS NOT NULL))[1] AS det,
+                (array_agg(creux_reel ORDER BY id DESC) FILTER (WHERE creux_reel IS NOT NULL))[1] AS reel
+         FROM scan_feedback GROUP BY photo_id`,
+      );
+      const logs = rows.map((r) => [Number(r.det), Number(r.reel)]).filter(([d, r]) => d > 0 && r > 0).map(([d, r]) => Math.log(d / r));
+      const w = this.reglages.weights;
+      const sens = logs.length ? Math.max(0.3, Math.min(2, Math.exp((0.6 * logs.reduce((a, b) => a + b, 0)) / logs.length))) : w[0];
+      this.reglages = { weights: [r3(sens), 0, 0, CALIBRATION_VERSION, w[4] ?? 0], updates: this.reglages.updates + 1 };
+      await this.saveModel('recalibrage-v9', null);
+      console.log(`[cleservia] recalibrage v9 : sensibilité des creux ${r3(w[0])} → ${r3(sens)} (${logs.length} scans, un exemple par scan).`);
+    } catch (e) {
+      console.warn(`[cleservia] recalibrage v9 impossible : ${(e as Error).message}`);
+    }
   }
 
   /**
