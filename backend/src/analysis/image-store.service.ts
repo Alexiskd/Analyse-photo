@@ -30,6 +30,7 @@ import { refKey } from './references/reference-model';
 import { GlobalStats } from './analysis.logic';
 import { ImageInfo, Point } from './analysis.types';
 import { refineEdgesFullRes } from './detourage/edge-fullres';
+import { MoteurAgrandissement, cadreCle, cadrerEtAgrandir } from './detourage/agrandissement';
 
 // Mémoire limitée (offre Render gratuite : 512 Mo) : pas de cache libvips, un seul thread.
 sharp.cache(false);
@@ -1050,6 +1051,31 @@ export class ImageStoreService {
     image.gray = image.stats = image.seg = image.palette = image.work = undefined;
     void this.persistScan(image);
     return { image: this.info(image), angleDeg: res.angleDeg };
+  }
+
+  /**
+   * Upload : photo recadrée sur la clé (cadre donné par le détourage et le placement), puis zone de la clé agrandie
+   * (Real-ESRGAN si configuré, sinon Lanczos) avant tous les autres outils. Le masque suit le même recadrage et le même
+   * agrandissement, son bord est repris à la nouvelle résolution ; segmentation, butée, axe, profil sont recalculés
+   * sur la zone agrandie (nouvelle version de la photo).
+   */
+  async cadrerAgrandir(id: string): Promise<{ image: ImageInfo; cadre: { x: number; y: number; w: number; h: number }; facteur: number; moteur: MoteurAgrandissement }> {
+    await this.ready(id);
+    const image = this.get(id);
+    const seg = this.segmentation(id);
+    const f = keyFrame(seg);
+    if (!f) throw new UnprocessableEntityException('Agrandissement impossible : aucune clé détectée sur la photo.');
+    const cadre = cadreCle(seg.labels, seg.width, seg.height, seg.scale, f.componentId, image.width, image.height);
+    if (!cadre) throw new UnprocessableEntityException('Agrandissement impossible : cadre de la clé vide.');
+    const t0 = performance.now();
+    const res = await cadrerEtAgrandir(image.rgb, image.alpha, image.width, image.height, cadre);
+    if (res.alpha && res.facteur > 1) refineEdgesFullRes(res.alpha, res.rgb, res.width, res.height, 1 / res.facteur);
+    Object.assign(image, { rgb: res.rgb, alpha: res.alpha, width: res.width, height: res.height, version: image.version + 1 });
+    image.gray = image.stats = image.seg = image.palette = image.work = undefined;
+    const ms = Math.round(performance.now() - t0);
+    void learning.annotate(id, { agrandissement: { cadre, facteur: res.facteur, moteur: res.moteur, ms } });
+    void this.persistScan(image);
+    return { image: this.info(image), cadre, facteur: res.facteur, moteur: res.moteur };
   }
 
   /**

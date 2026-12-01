@@ -141,6 +141,8 @@ export default function App() {
     }
   };
   const [parametresOpen, setParametresOpen] = useState(false);
+  /** Agrandissement de la zone de la clé à l'upload (facteur et moteur), affiché à l'étape Détourage. */
+  const agrandi = useRef(new Map<string, string>());
   /** Confiance du côté des dents (vote géométrique) pour la photo affichée ; « Retourner » proposé si elle est basse. */
   const [confianceDents, setConfianceDents] = useState<{ imageId: string; confiance: number; inverse: boolean } | null>(null);
   const annotationsRef = useRef<Annotation[]>([]);
@@ -1138,6 +1140,18 @@ export default function App() {
     const img: LoadedImage = { ...uploaded, fileName: file.name };
     // Lot 13 : mesure de qualité de l'aperçu enregistrée avec la photo (cleservia ajuste les seuils avec les avis).
     if (qualite.current) void api.sendQualite(img, qualite.current).catch(() => undefined);
+    // Avant tous les autres outils : photo recadrée sur la clé (détourage + placement) et zone de la clé agrandie
+    // (Real-ESRGAN côté serveur s'il est configuré, sinon Lanczos). Le visualiseur et les outils de placement
+    // travaillent ensuite sur cette zone agrandie. En cas d'échec, la photo complète est gardée.
+    try {
+      const ag = await api.cadrerAgrandir(img.id);
+      Object.assign(img, ag.image);
+      const MOTEURS = { 'real-esrgan': 'Real-ESRGAN', lanczos: 'Lanczos', aucun: 'sans agrandissement' } as const;
+      agrandi.current.set(img.id, `clé recadrée ×${ag.facteur.toLocaleString('fr-FR', { maximumFractionDigits: 2 })} (${MOTEURS[ag.moteur]})`);
+      step('detourage', 'encours', agrandi.current.get(img.id));
+    } catch {
+      /* photo complète gardée */
+    }
     return placerAffichage(img);
   };
 
@@ -1153,7 +1167,7 @@ export default function App() {
       const METHODES: Record<string, string> = { contours: 'contours', 'ecart-fond': 'écart au fond', reunion: 'contours + fond' };
       const conf = dt ? `${METHODES[dt.methode] ?? dt.methode} · confiance ${Math.round(dt.confiance * 100)} %${dt.confiance < 0.6 ? ' ⚠' : ''}` : '';
       const duree = typeof ms === 'number' && ms > 0 ? `${(ms / 1000).toFixed(1)} s` : pl.detourageMs?.fondFourni ? 'fond déjà détouré' : '';
-      step('detourage', 'ok', [duree, conf].filter(Boolean).join(' · ') || undefined);
+      step('detourage', 'ok', [duree, agrandi.current.get(img.id), conf].filter(Boolean).join(' · ') || undefined);
       placed.current.set(`${img.id}:${img.version}`, pl);
       const vd = (pl.frame as { dents?: { score: number; confiance: number; inverseParUtilisateur: boolean } }).dents;
       setConfianceDents(vd ? { imageId: img.id, confiance: vd.confiance, inverse: vd.inverseParUtilisateur } : null);
