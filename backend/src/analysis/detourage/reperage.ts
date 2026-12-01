@@ -180,7 +180,7 @@ export function reunirEcartFond(mask: Uint8Array, R: Uint8Array, G: Uint8Array, 
     if (v > meilleur) (meilleur = v), (seuil = t);
   }
   seuil = Math.max(seuil, 25);
-  let u = new Uint8Array(n);
+  let u: Uint8Array = new Uint8Array(n);
   for (let i = 0; i < n; i++) u[i] = mask[i] || d[i] > seuil ? 1 : 0;
   u = remplir(morpho(morpho(u, w, h, 3), w, h, -3), w, h);
   // Morcellement du masque par contours : part de la réunion couverte par sa plus grande pièce.
