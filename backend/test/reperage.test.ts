@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { reperageCle, reperageOptions } from '../src/analysis/detourage/reperage';
+import { choisirReperage, plausibiliteCle, reperageCle, reperageOptions } from '../src/analysis/detourage/reperage';
 import { OMBRE_OPTIONS } from '../src/analysis/detourage/ombre-cle';
 import { segmentWork } from '../src/analysis/mesure/segmentation';
 
@@ -69,4 +69,28 @@ test('repérage : options apprises neutres = outil inchangé ; bornes du seuil e
   // Seuil des contours relevé : le seuil fort suit le facteur.
   const c = reperageCle(rgb, w, h, reperageOptions(0.3, 0));
   assert.ok(c.seuil >= a.seuil, `seuil ${a.seuil} → ${c.seuil}`);
+});
+
+test('repérage multi-méthodes : plausibilité d’une clé, repérage morcelé écarté, indicateur de confiance', () => {
+  const [w, h] = [400, 240];
+  const cle = (x: number, y: number) => (x >= 60 && x < 140 && y >= 80 && y < 160) || (x >= 140 && x < 340 && y >= 105 && y < 135);
+  const entiere = new Uint8Array(w * h), morcelee = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      entiere[y * w + x] = cle(x, y) ? 1 : 0;
+      // Contours ouverts : la clé coupée en tronçons par des bandes de « fond ».
+      morcelee[y * w + x] = cle(x, y) && x % 40 >= 8 ? 1 : 0;
+    }
+  const pe = plausibiliteCle(entiere, w, h), pm = plausibiliteCle(morcelee, w, h);
+  assert.ok(pe.score > 0.85, `clé entière plausible (${pe.score})`);
+  assert.ok(pm.score < pe.score - 0.1, `repérage morcelé moins plausible (${pm.score} / ${pe.score})`);
+  // Fond uni clair, clé grise : l'écart au fond retrouve la clé entière ; les contours morcelés sont écartés.
+  const R = new Uint8Array(w * h), G = new Uint8Array(w * h), B = new Uint8Array(w * h);
+  for (let i = 0; i < w * h; i++) R[i] = G[i] = B[i] = entiere[i] ? 120 : 220;
+  const c = choisirReperage(morcelee, R, G, B, w, h);
+  assert.notEqual(c.methode, 'contours');
+  assert.equal(c.candidats.length, 3);
+  assert.ok(c.confiance > 0.85, `confiance ${c.confiance}`);
+  // Contours déjà entiers : gardés (par défaut).
+  assert.equal(choisirReperage(entiere, R, G, B, w, h).methode, 'contours');
 });

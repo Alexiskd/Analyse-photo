@@ -11,6 +11,8 @@ export interface ImageInfo {
   backgroundError?: string;
   /** Durées du détourage (ms), null tant qu'il n'est pas fini. */
   detourageMs?: Record<string, number> | null;
+  /** Méthode de repérage retenue (contours, écart au fond, réunion) et confiance du détourage (0..1). */
+  detourage?: { methode: string; confiance: number; candidats: Array<{ methode: string; plausibilite: number }> } | null;
   /** Jeton JWT chiffré (JWE) des facteurs d'échelle X / Y de la photo (équation du second degré). */
   factorsToken?: string;
 }

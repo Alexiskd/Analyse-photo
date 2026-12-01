@@ -1148,7 +1148,12 @@ export default function App() {
       const pl = await api.placementInit(img);
       img.detourageMs = pl.detourageMs;
       const ms = pl.detourageMs?.total;
-      step('detourage', 'ok', typeof ms === 'number' && ms > 0 ? `${(ms / 1000).toFixed(1)} s` : pl.detourageMs?.fondFourni ? 'fond déjà détouré' : undefined);
+      // Indicateur de confiance du détourage : méthode retenue (contours, écart au fond, réunion) et sa plausibilité.
+      const dt = pl.detourage;
+      const METHODES: Record<string, string> = { contours: 'contours', 'ecart-fond': 'écart au fond', reunion: 'contours + fond' };
+      const conf = dt ? `${METHODES[dt.methode] ?? dt.methode} · confiance ${Math.round(dt.confiance * 100)} %${dt.confiance < 0.6 ? ' ⚠' : ''}` : '';
+      const duree = typeof ms === 'number' && ms > 0 ? `${(ms / 1000).toFixed(1)} s` : pl.detourageMs?.fondFourni ? 'fond déjà détouré' : '';
+      step('detourage', 'ok', [duree, conf].filter(Boolean).join(' · ') || undefined);
       placed.current.set(`${img.id}:${img.version}`, pl);
       const vd = (pl.frame as { dents?: { score: number; confiance: number; inverseParUtilisateur: boolean } }).dents;
       setConfianceDents(vd ? { imageId: img.id, confiance: vd.confiance, inverse: vd.inverseParUtilisateur } : null);

@@ -80,6 +80,8 @@ interface StoredImage {
   /** Masque de travail de la gomme (version courante) et durées du détourage (ms). */
   work?: { mask: Uint8Array; width: number; height: number; scale: number };
   detourageMs?: Record<string, number>;
+  /** Méthode de repérage retenue et sa plausibilité (confiance du détourage, 0..1). */
+  detourage?: { methode: string; confiance: number; candidats: Array<{ methode: string; plausibilite: number }> };
   /** Cran de butée et pointe affinés (repère aligné sur le dos de la lame) de la version courante. */
   /** Clé retournée par l'utilisateur (« dents de l'autre côté ») : Y du repère de la clé inversé. */
   inverserDents?: boolean;
@@ -200,6 +202,7 @@ export class ImageStoreService {
   private useProvidedAlpha(image: StoredImage, alpha: Uint8Array) {
     image.alpha = alpha;
     image.work = undefined;
+    image.detourage = undefined;
     image.detourageMs = { gomme: 0, bord: 0, ombre: 0, masque: 0, total: 0, fondFourni: 1 };
     void learning.annotate(image.id, { reperage: { fondFourni: true } });
   }
@@ -212,11 +215,12 @@ export class ImageStoreService {
       .load()
       // Seuil des contours et outil ombre / clé affinés par leurs perceptrons (descripteur de la photo).
       .then(() => removeBackgroundDetailed(rgb, width, height, learning.reperageOptions(this.photoDescr(image))))
-      .then(async ({ alpha, shadow, thumbnail, work, ms }) => {
+      .then(async ({ alpha, shadow, thumbnail, work, ms, reperage }) => {
         if (image.rgb === rgb) {
           image.alpha = alpha;
           image.work = work;
           image.detourageMs = ms;
+          image.detourage = reperage;
           // Préparation des étapes suivantes (segmentation, masque d'affichage, descripteurs, butée / pointe) avant
           // la fin de « pending » : les requêtes qui attendent le détourage répondent ensuite sans recalcul.
           const tp = performance.now();
@@ -241,7 +245,7 @@ export class ImageStoreService {
           height,
           params: { version: image.version, reperage: learning.reperageOptions(this.photoDescr(image)) },
           // Rendu + mesures du repérage pour l'affinage (durée, surface de la clé, objets retirés, ombre séparée).
-          rendu: { removedPx: shadow.removedPx, reperage: this.detourageStats(image, ms) },
+          rendu: { removedPx: shadow.removedPx, reperage: { ...this.detourageStats(image, ms), ...reperage } },
           thumbnail,
         });
       })
@@ -323,6 +327,7 @@ export class ImageStoreService {
       background: image.alpha ? 'removed-ai' : image.pending ? 'pending' : 'error',
       // Durées du détourage (ms) : gomme, bord, ombre, masque, préparation des étapes suivantes.
       detourageMs: image.detourageMs ?? null,
+      detourage: image.detourage ?? null,
       backgroundError: image.bgError,
       factorsToken: image.factorsToken,
     };

@@ -35,8 +35,14 @@ export interface Reperage {
   /** Ombre portée séparée de la clé (pixels de travail retirés) et couleur du fond voisin. */
   ombrePx: number;
   fond: [number, number, number];
+  /** Méthode retenue parmi les repérages candidats, et plausibilité (0..1) de chacun (indicateur de confiance). */
+  methode: MethodeReperage;
+  confiance: number;
+  candidats: Array<{ methode: MethodeReperage; plausibilite: number }>;
   ms: number;
 }
+
+export type MethodeReperage = 'contours' | 'ecart-fond' | 'reunion';
 
 /** Dilatation (r > 0) ou érosion (r < 0) d'un masque binaire, voisinage carré. */
 function morpho(m: Uint8Array, w: number, h: number, r: number): Uint8Array {
@@ -99,17 +105,33 @@ export function reperageCle(rgb: Uint8Array, width: number, height: number, opts
   let mask: Uint8Array = new Uint8Array(n);
   for (let i = 0; i < n; i++) mask[i] = fond[i] ? 0 : 1;
   mask = morpho(mask, w, h, -3);
-  // 3 bis) Métal clair sur fond clair (contours ouverts : le fond « fuit » dans la clé et la coupe en morceaux) :
-  // second repérage par l'écart de couleur au fond (fond = médiane des bords de la photo, seuil d'Otsu), réuni au
-  // premier, fermé (3 px) et rempli (trous intérieurs : reflets, trou de porte-clés gardé s'il touche le fond).
+  // 3 bis) Plusieurs repérages candidats, gardé le plus plausible pour une clé (pièce principale entière, allongée,
+  // bien remplie, de taille raisonnable, loin du bord de la photo) :
+  //  - « contours » : intérieur des contours forts (ci-dessus) ;
+  //  - « ecart-fond » : écart de couleur au fond (plan ajusté sur les bords de la photo, seuil d'Otsu), fermé, rempli ;
+  //  - « reunion » : réunion des deux (métal clair sur fond clair : contours ouverts, le fond « fuit » dans la clé).
+  // Le masque par contours est gardé sauf si un autre est nettement plus plausible (+0,05).
   const [R, G, B] = workChannels(rgb, width, height, scale);
-  mask = reunirEcartFond(mask, R, G, B, w, h);
+  const choix = choisirReperage(mask, R, G, B, w, h);
+  mask = choix.mask;
   // 4) Outil ombre / clé : l'ombre portée (éclairage, orientation, prise de vue) collée à la clé est retirée.
 
   const om = separerOmbre(mask, R, G, B, mag, w, h, opts.ombre ?? OMBRE_OPTIONS);
   mask = om.mask;
   const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
-  return { mask, width: w, height: h, scale, seuil: high, ombrePx: om.ombrePx, fond: om.fond, ms: Math.round(t1 - t0) };
+  return {
+    mask,
+    width: w,
+    height: h,
+    scale,
+    seuil: high,
+    ombrePx: om.ombrePx,
+    fond: om.fond,
+    methode: choix.methode,
+    confiance: choix.confiance,
+    candidats: choix.candidats,
+    ms: Math.round(t1 - t0),
+  };
 }
 
 /** Remplit les trous d'un masque (tout ce qui n'est pas relié au bord de l'image par le fond). */
@@ -133,11 +155,11 @@ function remplir(m: Uint8Array, w: number, h: number): Uint8Array {
 }
 
 /**
- * Réunion du repérage par contours et d'un repérage par écart de couleur au fond (Otsu), fermée et remplie. Utilisée
- * seulement si le repérage par contours est morcelé (sa plus grande pièce couvre moins de 85 % de la réunion) :
- * une clé bien repérée garde exactement son masque.
+ * Repérage par écart de couleur au fond : fond modélisé par un plan par canal ajusté sur les bords de la photo, seuil
+ * d'Otsu (au moins 25) sur la distance au plan. null si le fond n'est pas uni (reflets, motifs : écart des bords au
+ * plan ≥ 12), le repérage par couleur n'y est pas fiable.
  */
-export function reunirEcartFond(mask: Uint8Array, R: Uint8Array, G: Uint8Array, B: Uint8Array, w: number, h: number): Uint8Array {
+export function masqueEcartFond(R: Uint8Array, G: Uint8Array, B: Uint8Array, w: number, h: number): Uint8Array | null {
   const n = w * h;
   // Fond modélisé par un plan par canal (éclairage en dégradé) ajusté sur les bords de la photo.
   const pts: Array<[number, number, number, number, number]> = [];
@@ -160,7 +182,7 @@ export function reunirEcartFond(mask: Uint8Array, R: Uint8Array, G: Uint8Array, 
   const pr = plan(0), pg = plan(1), pb = plan(2);
   // Seulement sur un fond uni ou en dégradé régulier (écart des bords au plan < 12) : pas sur un fond à reflets.
   const ecarts = pts.map(([x, y, r, g, b]) => Math.hypot(r - pr(x, y), g - pg(x, y), b - pb(x, y))).sort((a, b) => a - b);
-  if (ecarts[Math.floor(ecarts.length * 0.75)] > 12) return mask;
+  if (ecarts[Math.floor(ecarts.length * 0.75)] > 12) return null;
   const hist = new Array(256).fill(0);
   const d = new Uint8Array(n);
   for (let i = 0; i < n; i++) {
@@ -180,25 +202,112 @@ export function reunirEcartFond(mask: Uint8Array, R: Uint8Array, G: Uint8Array, 
     if (v > meilleur) (meilleur = v), (seuil = t);
   }
   seuil = Math.max(seuil, 25);
-  let u: Uint8Array = new Uint8Array(n);
-  for (let i = 0; i < n; i++) u[i] = mask[i] || d[i] > seuil ? 1 : 0;
-  u = remplir(morpho(morpho(u, w, h, 3), w, h, -3), w, h);
-  // Morcellement du masque par contours : part de la réunion couverte par sa plus grande pièce.
-  const lab = new Int32Array(n);
-  let plusGrande = 0, total = 0;
-  for (let i = 0; i < n; i++) if (u[i]) total++;
+  const u = new Uint8Array(n);
+  for (let i = 0; i < n; i++) u[i] = d[i] > seuil ? 1 : 0;
+  return u;
+}
+
+/** Masque fermé (3 px) et rempli (trous intérieurs : reflets ; trou de porte-clés gardé s'il touche le fond). */
+function fermerRemplir(m: Uint8Array, w: number, h: number): Uint8Array {
+  return remplir(morpho(morpho(m, w, h, 3), w, h, -3), w, h);
+}
+
+/** Composantes 4-connexes d'un masque : étiquettes (1..k) et surfaces (index = étiquette). */
+function composantes(m: Uint8Array, w: number, h: number): { lab: Int32Array; aires: number[] } {
+  const n = w * h, lab = new Int32Array(n), aires = [0];
   for (let s0 = 0; s0 < n; s0++) {
-    if (!mask[s0] || lab[s0]) continue;
+    if (!m[s0] || lab[s0]) continue;
+    const id = aires.length;
     let a = 0;
     const pile = [s0];
-    lab[s0] = 1;
+    lab[s0] = id;
     while (pile.length) {
       const i = pile.pop()!;
       a++;
       const x = i % w;
-      for (const j of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w]) if (j >= 0 && j < n && mask[j] && !lab[j]) (lab[j] = 1), pile.push(j);
+      for (const j of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w]) if (j >= 0 && j < n && m[j] && !lab[j]) (lab[j] = id), pile.push(j);
     }
-    plusGrande = Math.max(plusGrande, a);
+    aires.push(a);
   }
-  return total > 0 && plusGrande < 0.85 * total ? u : mask;
+  return { lab, aires };
+}
+
+const borne = (v: number) => Math.max(0, Math.min(1, v));
+
+/**
+ * Plausibilité (0..1) qu'un masque soit une clé, d'après sa pièce principale :
+ *  - entière : part de tout le masque couverte par la plus grande pièce (un repérage morcelé est peu plausible) ;
+ *  - taille : entre 0,5 % et 60 % de la photo ;
+ *  - allongée : rapport des axes principaux (une clé fait 3 à 8 fois sa largeur) ;
+ *  - remplie : surface / rectangle orienté (lame + tête pleines ≈ 0,55 à 0,85 ; une forme creuse ou en étoile moins) ;
+ *  - loin du bord : peu de pixels sur le bord de la photo (le fond qui entre dans le masque touche le bord).
+ */
+export function plausibiliteCle(m: Uint8Array, w: number, h: number): { score: number; details: Record<string, number> } {
+  const n = w * h;
+  const { lab, aires } = composantes(m, w, h);
+  let id = 0, total = 0;
+  for (let k = 1; k < aires.length; k++) (total += aires[k]), aires[k] > aires[id] && (id = k);
+  if (!id) return { score: 0, details: {} };
+  const aire = aires[id];
+  // Axes principaux de la pièce (moments d'ordre 2).
+  let sx = 0, sy = 0;
+  for (let i = 0; i < n; i++) if (lab[i] === id) (sx += i % w), (sy += (i / w) | 0);
+  const cx = sx / aire, cy = sy / aire;
+  let xx = 0, yy = 0, xy = 0, bord = 0, contour = 0;
+  for (let i = 0; i < n; i++) {
+    if (lab[i] !== id) continue;
+    const x = i % w, y = (i / w) | 0, dx = x - cx, dy = y - cy;
+    (xx += dx * dx), (yy += dy * dy), (xy += dx * dy);
+    if (x === 0 || y === 0 || x === w - 1 || y === h - 1) bord++;
+  }
+  for (let x = 0; x < w; x++) contour += 2;
+  for (let y = 0; y < h; y++) contour += 2;
+  const th = 0.5 * Math.atan2(2 * xy, xx - yy), ux = Math.cos(th), uy = Math.sin(th);
+  let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity;
+  for (let i = 0; i < n; i++) {
+    if (lab[i] !== id) continue;
+    const dx = (i % w) - cx, dy = ((i / w) | 0) - cy, a = dx * ux + dy * uy, b = -dx * uy + dy * ux;
+    (a0 = Math.min(a0, a)), (a1 = Math.max(a1, a)), (b0 = Math.min(b0, b)), (b1 = Math.max(b1, b));
+  }
+  const L = a1 - a0 + 1, W = b1 - b0 + 1;
+  const allong = Math.max(L, W) / Math.max(1, Math.min(L, W));
+  const remp = aire / Math.max(1, L * W);
+  const part = aire / n;
+  const details = {
+    entiere: aire / Math.max(1, total),
+    taille: part < 0.005 ? part / 0.005 : part > 0.6 ? borne(1 - (part - 0.6) / 0.3) : 1,
+    allongee: borne((allong - 1.5) / 2),
+    remplie: remp >= 0.55 && remp <= 0.85 ? 1 : remp < 0.55 ? borne(remp / 0.55) ** 2 : borne(1 - (remp - 0.85) / 0.15),
+    loinDuBord: borne(1 - (bord / contour) * 8),
+  };
+  const score = 0.3 * details.entiere + 0.15 * details.taille + 0.25 * details.allongee + 0.15 * details.remplie + 0.15 * details.loinDuBord;
+  for (const k of Object.keys(details) as Array<keyof typeof details>) details[k] = Math.round(details[k] * 1000) / 1000;
+  return { score: Math.round(score * 1000) / 1000, details };
+}
+
+/**
+ * Choix du repérage : masque par contours, par écart au fond, ou leur réunion, d'après leur plausibilité pour une clé.
+ * Le masque par contours reste le choix par défaut ; un autre n'est retenu que s'il est plus plausible d'au moins 0,05.
+ */
+export function choisirReperage(
+  contours: Uint8Array,
+  R: Uint8Array,
+  G: Uint8Array,
+  B: Uint8Array,
+  w: number,
+  h: number,
+): { mask: Uint8Array; methode: MethodeReperage; confiance: number; candidats: Array<{ methode: MethodeReperage; plausibilite: number }> } {
+  const cands: Array<{ methode: MethodeReperage; mask: Uint8Array; plausibilite: number }> = [{ methode: 'contours', mask: contours, plausibilite: plausibiliteCle(contours, w, h).score }];
+  const ecart = masqueEcartFond(R, G, B, w, h);
+  if (ecart) {
+    const seul = fermerRemplir(ecart, w, h);
+    cands.push({ methode: 'ecart-fond', mask: seul, plausibilite: plausibiliteCle(seul, w, h).score });
+    const u = new Uint8Array(w * h);
+    for (let i = 0; i < u.length; i++) u[i] = contours[i] || ecart[i] ? 1 : 0;
+    const reunion = fermerRemplir(u, w, h);
+    cands.push({ methode: 'reunion', mask: reunion, plausibilite: plausibiliteCle(reunion, w, h).score });
+  }
+  let best = cands[0];
+  for (const c of cands.slice(1)) if (c.plausibilite > best.plausibilite + (best === cands[0] ? 0.05 : 0)) best = c;
+  return { mask: best.mask, methode: best.methode, confiance: best.plausibilite, candidats: cands.map(({ methode, plausibilite }) => ({ methode, plausibilite })) };
 }

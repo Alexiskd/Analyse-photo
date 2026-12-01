@@ -8,7 +8,7 @@ import { ShadowReport } from './shadow-cut';
 import { EdgeCompleteReport } from './edge-complete';
 import { FloodReport } from './border-flood';
 import { upscaleMask } from './pipeline';
-import { ReperageOptions, reperageCle } from './reperage';
+import { MethodeReperage, ReperageOptions, reperageCle } from './reperage';
 
 export interface BackgroundResult {
   alpha: Uint8Array;
@@ -21,6 +21,8 @@ export interface BackgroundResult {
   complement: EdgeCompleteReport;
   /** Détourage de secours « fond uni clair » (diffusion depuis le bord). */
   flood: FloodReport;
+  /** Repérage retenu parmi les candidats et plausibilité de chacun (indicateur de confiance du détourage). */
+  reperage: { methode: MethodeReperage; confiance: number; candidats: Array<{ methode: MethodeReperage; plausibilite: number }> };
   /** Vignette PNG du détourage (rendu enregistré pour l'apprentissage), en data URL. */
   thumbnail: string;
 }
@@ -57,6 +59,7 @@ export async function removeBackgroundDetailed(rgb: Uint8Array, width: number, h
     shadow: { sides: [], removedPx: r.ombrePx, features: [], columns: 0 } as unknown as ShadowReport,
     complement: { addedPx: 0, applied: false, reason: 'repérage sans détourage' },
     flood: { applicable: false },
+    reperage: { methode: r.methode, confiance: r.confiance, candidats: r.candidats },
     thumbnail,
   };
 }

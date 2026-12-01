@@ -168,7 +168,7 @@ export class AnalysisController {
     // Lot 9 : profil dense préparé dans le cache juste après la réponse (même axe, même échelle que le navigateur).
     // Tout en px par défaut (l'échelle se saisit dans les repères) : profil préparé en px, comme le demande le navigateur.
     this.store.warmDense(id, null);
-    return { frame: { ...f, headBottom: headBottomOffset(seg, f) }, ends, affichage, axe, echelle, detourageMs: this.store.info(this.store.get(id)).detourageMs ?? null };
+    return { frame: { ...f, headBottom: headBottomOffset(seg, f) }, ends, affichage, axe, echelle, detourageMs: this.store.info(this.store.get(id)).detourageMs ?? null, detourage: this.store.info(this.store.get(id)).detourage ?? null };
   }
 
   /** Cran de butée et pointe placés automatiquement, avec les axes X,Y correspondants. */

@@ -141,6 +141,8 @@ export const placementInit = (img: ImageInfo) =>
       facteur: number;
     } | null;
     detourageMs: Record<string, number> | null;
+    /** Méthode de repérage retenue et confiance du détourage (0..1). */
+    detourage: { methode: string; confiance: number; candidats: Array<{ methode: string; plausibilite: number }> } | null;
   }>(`/api/images/${img.id}/placement?v=${img.version}`);
 
 /** Ébauche de la clé : dimensions, contour, repère. Sans mmPerPx, le serveur cherche la pièce de 2 €. */
