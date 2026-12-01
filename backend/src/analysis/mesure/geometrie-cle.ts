@@ -295,3 +295,85 @@ export function coteDents(r: { haut: number; bas: number } | null, seuil = 1.5):
   const h = r.haut + 0.25, b = r.bas + 0.25;
   return h >= seuil * b ? 1 : b >= seuil * h ? -1 : 0;
 }
+
+/**
+ * Méthode « dents vers le haut » : cinq indices indépendants votent pour le bord des dents. Chaque vote est compris
+ * entre −1 (dents en bas, Y négatif) et +1 (dents en haut, Y positif) ; la somme pondérée décide.
+ *  1. Rugosité : le bord des dents s'écarte de sa droite, le dos non (écart médian absolu).
+ *  2. Creux : nombre de creux marqués (minimums locaux proéminents) sur chaque bord de la lame.
+ *  3. Rectitude : part des colonnes collées à la droite du bord (le dos est droit sur presque toute la lame).
+ *  4. Épaulement : la marche tête → lame (cran de butée) est du côté des dents.
+ *  5. Biseau : à la pointe, c'est le bord des dents qui descend vers le dos (le dos reste droit jusqu'au bout).
+ */
+export const VOTES_DENTS = ['rugosité', 'creux', 'rectitude', 'épaulement', 'biseau'] as const;
+const POIDS_VOTES = [1, 1, 0.8, 0.7, 0.5];
+
+export interface VoteDents {
+  /** Somme pondérée normalisée (−1 → +1) : > 0 = dents en haut. */
+  score: number;
+  /** Côté retenu : +1 haut, −1 bas, 0 indécis (|score| < 0,25). */
+  cote: 1 | -1 | 0;
+  votes: number[];
+}
+
+/** Droite des moindres carrés d'un bord sur [a, b) : écarts de chaque colonne à la droite. */
+function ecartsDroite(v: Float64Array, a: number, b: number): number[] {
+  const pts: Array<[number, number]> = [];
+  for (let k = Math.max(0, Math.floor(a)); k < Math.min(v.length, Math.floor(b)); k++) if (Number.isFinite(v[k])) pts.push([k, v[k]]);
+  if (pts.length < 10) return [];
+  const n = pts.length, mx = pts.reduce((s, q) => s + q[0], 0) / n, my = pts.reduce((s, q) => s + q[1], 0) / n;
+  let sxy = 0, sxx = 0;
+  for (const [x, y] of pts) (sxy += (x - mx) * (y - my)), (sxx += (x - mx) ** 2);
+  const pente = sxx ? sxy / sxx : 0;
+  return pts.map(([x, y]) => y - (my + pente * (x - mx)));
+}
+
+/** Creux marqués d'un bord (valeurs croissantes vers l'extérieur) : minimums de proéminence ≥ `prom`. */
+function creuxMarques(v: number[], prom: number): number {
+  let n = 0;
+  for (let i = 1; i < v.length - 1; i++) {
+    if (!(v[i] <= v[i - 1] && v[i] < v[i + 1])) continue;
+    let g = v[i], d = v[i];
+    for (let k = i - 1; k >= 0 && v[k] >= v[i]; k--) g = Math.max(g, v[k]);
+    for (let k = i + 1; k < v.length && v[k] >= v[i]; k++) d = Math.max(d, v[k]);
+    if (Math.min(g, d) - v[i] >= prom) n++;
+  }
+  return n;
+}
+
+const vote = (haut: number, bas: number) => (haut + bas > 1e-9 ? Math.max(-1, Math.min(1, (haut - bas) / (haut + bas))) : 0);
+
+export function voteDentsHaut(p: ProfilCle): VoteDents | null {
+  const { hi, lo, nb } = p;
+  const a = 0.45 * nb, b = 0.9 * nb;
+  const eh = ecartsDroite(hi, a, b), eb = ecartsDroite(lo, a, b);
+  if (!eh.length || !eb.length) return null;
+  const med = (v: number[]) => [...v].sort((x, y) => x - y)[v.length >> 1];
+  const W = med(Array.from({ length: Math.floor(b) - Math.floor(a) }, (_, i) => hi[Math.floor(a) + i] - lo[Math.floor(a) + i]).filter(Number.isFinite)) || 1;
+  // 1. Rugosité.
+  const v1 = vote(med(eh.map(Math.abs)) + 0.25, med(eb.map(Math.abs)) + 0.25);
+  // 2. Creux marqués (le bas est lu « de l'autre côté » : −lo).
+  const lame = (v: Float64Array, s: number) => Array.from(v.subarray(Math.floor(a), Math.floor(b))).filter(Number.isFinite).map((x) => s * x);
+  const v2 = vote(creuxMarques(lame(hi, 1), 0.06 * W), creuxMarques(lame(lo, -1), 0.06 * W));
+  // 3. Rectitude : part des colonnes à plus de 2 % de la largeur de la droite (plus il y en a, moins c'est un dos).
+  const hors = (e: number[]) => e.filter((x) => Math.abs(x) > 0.02 * W + 0.5).length / e.length;
+  const v3 = vote(hors(eh) + 0.02, hors(eb) + 0.02);
+  // 4. Épaulement : saillie de la tête au-dessus (haut) et au-dessous (bas) de la lame, juste avant la lame.
+  const nivH = med(lame(hi, 1)), nivB = med(lame(lo, 1));
+  let sh = 0, sb = 0;
+  for (let k = Math.floor(0.05 * nb); k < Math.floor(0.4 * nb); k++) {
+    if (Number.isFinite(hi[k])) sh = Math.max(sh, hi[k] - nivH);
+    if (Number.isFinite(lo[k])) sb = Math.max(sb, nivB - lo[k]);
+  }
+  const v4 = vote(sh + 0.02 * W, sb + 0.02 * W);
+  // 5. Biseau de la pointe : de combien chaque bord rentre vers l'intérieur sur les 6 % finaux.
+  let rh = 0, rb = 0;
+  for (let k = Math.floor(0.94 * nb); k < nb; k++) {
+    if (Number.isFinite(hi[k])) rh = Math.max(rh, nivH - hi[k]);
+    if (Number.isFinite(lo[k])) rb = Math.max(rb, lo[k] - nivB);
+  }
+  const v5 = vote(rh + 0.02 * W, rb + 0.02 * W);
+  const votes = [v1, v2, v3, v4, v5].map((x) => Math.round(x * 1000) / 1000);
+  const score = votes.reduce((s, x, i) => s + x * POIDS_VOTES[i], 0) / POIDS_VOTES.reduce((s, x) => s + x, 0);
+  return { score: Math.round(score * 1000) / 1000, cote: score >= 0.25 ? 1 : score <= -0.25 ? -1 : 0, votes };
+}
