@@ -19,6 +19,8 @@ import TaskAltIcon from '@mui/icons-material/TaskAlt';
 import LockIcon from '@mui/icons-material/Lock';
 import SettingsIcon from '@mui/icons-material/Settings';
 import ExploreIcon from '@mui/icons-material/Explore';
+import ContrastIcon from '@mui/icons-material/Contrast';
+import { noirEtBlanc } from './lib/noir-blanc';
 import { Compass } from './components/Compass';
 import { ParametresAffichage } from './components/ParametresAffichage';
 import { creuxParMinimums } from './lib/creux-minimums';
@@ -151,6 +153,9 @@ export default function App() {
   const [mode, setMode] = useState<Mode>('pan');
   /** Boussole d'orientation affichée (outil Orientation). */
   const [boussole, setBoussole] = useState(false);
+  /** Outil « Noir et blanc » : 0 = photo, 1 = clé en blanc sur fond noir, 2 = noir et blanc en transparence sur la photo. */
+  const [noirBlanc, setNoirBlanc] = useState<0 | 1 | 2>(0);
+  const [masqueNB, setMasqueNB] = useState<{ key: string; bmp: ImageBitmap } | null>(null);
   const [annotationStart, setAnnotationStart] = useState<Point | null>(null);
   const [brightness, setBrightness] = useState(0);
   const [contrast, setContrast] = useState(1);
@@ -1089,11 +1094,27 @@ export default function App() {
   // Réglages visuels appliqués à l'affichage seulement : pixel × contraste + luminosité.
   const b = useDeferredValue(brightness);
   const c = useDeferredValue(contrast);
+  // Masque du repérage chargé à la demande pour l'outil « Noir et blanc » (une fois par version de la photo).
+  useEffect(() => {
+    if (!image || !noirBlanc) return;
+    const key = `${image.id}:${image.version}`;
+    if (masqueNB?.key === key) return;
+    let annule = false;
+    api.fetchImage(`/api/images/${image.id}/mask?v=${image.version}`)
+      .then((r) => (r.ok ? r.blob() : Promise.reject(new Error('masque indisponible'))))
+      .then((bl) => createImageBitmap(bl))
+      .then((bmp) => !annule && setMasqueNB({ key, bmp }))
+      .catch(() => !annule && setInfo('Noir et blanc indisponible : le repérage de la clé n’est pas encore terminé.'));
+    return () => {
+      annule = true;
+    };
+  }, [image?.id, image?.version, noirBlanc]); // eslint-disable-line react-hooks/exhaustive-deps
   const source = useMemo<CanvasImageSource | null>(() => {
+    if (bitmap && noirBlanc && image && masqueNB?.key === `${image.id}:${image.version}`) return noirEtBlanc(bitmap, masqueNB.bmp, noirBlanc === 2);
     if (!bitmap || showOriginal || (b === 0 && c === 1)) return bitmap;
     // Une seule passe par le filtre du canvas (plus de boucle JavaScript sur chaque pixel).
     return adjustImage(bitmap, b, c);
-  }, [bitmap, showOriginal, b, c]);
+  }, [bitmap, showOriginal, b, c, noirBlanc, masqueNB]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Vue qui montre toute la photo (complète, avec son placement : dents au nord, échelle liée à l'autre face). */
   const fit = (img: LoadedImage | null = image) => {
@@ -1730,6 +1751,24 @@ export default function App() {
         setInfo(boussole ? 'Boussole fermée.' : 'Boussole : glissez la rose pour tourner la photo, ↺ / ↻ pour un quart de tour, Miroir, Retourner (dents de l’autre côté). Déplacez-la par sa poignée.');
       },
       active: boussole,
+      needsImage: true,
+    },
+    {
+      id: 'noir-blanc',
+      label: noirBlanc === 2 ? 'N&B superposé' : 'Noir et blanc',
+      icon: <ContrastIcon fontSize="small" />,
+      onClick: () => {
+        const v = ((noirBlanc + 1) % 3) as 0 | 1 | 2;
+        setNoirBlanc(v);
+        setInfo(
+          v === 1
+            ? 'Noir et blanc : la clé repérée en blanc, le fond en noir, le contour en cyan. Un clic de plus : en transparence sur la photo.'
+            : v === 2
+              ? 'Noir et blanc en transparence sur la photo : vérifiez que le contour cyan suit bien le bord du métal.'
+              : 'Photo affichée.',
+        );
+      },
+      active: noirBlanc > 0,
       needsImage: true,
     },
     { id: 'parametres', label: 'Paramètres', icon: <SettingsIcon fontSize="small" />, onClick: () => setParametresOpen(true), active: parametresOpen },
