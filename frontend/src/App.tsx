@@ -140,6 +140,11 @@ export default function App() {
   const [autoCreux] = useState(true);
   // Repères automatiques reconnus par leur haut (fond du creux) : ils survivent aux recalages des axes.
   const autoTops = useRef<Set<string>>(new Set());
+  /** Repères placés ou replacés par l'utilisateur : plus jamais déplacés, recollés ni remplacés automatiquement. */
+  const manuels = useRef<WeakSet<Annotation>>(new WeakSet());
+  /** Échelle saisie (par photo) : figée, plus aucun outil automatique ne la change (mm/px, axes, origine). */
+  const echelleFixe = useRef<{ imageId: string; axes: Axes } | null>(null);
+  const echelleFixee = (id?: string | null) => !!id && echelleFixe.current?.imageId === id;
   // Perceptrons par photo : corrections d'orientation appliquées et facteur d'échelle (log), pour l'affinage.
   const hints = useRef(new Map<string, { miroir: boolean; retournee: boolean; echelle: number }>());
   // Autre face (recto / verso) affichée en même temps, même zoom.
@@ -342,8 +347,18 @@ export default function App() {
     if (!prevTops.size && !next.length) return;
     // Placement validé : les repères fixés ne sont plus remplacés.
     if (fixeRef.current) return;
-    // Anciens repères automatiques remplacés (en tête), repères manuels gardés.
-    setAnnotations((prev) => ordonnerReperes([...next, ...prev.filter((a) => !isAuto(a))], axes?.frame));
+    // Anciens repères automatiques remplacés (en tête), repères manuels gardés tels quels ; un repère automatique
+    // tombant sur un repère de l'utilisateur n'est pas ajouté.
+    setAnnotations((prev) => {
+      const gardes = prev.filter((a) => manuels.current.has(a) || !isAuto(a));
+      const f = axes?.frame;
+      const lu = f ? Math.hypot(f.u[0], f.u[1]) || 1 : 1;
+      const xOf = (a: Annotation) => (f ? (((a[0][0] + a[1][0]) / 2 - f.origin[0]) * f.u[0] + ((a[0][1] + a[1][1]) / 2 - f.origin[1]) * f.u[1]) / lu : (a[0][0] + a[1][0]) / 2);
+      const tol = Math.max(4, (f?.lengthPx ?? 400) * 0.012);
+      const xs = gardes.filter((a) => manuels.current.has(a)).map(xOf);
+      const nouveaux = next.filter((a) => !xs.some((x) => Math.abs(x - xOf(a)) < tol));
+      return ordonnerReperes([...nouveaux, ...gardes], f);
+    });
     setMarkerMm([]);
     if (next.length) setInfo(`${next.length} repère${next.length > 1 ? 's' : ''} de creux tracé${next.length > 1 ? 's' : ''} automatiquement (un par creux, du bas de la clé au fond du creux).`);
   }, [dense, autoCreux]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -451,6 +466,8 @@ export default function App() {
     const y = (p: Point) => (p[0] - o[0]) * n[0] + (p[1] - o[1]) * n[1];
     const yHaut = y(g[0].seg[0]), yBas = y(g[1].seg[0]);
     return annotations.map((a, i) => {
+      // Repère de l'utilisateur : affiché et mesuré exactement là où il l'a mis.
+      if (manuels.current.has(a)) return a;
       const bas = markerProfils?.[i] === 'bas';
       const cible = bas ? yHaut : yBas;
       // Fond du creux : celui du serveur, sinon l'extrémité la plus éloignée de la barre où se pose le pied.
@@ -582,7 +599,10 @@ export default function App() {
     const r = axes.estimee ? (axis === 'x' ? k / axes.mmPerPx : k / yEst) : 1;
     const mmPerPx = axis === 'x' ? k : isMm ? axes.mmPerPx * r : k;
     const mmPerPxY = axis === 'y' ? k : isMm ? yEst * r : k;
-    setAxes({ ...axes, unit: 'mm', mmPerPx, mmPerPxY, keyLengthMm: Math.round(axes.frame.lengthPx * mmPerPx * 1000) / 1000, stepMm: 1, pose: null, fromMarkers: undefined, estimee: undefined });
+    const fixee: Axes = { ...axes, unit: 'mm', mmPerPx, mmPerPxY, keyLengthMm: Math.round(axes.frame.lengthPx * mmPerPx * 1000) / 1000, stepMm: 1, pose: null, fromMarkers: undefined, estimee: undefined };
+    // Échelle tapée : figée pour cette photo (seule une nouvelle saisie ou une retouche à la main la change).
+    echelleFixe.current = { imageId: image.id, axes: fixee };
+    setAxes(fixee);
     setRefScale({ imageId: image.id, libelle: 'distances saisies (repères)' });
     // Échelle saisie : enregistrée et apprise (pondération + perceptron de l'axe) pour estimer les prochaines clés.
     const em = echelleMesures();
@@ -610,10 +630,14 @@ export default function App() {
     };
   }, [image?.id, !!dense, keyKind?.kind, dense?.nbProfils, axes?.frame.lengthPx]); // eslint-disable-line react-hooks/exhaustive-deps
   const estimation = image && echEst?.imageId === image.id ? echEst.e : null;
+  // Échelle figée : suit les retouches faites à la main (les outils automatiques ne la touchent plus).
+  useEffect(() => {
+    if (image && axes && axes.unit === 'mm' && echelleFixee(image.id)) echelleFixe.current = { imageId: image.id, axes };
+  }, [axes]); // eslint-disable-line react-hooks/exhaustive-deps
   // Échelle estimée posée automatiquement par défaut : toute clé encore en px passe en mm (X d'après mm/px estimé,
   // Y d'après la largeur estimée si connue). Une distance saisie dans « Échelle clé » la remplace.
   useEffect(() => {
-    if (!image || !axes || axes.unit !== 'px' || !estimation || !(estimation.mmPerPx > 0)) return;
+    if (!image || !axes || axes.unit !== 'px' || !estimation || !(estimation.mmPerPx > 0) || echelleFixee(image.id)) return;
     const m = refMesures();
     const kx = estimation.mmPerPx;
     const ky = estimation.largeurMm && m?.largeurPx ? estimation.largeurMm / m.largeurPx : kx;
@@ -876,6 +900,8 @@ export default function App() {
       }
       // Barres du haut et du bas attachées à l'échelle avant qu'elle bouge : elles la suivent.
       if (axes) pinGuides(axes.frame, editedGuides);
+      // Retouche à la main d'une échelle figée : la nouvelle position est figée à son tour.
+      if (image && echelleFixee(image.id)) echelleFixe.current = { imageId: image.id, axes: e.axes };
       setAxes(e.axes);
       const msg = {
         deplacer: 'Échelle X,Y déplacée à la main.',
@@ -902,12 +928,14 @@ export default function App() {
       const key = (q: Point) => `${q[0].toFixed(1)},${q[1].toFixed(1)}`;
       setAnnotations((prev) => {
         const old = prev[e.index];
-        // Repère automatique replacé : il reste automatique (remplacé au prochain profil, sans doublon).
-        if (old && autoTops.current.has(key(old[1]))) {
+        // Repère replacé par l'utilisateur : il devient manuel, plus jamais changé automatiquement.
+        if (old) {
           autoTops.current.delete(key(old[1]));
-          autoTops.current.add(key(e.seg[1]));
+          autoTops.current.delete(key(old[0]));
         }
-        return ordonnerReperes(prev.map((a, i) => (i === e.index ? e.seg : a)), axes?.frame);
+        const seg: Annotation = [e.seg[0], e.seg[1]];
+        manuels.current.add(seg);
+        return ordonnerReperes(prev.map((a, i) => (i === e.index ? seg : a)), axes?.frame);
       });
       setInfo('Repère replacé à la main ; numéros remis dans l’ordre, de la butée à la pointe.');
       return;
@@ -1257,6 +1285,7 @@ export default function App() {
           const snapped = await api.snapMarker(image.id, pt);
           // Repère parallèle à Y ; son pied est ensuite posé sur la barre du côté plat (gluedAnnotations).
           const segment = parallelToY(snapped.segment, yDir(axes?.frame));
+          manuels.current.add(segment);
           // Mise à jour fonctionnelle : plusieurs clics rapides ne s'écrasent pas.
           noteCorrection((c) => c.ajoutes++);
           setAnnotations((prev) => {
@@ -1277,6 +1306,7 @@ export default function App() {
       } else {
         // Repère toujours parallèle à l'axe Y : le second point est projeté sur l'axe passant par le premier.
         const ajout = alongY(annotationStart, pt, yDir(axes?.frame));
+        manuels.current.add(ajout);
         const next: Annotation[] = ordonnerReperes([...annotations, ajout], axes?.frame);
         setAnnotations(next);
         noteCorrection((c) => c.ajoutes++);
@@ -1348,6 +1378,7 @@ export default function App() {
       const bout = along([f.origin[0] + f.xMin * u[0], f.origin[1] + f.xMin * u[1]]);
       const frame: KeyFrame = { ...f, origin, u: ub, n: nb, yMin: 0, xMin: Math.min(0, bout), xMax: pointe, lengthPx: pointe };
       // Lame horizontale à l'écran, pointe à droite.
+      if (echelleFixee(img.id)) return;
       setImage((im) => {
         if (!im || im.id !== img.id) return im;
         const pl = placeOf(im);
@@ -1362,6 +1393,11 @@ export default function App() {
 
   const autoPlaceEnds = async (img: LoadedImage | null = image) => {
     if (!img) return;
+    // Échelle saisie : figée, pas de nouveau placement automatique.
+    if (echelleFixee(img.id)) {
+      setAxes(echelleFixe.current!.axes);
+      return;
+    }
     // Outil 6 : axe X déjà calculé par le serveur avec le placement (dos de la lame, bas de la tête) : posé tel quel.
     const pl = placed.current.get(`${img.id}:${img.version}`);
     if (pl?.axe) {
