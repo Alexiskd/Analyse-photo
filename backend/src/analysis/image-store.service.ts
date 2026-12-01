@@ -7,7 +7,7 @@ import { alignKey } from './mesure/align';
 import { encryptJwt } from '../security/jwe';
 import { randomQuadratic } from '../security/quadratic';
 import { ScaleEnds, scaleFromEnds } from './mesure/scale-ends';
-import { ReperageGeo, coteDents, geoFeatures, poidsGeo, profilCle, reperageGeometrique, rugositeBords } from './mesure/geometrie-cle';
+import { ReperageGeo, geoFeatures, poidsGeo, profilCle, reperageGeometrique, voteDentsHaut } from './mesure/geometrie-cle';
 import { KeyEnds, autoKeyEnds } from './mesure/key-ends';
 import { DenseProfile, DenseRequest, denseProfile } from './mesure/dense-profile';
 import { Palette, colorPalette } from './mesure/palette';
@@ -532,7 +532,9 @@ export class ImageStoreService {
     // Côté des dents par la géométrie (rugosité des deux bords de la lame) : décide quand il est net, y compris sur une
     // photo agrandie (upscale) ; le perceptron « orientation/retournee » ne tranche que si les deux bords se ressemblent.
     const pcl = profilCle(seg, { ...f, u, n });
-    const cote = pcl ? coteDents(rugositeBords(pcl, 0.45 * pcl.nb, 0.9 * pcl.nb)) : 0;
+    // Méthode « dents vers le haut » : cinq indices (rugosité, creux, rectitude, épaulement, biseau) votent.
+    const vd = pcl ? voteDentsHaut(pcl) : null;
+    const cote = vd?.cote ?? 0;
     if (cote < 0) n = [-n[0], -n[1]];
     const miroir = (pm ?? 0) > 0.5, retournee = cote === 0 && (pr ?? 0) > 0.5;
     if (miroir) u = [-u[0], -u[1]];
@@ -549,7 +551,7 @@ export class ImageStoreService {
     };
     if (image0.ends) image0.ends.orient = { angle, miroir, retournee, correctionRad: res.correctionRad };
     void learning.annotate(id, {
-      orientation: { angleDeg: Math.round((angle * 180) / Math.PI * 100) / 100, flip: base.flip, miroir, retournee, correctionRad: res.correctionRad, alignement: res.alignement },
+      orientation: { angleDeg: Math.round((angle * 180) / Math.PI * 100) / 100, flip: base.flip, miroir, retournee, dentsEnHaut: vd ? { score: vd.score, votes: vd.votes } : null, correctionRad: res.correctionRad, alignement: res.alignement },
     });
     return res;
   }
