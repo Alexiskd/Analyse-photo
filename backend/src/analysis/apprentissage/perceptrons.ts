@@ -26,9 +26,10 @@ import { CREUX_FEATURES, LAME_FEATURES } from '../mesure/creux-check';
 import { TYPE_SIG_FEATURES } from '../mesure/type-cle';
 import { DOUBLE_FEATURES } from '../mesure/double-profil';
 import { OutilProfondeur, PROFONDEUR_OUTILS, SOUS_OUTILS } from '../mesure/sous-outils';
+import { GEO_FEATURES } from '../mesure/geometrie-cle';
 
 export type Role = 'classe' | 'regression';
-export type Entree = 'photo' | 'cle' | 'type' | 'marche' | 'bout' | 'dos' | 'ref' | 'creux' | 'lame' | 'double' | 'zoom' | 'cran10' | 'horiz10' | `po-${OutilProfondeur}`;
+export type Entree = 'photo' | 'cle' | 'type' | 'marche' | 'bout' | 'dos' | 'ref' | 'creux' | 'lame' | 'double' | 'zoom' | 'cran10' | 'horiz10' | 'geo' | `po-${OutilProfondeur}`;
 
 export interface PerceptronDef {
   outil: string;
@@ -53,8 +54,8 @@ export const TYPE_FEATURES = TYPE_SIG_FEATURES;
 
 const PO_N = Object.fromEntries(PROFONDEUR_OUTILS.map((o) => [`po-${o}`, 10])) as Record<`po-${OutilProfondeur}`, number>;
 const PO_LABELS = Object.fromEntries(PROFONDEUR_OUTILS.map((o) => [`po-${o}`, SOUS_OUTILS[o]])) as Record<`po-${OutilProfondeur}`, string[]>;
-const N: Record<Entree, number> = { ...PO_N, photo: PHOTO_FEATURES.length, cle: CLE_FEATURES.length, type: TYPE_FEATURES.length, marche: MARCHE_FEATURES.length, bout: BOUT_FEATURES.length, dos: DOS_FEATURES.length, ref: REF_FEATURES.length, creux: CREUX_FEATURES.length, lame: LAME_FEATURES.length, double: DOUBLE_FEATURES.length, zoom: ZOOM_FEATURES.length, cran10: CRAN_SOUS_OUTILS.length, horiz10: HORIZONTALE_SOUS_OUTILS.length };
-const LABELS: Record<Entree, string[]> = { ...PO_LABELS, photo: PHOTO_FEATURES, cle: CLE_FEATURES, type: TYPE_FEATURES, marche: MARCHE_FEATURES, bout: BOUT_FEATURES, dos: DOS_FEATURES, ref: [...REF_FEATURES], creux: CREUX_FEATURES, lame: LAME_FEATURES, double: DOUBLE_FEATURES, zoom: ZOOM_FEATURES, cran10: CRAN_SOUS_OUTILS, horiz10: HORIZONTALE_SOUS_OUTILS };
+const N: Record<Entree, number> = { ...PO_N, photo: PHOTO_FEATURES.length, cle: CLE_FEATURES.length, type: TYPE_FEATURES.length, marche: MARCHE_FEATURES.length, bout: BOUT_FEATURES.length, dos: DOS_FEATURES.length, ref: REF_FEATURES.length, creux: CREUX_FEATURES.length, lame: LAME_FEATURES.length, double: DOUBLE_FEATURES.length, zoom: ZOOM_FEATURES.length, cran10: CRAN_SOUS_OUTILS.length, horiz10: HORIZONTALE_SOUS_OUTILS.length, geo: GEO_FEATURES.length };
+const LABELS: Record<Entree, string[]> = { ...PO_LABELS, photo: PHOTO_FEATURES, cle: CLE_FEATURES, type: TYPE_FEATURES, marche: MARCHE_FEATURES, bout: BOUT_FEATURES, dos: DOS_FEATURES, ref: [...REF_FEATURES], creux: CREUX_FEATURES, lame: LAME_FEATURES, double: DOUBLE_FEATURES, zoom: ZOOM_FEATURES, cran10: CRAN_SOUS_OUTILS, horiz10: HORIZONTALE_SOUS_OUTILS, geo: GEO_FEATURES };
 
 /** Un ou deux perceptrons par outil. */
 export const OUTILS: PerceptronDef[] = [
@@ -68,6 +69,8 @@ export const OUTILS: PerceptronDef[] = [
   { outil: 'cran', nom: 'sous-outils', role: 'classe', entree: 'cran10', lr: 0.4, description: 'Probabilité qu’une marche soit le cran de butée d’après ses dix sous-outils (épaulement du bas, plateau de tête, fin de tête par la largeur, angle de la face, pied plat, rien de plus haut ensuite, dos droit, stabilité, accord avec la règle, netteté).' },
   { outil: 'reference', nom: 'correspondance', role: 'classe', entree: 'ref', lr: 0.4, description: 'Probabilité qu’une référence soit la bonne, d’après ses distances par critère (poids appris à chaque référence confirmée).' },
   { outil: 'reperes', nom: 'position', role: 'regression', entree: 'creux', min: -0.3, max: 0.3, lr: 0.4, description: 'Lot 11 : décalage du fond du repère le long de la clé (fraction de la largeur du creux, + vers la pointe).' },
+  { outil: 'geometrie', nom: 'butee', role: 'classe', entree: 'geo', lr: 0.4, description: 'Repérage géométrique (formes-cle.json) : poids du cran de butée géométrique dans le mélange avec le tracé (probabilité que la géométrie ait raison).' },
+  { outil: 'geometrie', nom: 'pointe', role: 'classe', entree: 'geo', lr: 0.4, description: 'Repérage géométrique : poids de la pointe géométrique dans le mélange avec le tracé.' },
   { outil: 'pointe', nom: 'fiabilite', role: 'classe', entree: 'bout', lr: 0.3, description: 'Probabilité que la pointe automatique soit juste.' },
   { outil: 'pointe', nom: 'decalage', role: 'regression', entree: 'bout', min: -0.05, max: 0.05, lr: 0.3, description: 'Décalage de la pointe le long de la clé (fraction de la longueur, + au-delà de la pointe).' },
   { outil: 'creux', nom: 'sensibilite', role: 'regression', entree: 'lame', min: -0.7, max: 0.7, lr: 0.4, description: 'Log du facteur de sensibilité des creux (> 0 : moins de creux, < 0 : plus de creux).' },
@@ -129,6 +132,8 @@ export interface Descripteurs {
   double?: number[];
   /** Échelle estimée : type de clé et zoom (taille de la clé dans la photo). */
   zoom?: number[];
+  /** Repérage géométrique comparé au tracé (geometrie-cle.ts, GEO_FEATURES). */
+  geo?: number[];
   /** Notes des dix sous-outils du cran de butée pour la marche retenue. */
   cran10?: number[];
   /** Dix sous-outils de l'horizontale (six directions, quatre notes des bords) et droite retenue. */

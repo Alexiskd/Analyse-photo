@@ -47,6 +47,12 @@ export function echantillonsClasse(d: Descripteurs, r: ScanForm): Echantillon[] 
     t('cran', 'sous-outils', d.cran10, r.butee === 'ok' ? 1 : 0);
   }
   if (r.pointe) t('pointe', 'fiabilite', d.bout, r.pointe === 'ok' ? 1 : 0);
+  // Mélange géométrie / tracé : la géométrie avait raison si elle était du côté où l'utilisateur a corrigé.
+  const g = d.geo;
+  if (g?.length === 8) {
+    if (r.butee === 'trop-tete' || r.butee === 'trop-pointe') t('geometrie', 'butee', g, (r.butee === 'trop-tete' ? g[6] > 0 : g[6] < 0) ? 1 : 0);
+    if (r.pointe === 'courte' || r.pointe === 'longue') t('geometrie', 'pointe', g, (r.pointe === 'courte' ? g[7] > 0 : g[7] < 0) ? 1 : 0);
+  }
   // Chaque creux trouvé : trop de creux → les (détectés − réels) plus faibles scores sont faux, les autres vrais.
   const real = r.creuxReel;
   const liste = d.creuxListe ?? [];

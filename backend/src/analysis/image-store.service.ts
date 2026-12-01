@@ -7,6 +7,7 @@ import { alignKey } from './mesure/align';
 import { encryptJwt } from '../security/jwe';
 import { randomQuadratic } from '../security/quadratic';
 import { ScaleEnds, scaleFromEnds } from './mesure/scale-ends';
+import { ReperageGeo, geoFeatures, poidsGeo, profilCle, reperageGeometrique } from './mesure/geometrie-cle';
 import { KeyEnds, autoKeyEnds } from './mesure/key-ends';
 import { DenseProfile, DenseRequest, denseProfile } from './mesure/dense-profile';
 import { Palette, colorPalette } from './mesure/palette';
@@ -80,6 +81,8 @@ interface StoredImage {
   work?: { mask: Uint8Array; width: number; height: number; scale: number };
   detourageMs?: Record<string, number>;
   /** Cran de butée et pointe affinés (repère aligné sur le dos de la lame) de la version courante. */
+  /** Repérage géométrique des éléments (tête, butée, lame, dents, pointe), par version. */
+  geo?: { version: number; geo: ReperageGeo | null };
   ends?: { version: number; res: KeyEnds | null; al?: BottomAlign | null; axe?: AxeX | null; orient?: { angle: number; miroir: boolean; retournee: boolean; correctionRad: number } };
   /** Mesures rapides de l'image (sous-outils de la profondeur) de la version courante. */
   po?: { version: number; image: ReturnType<typeof imageStats>; gris: ReturnType<typeof grayStats> };
@@ -893,6 +896,42 @@ export class ImageStoreService {
         res = { ...res, bout };
       }
     }
+    // Repérage géométrique (formes-cle.json) mêlé au tracé : butée et pointe fondues avec un poids appris dans cleservia.
+    if (res && f) {
+      const dx = res.tip[0] - res.butee[0], dy = res.tip[1] - res.butee[1], L = Math.hypot(dx, dy);
+      // Repère de la géométrie : X le long de butée → pointe (lame), Y du même côté que le repère de la clé.
+      const uu: Point = L > 0 ? [dx / L, dy / L] : f.u;
+      let nn: Point = [-uu[1], uu[0]];
+      if (nn[0] * f.n[0] + nn[1] * f.n[1] < 0) nn = [-nn[0], -nn[1]];
+      const pc = L > 30 ? profilCle(seg, { ...f, u: uu, n: nn }) : null;
+      const geo = pc ? reperageGeometrique(pc) : null;
+      image.geo = { version: image.version, geo };
+      if (geo) {
+        const u: Point = [dx / L, dy / L];
+        const xOf = (p: Point) => (p[0] - res!.butee[0]) * u[0] + (p[1] - res!.butee[1]) * u[1];
+        const g = geoFeatures(geo, xOf, L, res.butee, res.tip);
+        perceptrons.remember(image.id, { geo: g });
+        const appris = (nom: string) => (perceptrons.updates('geometrie', nom) ? perceptrons.predict('geometrie', nom, g) : null);
+        const wb = geo.butee ? poidsGeo(geo.butee.score, g[6], appris('butee')) : 0;
+        const wp = geo.pointe ? poidsGeo(geo.pointe.score, g[7], appris('pointe')) : 0;
+        const mix = (a: Point, b: Point, w: number): Point => [a[0] + w * (b[0] - a[0]), a[1] + w * (b[1] - a[1])];
+        if (wb > 0 || wp > 0) {
+          const butee = wb > 0 ? mix(res.butee, geo.butee!.point, wb) : res.butee;
+          const tip = wp > 0 ? mix(res.tip, geo.pointe!.point, wp) : res.tip;
+          const ends = scaleFromEnds(seg, butee, tip, null, 'butee');
+          if (ends) res = { ...res, butee, tip, ends };
+        }
+        void learning.annotate(image.id, {
+          geometrie: {
+            tete: geo.tete ? `${geo.tete.forme} (${geo.tete.score})` : null,
+            trou: geo.trou,
+            butee: geo.butee ? `${geo.butee.forme} (${geo.butee.score}), poids ${Math.round(wb * 100)} %` : null,
+            pointe: geo.pointe ? `${geo.pointe.forme} (${geo.pointe.score}), poids ${Math.round(wp * 100)} %` : null,
+            dents: geo.dents.length,
+          },
+        });
+      }
+    }
     image.ends = { version: image.version, res };
     if (res?.cran) perceptrons.remember(image.id, { marche: res.cran.features, ...(res.cran.sousOutils ? { cran10: res.cran.sousOutils } : {}) });
     if (res?.bout) perceptrons.remember(image.id, { bout: res.bout });
@@ -904,6 +943,13 @@ export class ImageStoreService {
       });
     }
     return res;
+  }
+
+  /** Repérage géométrique de la clé (formes-cle.json) : éléments, formes reconnues et scores. */
+  geometrie(id: string): ReperageGeo | null {
+    const image = this.get(id);
+    this.endsOf(image);
+    return image.geo?.version === image.version ? image.geo.geo : null;
   }
 
   autoEnds(id: string): KeyEnds & {
