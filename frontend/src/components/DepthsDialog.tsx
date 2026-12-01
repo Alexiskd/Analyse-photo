@@ -370,6 +370,14 @@ function ScanEditor({ scan, onDone, onError }: { scan: api.ScanDepths; onDone: (
         profondeursReelles: valeurs.map(num),
       });
       if (ref.trim()) await api.associerFabRef(scan.id, fab.trim(), ref.trim());
+      api.noterAction(scan.id, 'modification-rapport', {
+        type: type || null,
+        creux: creux !== '' ? n : null,
+        profils: Number(profils),
+        profondeursMm: valeurs.map(num),
+        fabricant: fab.trim() || null,
+        reference: ref.trim() || null,
+      });
       onDone();
     } catch (err) {
       onError(`Modification impossible : ${(err as Error).message}`);
@@ -427,6 +435,24 @@ function ScanEditor({ scan, onDone, onError }: { scan: api.ScanDepths; onDone: (
   );
 }
 
+/** Libellés des saisies et modifications de l'utilisateur (journal actions_utilisateur). */
+const ACTIONS: Record<string, string> = {
+  'echelle-saisie': 'Échelle saisie',
+  'echelle-deplacee': 'Échelle déplacée',
+  'echelle-tracee': 'Échelle tracée (butée → pointe)',
+  'nombre-creux': 'Nombre de creux saisi',
+  'repere-ajoute': 'Repère ajouté',
+  'repere-deplace': 'Repère déplacé',
+  'repere-retire': 'Repère retiré',
+  'barre-deplacee': 'Barre de la lame déplacée',
+  'double-profil': 'Double profil',
+  'butee-ajustee': 'Repère Butée ajusté',
+  validation: 'Placement validé',
+  deverrouillage: 'Placement déverrouillé',
+  'fabricant-reference': 'Fabricant / référence',
+  'modification-rapport': 'Modifié depuis le rapport',
+};
+
 /** Noms lisibles des tables de la base. */
 const TABLES: Record<string, string> = {
   photos: 'Scans',
@@ -449,6 +475,26 @@ function ScanDetailView({ id, detail }: { id: string; detail: api.ScanDetail | s
       {hasImage && <img src={`/api/learning/photos/${id}/image`} alt="" className="max-h-40 rounded-xl bg-slate-100 object-contain ring-1 ring-slate-200" />}
       <Section title="Scan (table photos)" value={detail.photo} />
       <Section title="Placement (table placements)" value={detail.placement} />
+      <Section title="Échelle saisie (table echelles_saisies)" value={detail.echelle ?? null} />
+      {detail.actions?.length ? (
+        <details open className="rounded-xl bg-slate-50 p-2 ring-1 ring-slate-200">
+          <summary className="cursor-pointer text-xs font-bold text-slate-800">Saisies et modifications de l’utilisateur ({detail.actions.length}, table actions_utilisateur)</summary>
+          <ol className="m-0 mt-1.5 list-decimal space-y-1 pl-5 text-[11px]">
+            {detail.actions.map((a, i) => (
+              <li key={i}>
+                <b className="text-slate-800">{ACTIONS[String(a.type)] ?? String(a.type)}</b> <span className="text-slate-500">· {date(String(a.created_at))}</span>
+                {a.details !== null && a.details !== undefined && (
+                  <div className="mt-0.5">
+                    <Value v={a.details} />
+                  </div>
+                )}
+              </li>
+            ))}
+          </ol>
+        </details>
+      ) : (
+        <p className="m-0 text-xs text-slate-500">Aucune saisie ni modification de l’utilisateur enregistrée pour ce scan.</p>
+      )}
       {detail.questionnaires.length ? (
         detail.questionnaires.map((q, i) => <Section key={i} title={`Questionnaire ${i + 1} (table scan_feedback)`} value={q} />)
       ) : (

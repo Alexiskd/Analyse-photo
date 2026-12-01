@@ -303,6 +303,10 @@ export interface ScanDepths {
     questionnaires: number;
   } | null;
 }
+/** Journal des saisies et modifications de l'utilisateur pour un scan (en base) ; sans attente ni erreur visible. */
+export const noterAction = (imageId: string, type: string, details: unknown) => {
+  void request<{ ok: boolean }>(`/api/learning/${imageId}/action`, json({ type, details })).catch(() => undefined);
+};
 /** Supprime un scan et toutes ses données en base (photo, placement, questionnaires, échelle, référence). */
 export const supprimerScan = (imageId: string) => request<{ supprime: Record<string, number> }>(`/api/learning/scans/${imageId}`, { method: 'DELETE' });
 /** Modifie un scan du rapport : valeurs réelles enregistrées comme un questionnaire (données corrigées du scan). */
@@ -316,6 +320,10 @@ export interface ScanDetail {
   photo: Record<string, unknown> | null;
   placement: Record<string, unknown> | null;
   questionnaires: Array<Record<string, unknown>>;
+  /** Saisies et modifications de l'utilisateur, dans l'ordre (table actions_utilisateur). */
+  actions?: Array<{ created_at: string; type: string; details: unknown }>;
+  /** Échelle saisie pour ce scan (table echelles_saisies). */
+  echelle?: Record<string, unknown> | null;
 }
 export const scanDetail = (id: string) => request<ScanDetail>(`/api/learning/scans/${id}`);
 /** État de la base cleservia : lignes par table, taille, et stockage par paliers (photos complètes, aperçus, archives). */

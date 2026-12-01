@@ -41,6 +41,7 @@ export function FabRefFields({ imageId, onInfo }: { imageId: string; onInfo: (s:
     if (!r || `${f}|${r}` === envoye.current) return;
     envoye.current = `${f}|${r}`;
     setEtat({ busy: true });
+    api.noterAction(imageId, 'fabricant-reference', { fabricant: f, reference: r });
     api
       .associerFabRef(imageId, f, r)
       .then((res) => {
