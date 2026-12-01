@@ -257,6 +257,16 @@ export class LearningController {
     return learning.form(imageId, form);
   }
 
+  /** Saisie ou modification de l'utilisateur pour un scan : body { type, details } (64 Ko au plus), journal en base. */
+  @Post(':imageId/action')
+  async action(@Param('imageId', ParseUUIDPipe) imageId: string, @Body() b: { type?: unknown; details?: unknown }) {
+    const type = typeof b?.type === 'string' ? b.type.trim().slice(0, 60) : '';
+    if (!type) throw new BadRequestException('type attendu.');
+    const details = b?.details ?? null;
+    if (JSON.stringify(details).length > 65536) throw new BadRequestException('details trop volumineux (64 Ko au plus).');
+    return learning.action(imageId, type, details);
+  }
+
   /** Supprime un scan et toutes ses données en base (photo, placement, questionnaires, échelle, référence). */
   @Delete('scans/:imageId')
   async supprimerScan(@Param('imageId', ParseUUIDPipe) imageId: string) {

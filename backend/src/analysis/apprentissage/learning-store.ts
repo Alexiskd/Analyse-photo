@@ -306,6 +306,16 @@ CREATE TABLE IF NOT EXISTS echelles_saisies (
   photo_w integer,
   photo_h integer
 );
+-- Journal de tout ce que l'utilisateur a saisi ou modifié pour un scan (échelle, nombre de creux, repères, barres,
+-- axes, double profil, validation, fabricant / référence, modifications depuis le rapport), dans l'ordre.
+CREATE TABLE IF NOT EXISTS actions_utilisateur (
+  id bigserial PRIMARY KEY,
+  photo_id uuid NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  type text NOT NULL,
+  details jsonb
+);
+CREATE INDEX IF NOT EXISTS actions_utilisateur_photo ON actions_utilisateur (photo_id, id);
 CREATE TABLE IF NOT EXISTS references_cles (
   reference text PRIMARY KEY,
   libelle text NOT NULL,
@@ -442,6 +452,8 @@ class LearningStore {
   private writes = 0;
   private placementsFile: Array<{ photoId: string; createdAt: string } & Placement> = [];
   private forms: Array<{ photoId: string; createdAt: string; reponses: ScanForm; effets: string[] }> = [];
+  /** Actions de l'utilisateur (sans base) : en mémoire seulement. */
+  private actionsFile: Array<{ photoId: string; created_at: string; type: string; details: unknown }> = [];
   private pg: PgClient | null = null;
   /** Recalibrage v6 : perceptrons du cran à remettre à zéro une fois la banque chargée. */
   private resetCran = false;
@@ -835,10 +847,11 @@ class LearningStore {
               pl AS (DELETE FROM placements WHERE photo_id = $1 RETURNING 1),
               e AS (DELETE FROM echelles_saisies WHERE photo_id = $1 RETURNING 1),
               rp AS (DELETE FROM reference_profils WHERE photo_id = $1 RETURNING 1),
+              ac AS (DELETE FROM actions_utilisateur WHERE photo_id = $1 RETURNING 1),
               ph AS (DELETE FROM photos WHERE id = $1 RETURNING 1)
          SELECT (SELECT count(*) FROM ph)::int AS photos, (SELECT count(*) FROM pl)::int AS placements,
                 (SELECT count(*) FROM q)::int AS scan_feedback, (SELECT count(*) FROM e)::int AS echelles_saisies,
-                (SELECT count(*) FROM rp)::int AS reference_profils, (SELECT count(*) FROM fr)::int AS fabricant_references`,
+                (SELECT count(*) FROM rp)::int AS reference_profils, (SELECT count(*) FROM ac)::int AS actions_utilisateur, (SELECT count(*) FROM fr)::int AS fabricant_references`,
         [id],
       );
       Object.assign(out, rows[0] ?? {});
@@ -847,11 +860,23 @@ class LearningStore {
       this.file.photos = this.file.photos.filter((x) => x.id !== id);
       this.forms = this.forms.filter((f) => f.photoId !== id);
       this.placementsFile = this.placementsFile.filter((x) => x.photoId !== id);
+      this.actionsFile = this.actionsFile.filter((x) => x.photoId !== id);
       Object.assign(out, { photos: n0 - this.file.photos.length, scan_feedback: f0 - this.forms.length, placements: p0 - this.placementsFile.length });
       await this.saveFile();
     }
     perceptrons.oublier(id);
     return out;
+  }
+
+  /** Enregistre une saisie ou une modification de l'utilisateur pour un scan (journal actions_utilisateur). */
+  async action(id: string, type: string, details: unknown) {
+    await this.load();
+    if (this.pg) {
+      await this.pg.query('INSERT INTO actions_utilisateur (photo_id, type, details) VALUES ($1, $2, $3::jsonb)', [id, type, JSON.stringify(details ?? null)]);
+    } else {
+      this.actionsFile = [...this.actionsFile, { photoId: id, created_at: new Date().toISOString(), type, details }].slice(-5000);
+    }
+    return { ok: true };
   }
 
   /** Réponses déjà reçues pour un scan (fusionnées, la plus récente l'emporte), null s'il n'y en a aucune. */
@@ -1359,6 +1384,7 @@ class LearningStore {
           await pg.query('DELETE FROM photos WHERE id = ANY($1::uuid[])', [ids]);
           await pg.query('DELETE FROM placements WHERE photo_id = ANY($1::uuid[])', [ids]);
           await pg.query('DELETE FROM scan_feedback WHERE photo_id = ANY($1::uuid[])', [ids]);
+          await pg.query('DELETE FROM actions_utilisateur WHERE photo_id = ANY($1::uuid[])', [ids]);
           console.log(`[cleservia] base pleine : ${ids.length} scans les plus anciens résumés (cumul_jours) puis effacés (passe ${pass + 1}).`);
         }
         for (const t of LOG_TABLES) await pg.query(`VACUUM FULL ${t}`);
@@ -1493,10 +1519,16 @@ class LearningStore {
    * Tout ce qui est enregistré en base pour un scan : ligne « photos » (sans les octets des images, remplacés par leur
    * taille), ligne « placements » (mesures complètes) et tous les questionnaires « scan_feedback ».
    */
-  async scanDetail(id: string): Promise<{ photo: Record<string, unknown> | null; placement: Record<string, unknown> | null; questionnaires: Array<Record<string, unknown>> }> {
+  async scanDetail(id: string): Promise<{
+    photo: Record<string, unknown> | null;
+    placement: Record<string, unknown> | null;
+    questionnaires: Array<Record<string, unknown>>;
+    actions: Array<Record<string, unknown>>;
+    echelle: Record<string, unknown> | null;
+  }> {
     await this.load();
     if (this.pg) {
-      const [ph, pl, fb] = await Promise.all([
+      const [ph, pl, fb, ac, ec] = await Promise.all([
         this.pg.query(
           `SELECT id, created_at, width, height, params, rendu, feedback, cle_type, creux, corrige,
                   octet_length(image) AS image_octets, octet_length(original) AS original_octets, length(thumbnail) AS vignette_caracteres
@@ -1505,8 +1537,10 @@ class LearningStore {
         ),
         this.pg.query('SELECT * FROM placements WHERE photo_id = $1', [id]),
         this.pg.query('SELECT * FROM scan_feedback WHERE photo_id = $1 ORDER BY created_at', [id]),
+        this.pg.query('SELECT created_at, type, details FROM actions_utilisateur WHERE photo_id = $1 ORDER BY id', [id]).catch(() => ({ rows: [] })),
+        this.pg.query('SELECT * FROM echelles_saisies WHERE photo_id = $1', [id]).catch(() => ({ rows: [] })),
       ]);
-      return { photo: ph.rows[0] ?? null, placement: pl.rows[0] ?? null, questionnaires: fb.rows };
+      return { photo: ph.rows[0] ?? null, placement: pl.rows[0] ?? null, questionnaires: fb.rows, actions: ac.rows, echelle: ec.rows[0] ?? null };
     }
     const photo = this.file?.photos.find((x) => x.id === id) ?? null;
     const placement = this.placementsFile.find((x) => x.photoId === id) ?? null;
@@ -1514,6 +1548,8 @@ class LearningStore {
       photo: photo ? ({ ...photo, thumbnail: photo.thumbnail ? `${String(photo.thumbnail).length} caractères` : null } as Record<string, unknown>) : null,
       placement: placement as Record<string, unknown> | null,
       questionnaires: this.forms.filter((f) => f.photoId === id) as unknown as Array<Record<string, unknown>>,
+      actions: this.actionsFile.filter((a) => a.photoId === id).map(({ photoId: _p, ...a }) => a),
+      echelle: null,
     };
   }
 

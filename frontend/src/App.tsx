@@ -667,6 +667,12 @@ export default function App() {
    * Seule l'échelle de l'axe saisi change (mm/px) ; aucun point n'est déplacé. L'autre axe garde son échelle
    * (ou prend la même tant qu'aucune échelle en mm n'existe).
    */
+  /** Journal en base de chaque saisie / modification de l'utilisateur pour le scan affiché. */
+  const noter = (type: string, details: unknown) => {
+    if (image) api.noterAction(image.id, type, details);
+  };
+  const pt2 = (p: Point) => [Math.round(p[0] * 10) / 10, Math.round(p[1] * 10) / 10];
+  const seg2 = (a: Annotation) => [pt2(a[0]), pt2(a[1])];
   const setRealDim = (axis: 'x' | 'y', mm: number) => {
     const m = refMesures();
     if (!image || !axes || !m) return setInfo('Échelle impossible : la clé (butée, pointe, profil) n’est pas encore détectée.');
@@ -690,6 +696,7 @@ export default function App() {
       ecartPx: m.largeurPx ?? null,
     };
     setAxes(fixee);
+    noter('echelle-saisie', { axe: axis, mm, mmParPxX: mmPerPx, mmParPxY: mmPerPxY, pxMesures: px });
     setRefScale({ imageId: image.id, libelle: 'distances saisies (repères)' });
     // Échelle saisie : enregistrée et apprise (pondération + perceptron de l'axe) pour estimer les prochaines clés.
     const em = echelleMesures();
@@ -921,11 +928,13 @@ export default function App() {
     if (!image || !axes) return;
     if (fixe) {
       setValide(null);
+      noter('deverrouillage', null);
       setInfo('Placement déverrouillé : les outils se replacent de nouveau à la main.');
       return;
     }
     const valideLe = new Date().toISOString();
     setValide({ imageId: image.id, at: valideLe });
+    noter('validation', { valideLe, reperes: annotations.map(seg2), profondeursMm: markerDepthsRef.current });
     setMode('pan');
     setAnnotationStart(null);
     setInfo('Placement validé : enregistrement dans cleservia…');
@@ -936,6 +945,7 @@ export default function App() {
     if (!image || fixe) return;
     const v = !double;
     setDoubleChoix({ imageId: image.id, v });
+    noter('double-profil', { double: v });
     noteCorrection((c) => (c.double = v));
     setInfo(v ? 'Double profil : creux du côté haut lame en jaune, du côté bas lame en violet.' : 'Un seul profil : creux entre le côté haut lame et le côté bas lame.');
   };
@@ -992,6 +1002,7 @@ export default function App() {
       if (axes) pinGuides(axes.frame, editedGuides);
       // Échelle saisie : seule la position change, mm/px gardés.
       setAxes(image && echelleFixee(image.id) ? { ...e.axes, ...echelleFixe.current!.echelle } : e.axes);
+      noter('echelle-deplacee', { outil: e.what, origine: pt2(e.axes.frame.origin), longueurPx: Math.round(e.axes.frame.lengthPx * 10) / 10 });
       const msg = {
         deplacer: 'Échelle X,Y déplacée à la main.',
         pointe: 'Pointe replacée à la main : axe X étendu jusqu’à elle.',
@@ -1025,6 +1036,7 @@ export default function App() {
         const seg: Annotation = [e.seg[0], e.seg[1]];
         manuels.current.add(seg);
         if (image) reperesTouches.current = image.id;
+        noter('repere-deplace', { numero: e.index + 1, avant: old ? seg2(old) : null, apres: seg2(seg) });
         return ordonnerReperes(prev.map((a, i) => (i === e.index ? seg : a)), axes?.frame);
       });
       setInfo('Repère replacé à la main ; numéros remis dans l’ordre, de la butée à la pointe.');
@@ -1041,6 +1053,7 @@ export default function App() {
       });
     }
     pinGuides(axes.frame, editedGuides, e.index, e.seg);
+    noter('barre-deplacee', { barre: e.index === 0 ? 'côté haut lame' : 'côté bas lame', avant: before ? seg2(before) : null, apres: seg2(e.seg) });
     const nom = e.index === 0 ? 'Côté haut lame' : 'Côté bas lame';
     setInfo(`${nom} replacé à la main ; il suit maintenant l'échelle.`);
   };
@@ -1291,6 +1304,7 @@ export default function App() {
           // Échelle de l'image (px) : aucune dimension à saisir.
           setScaleFrame(null);
           setAxes(await pxAxesOf(res));
+          noter('echelle-tracee', { butee: pt2(head), pointe: pt2(pt), longueurPx: Math.round(res.lengthPx * 10) / 10 });
           setAnnotationStart(null);
           setMode('pan');
           // Seule la pointe est accrochée : l'axe Y suit le point placé au cran de butée.
@@ -1326,6 +1340,7 @@ export default function App() {
       autoTops.current.delete(key(annotations[best][1]));
       autoTops.current.delete(key(annotations[best][0]));
       reperesTouches.current = image.id;
+      noter('repere-retire', { numero: best + 1, repere: seg2(annotations[best]) });
       setAnnotations((prev) => prev.filter((_, i) => i !== best));
       noteCorrection((c) => c.retires++);
       setInfo(`Repère n°${best + 1} retiré. Cliquez sur un autre repère, ou Échap pour terminer.`);
@@ -1338,6 +1353,7 @@ export default function App() {
           // Repère parallèle à Y ; son pied est ensuite posé sur la barre du côté plat (gluedAnnotations).
           const segment = parallelToY(snapped.segment, yDir(axes?.frame));
           manuels.current.add(segment);
+          noter('repere-ajoute', { repere: seg2(segment), accroche: true });
           reperesTouches.current = image.id;
           // Mise à jour fonctionnelle : plusieurs clics rapides ne s'écrasent pas.
           noteCorrection((c) => c.ajoutes++);
@@ -1360,6 +1376,7 @@ export default function App() {
         // Repère toujours parallèle à l'axe Y : le second point est projeté sur l'axe passant par le premier.
         const ajout = alongY(annotationStart, pt, yDir(axes?.frame));
         manuels.current.add(ajout);
+        noter('repere-ajoute', { repere: seg2(ajout), accroche: false });
         reperesTouches.current = image.id;
         const next: Annotation[] = ordonnerReperes([...annotations, ajout], axes?.frame);
         setAnnotations(next);
@@ -1384,6 +1401,7 @@ export default function App() {
     if (!axes || axes.unit === 'px') return;
     const h = Math.max(2, buteeHeight(axes) * (1 + 0.02 * dir));
     setAxes({ ...axes, buteeHeightPx: h });
+    noter('butee-ajustee', { sens: dir > 0 ? 'allongée' : 'raccourcie', hauteurPx: Math.round(h * 10) / 10 });
   };
 
 
@@ -1645,6 +1663,7 @@ export default function App() {
           ? (n: number) => {
               selectionDemandee.current = true;
               setNbCreuxSaisi({ imageId: image.id, n });
+              noter('nombre-creux', { n });
             }
           : undefined
       }
