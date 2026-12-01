@@ -199,6 +199,13 @@ export class AnalysisController {
    * droites t = a + b·s. Le bord bas donne l'axe X (inclinaison b, décalage a le long de n).
    */
   /** Dos de la lame (droite t = a + b·s dans le repère donné) : direction de la clé et départ du profil dense. */
+  /** Repérage géométrique : tête, butée, lame, dents, pointe avec leur forme (formes-cle.json) et leur score. */
+  @Get(':id/geometrie')
+  async geometrie(@Param('id', ParseUUIDPipe) id: string) {
+    await this.store.ready(id);
+    return { geometrie: this.store.geometrie(id) };
+  }
+
   @Post(':id/blade-back')
   async bladeBack(@Param('id', ParseUUIDPipe) id: string, @Body() body: Record<string, unknown>): Promise<{ a: number; b: number; colonnes: number }> {
     const pt = (v: unknown): v is Point => Array.isArray(v) && v.length === 2 && v.every((c) => typeof c === 'number' && Number.isFinite(c));

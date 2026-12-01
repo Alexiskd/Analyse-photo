@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "description": "Formes géométriques possibles de chaque élément d'une clé plate. Profils normalisés (0 → 1 le long de l'élément, hauteur 0 → 1) comparés au profil mesuré ; la forme au plus petit écart l'emporte. Seuils communs à tous les éléments dans « reglages ».",
+  "reglages": {
+    "lissage": 3,
+    "echantillons": 32,
+    "lameDebut": 0.55,
+    "lameFin": 0.95,
+    "teteRapport": 1.35,
+    "pointeRapport": 0.6,
+    "dentHauteurMin": 0.06,
+    "trouRemplissage": 0.85,
+    "scoreMin": 0.55
+  },
+  "elements": {
+    "tete": {
+      "libelle": "Tête",
+      "formes": {
+        "cercle": { "libelle": "Rond", "profil": "cercle" },
+        "ovale": { "libelle": "Ovale", "profil": "ellipse" },
+        "rectangle": { "libelle": "Rectangle", "profil": "plat" },
+        "trapeze": { "libelle": "Trapèze", "profil": "trapeze" },
+        "triangle": { "libelle": "Triangle", "profil": "triangle" }
+      },
+      "trou": { "libelle": "Trou de porte-clés", "profil": "cercle" }
+    },
+    "butee": {
+      "libelle": "Cran de butée",
+      "formes": {
+        "angle-droit": { "libelle": "Épaulement droit", "profil": "marche" },
+        "chanfrein": { "libelle": "Épaulement en biais", "profil": "rampe" }
+      }
+    },
+    "lame": {
+      "libelle": "Lame",
+      "formes": {
+        "rectangle": { "libelle": "Lame droite", "profil": "plat" }
+      }
+    },
+    "dent": {
+      "libelle": "Dent",
+      "formes": {
+        "triangle": { "libelle": "Dent pointue (V)", "profil": "triangle" },
+        "ronde": { "libelle": "Dent arrondie", "profil": "cercle" },
+        "plate": { "libelle": "Dent plate (trapèze)", "profil": "trapeze" }
+      }
+    },
+    "pointe": {
+      "libelle": "Pointe",
+      "formes": {
+        "triangle": { "libelle": "Pointe en biseau", "profil": "rampe-descendante" },
+        "arrondie": { "libelle": "Pointe arrondie", "profil": "quart-cercle" },
+        "droite": { "libelle": "Pointe droite", "profil": "marche-descendante" }
+      }
+    }
+  }
+}

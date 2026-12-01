@@ -16,6 +16,7 @@ import { ScaleEnds, scaleFromEnds } from './scale-ends';
 import { KeyFrame, Segmentation, keyFrame } from './segmentation';
 import { Marche, MarcheKind, bestCran, marches } from './cran';
 import { tipShape } from './pointe';
+import { profilCle } from './geometrie-cle';
 import { ProfilCran, affinerCran, cranSousOutils, scoreSousOutils } from './cran-sous-outils';
 
 export interface KeyEnds {
@@ -56,40 +57,12 @@ const percentile = (v: number[], p: number) => {
 export function autoKeyEnds(seg: Segmentation, opts: KeyEndsOptions = {}): KeyEnds | null {
   const f = opts.frame ?? keyFrame(seg);
   if (!f) return null;
-  const { width: w, height: h, labels, scale } = seg;
-  const [ux, uy] = f.u;
-  const [nx, ny] = f.n;
-  const ox = f.origin[0] * scale, oy = f.origin[1] * scale;
-  // Silhouette dans le repère de la clé (px de travail).
-  let sMin = Infinity, sMax = -Infinity;
-  const ss: number[] = [], ts: number[] = [];
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      if (labels[y * w + x] !== f.componentId) continue;
-      const s = (x - ox) * ux + (y - oy) * uy;
-      const t = (x - ox) * nx + (y - oy) * ny;
-      ss.push(s);
-      ts.push(t);
-      if (s < sMin) sMin = s;
-      if (s > sMax) sMax = s;
-    }
-  }
-  const L = sMax - sMin;
-  if (!(L > 20)) return null;
-  const nb = Math.floor(L) + 1;
-  const hi = new Float64Array(nb).fill(-Infinity), lo = new Float64Array(nb).fill(Infinity);
-  for (let i = 0; i < ss.length; i++) {
-    const k = Math.min(nb - 1, Math.floor(ss[i] - sMin));
-    if (ts[i] > hi[k]) hi[k] = ts[i];
-    if (ts[i] < lo[k]) lo[k] = ts[i];
-  }
-  const toImg = (s: number, t: number): Point => [(ox + s * ux + t * nx) / scale, (oy + s * uy + t * ny) / scale];
-
+  // Contexte partagé (geometrie-cle.ts) : silhouette lue une fois, colonne par colonne, pour le tracé et la géométrie.
+  const pc = profilCle(seg, f);
+  if (!pc) return null;
+  const { hi, lo, sMin, sMax, L, nb, toImg } = pc;
   // Pointe : milieu de la silhouette sur les 0,5 % finaux (au moins 2 px).
-  const tipFrom = sMax - Math.max(2, 0.005 * L);
-  let tSum = 0, tN = 0;
-  for (let i = 0; i < ss.length; i++) if (ss[i] >= tipFrom) { tSum += ts[i]; tN++; }
-  const tip = toImg(sMax, tN ? tSum / tN : 0);
+  const tip = toImg(sMax, pc.tBout);
 
   // Lame : 50 % à 88 % de la longueur depuis la tête.
   const bladeHi: number[] = [], bladeLo: number[] = [];
