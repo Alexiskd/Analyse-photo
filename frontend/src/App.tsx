@@ -508,10 +508,17 @@ export default function App() {
     const y = (p: Point) => (p[0] - o[0]) * n[0] + (p[1] - o[1]) * n[1];
     const yHaut = y(g[0].seg[0]), yBas = y(g[1].seg[0]);
     return annotations.map((a, i) => {
-      // Repère de l'utilisateur : affiché et mesuré exactement là où il l'a mis.
-      if (manuels.current.has(a)) return a;
       const bas = markerProfils?.[i] === 'bas';
       const cible = bas ? yHaut : yBas;
+      // Repère de l'utilisateur : fond du creux gardé exactement où il l'a mis ; seul le pied reste fixé sur l'axe
+      // du bas de la lame (barre du bord opposé en double profil), à l'aplomb du fond.
+      if (manuels.current.has(a)) {
+        const cm = Math.abs(y(a[0]) - cible) >= Math.abs(y(a[1]) - cible) ? 0 : 1;
+        const km = cible - y(a[cm]);
+        const om: Annotation = [a[0], a[1]];
+        om[cm === 0 ? 1 : 0] = [a[cm][0] + km * n[0], a[cm][1] + km * n[1]];
+        return om;
+      }
       // Fond du creux : celui du serveur, sinon l'extrémité la plus éloignée de la barre où se pose le pied.
       const ci = creuxEnd(a)?.i ?? (Math.abs(y(a[0]) - cible) >= Math.abs(y(a[1]) - cible) ? 0 : 1);
       // Fond du creux gardé entre les deux barres (dent la plus haute ↔ côté plat), jamais au-delà.
