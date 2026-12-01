@@ -375,6 +375,14 @@ export class AnalysisController {
     return this.store.resize(id, body.factor);
   }
 
+  /** Upload : photo recadrée sur la clé puis zone agrandie en interne (sans API) ; repérage refait dessus. */
+  @Post(':id/cadrer-agrandir')
+  async cadrerAgrandir(@Param('id', ParseUUIDPipe) id: string) {
+    const res = await this.store.cadrerAgrandir(id);
+    this.store.warm(id);
+    return res;
+  }
+
   /** Alignement : dents au nord, lame horizontale, recadrage autour de la clé. */
   @Post(':id/align')
   align(@Param('id', ParseUUIDPipe) id: string): { image: ImageInfo; angleDeg: number } {

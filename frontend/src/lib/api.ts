@@ -94,6 +94,10 @@ export function uploadImage(file: Blob, name = 'photo.png'): Promise<ImageInfo> 
 /** Mise à l'échelle (recto et verso à la même échelle à l'écran). */
 export const resizeImage = (id: string, factor: number) => request<ImageInfo>(`/api/images/${id}/resize`, json({ factor }));
 
+/** Upload : photo recadrée sur la clé puis zone agrandie en interne (sans API) ; repérage refait sur la zone. */
+export const cadrerAgrandir = (id: string) =>
+  request<{ image: ImageInfo; cadre: { x: number; y: number; w: number; h: number }; facteur: number; moteur: 'interne' | 'aucun' }>(`/api/images/${id}/cadrer-agrandir`, json({}));
+
 /** Alignement : dents au nord, lame horizontale ; image recadrée autour de la clé. */
 export const alignImage = (id: string) => request<{ image: ImageInfo; angleDeg: number }>(`/api/images/${id}/align`, json({}));
 

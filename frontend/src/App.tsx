@@ -1138,6 +1138,17 @@ export default function App() {
     const img: LoadedImage = { ...uploaded, fileName: file.name };
     // Lot 13 : mesure de qualité de l'aperçu enregistrée avec la photo (cleservia ajuste les seuils avec les avis).
     if (qualite.current) void api.sendQualite(img, qualite.current).catch(() => undefined);
+    // Avant tous les autres outils : photo recadrée sur la clé et zone agrandie en interne (sans API) ; le serveur
+    // refait le repérage dessus (bord de lame, creux et ombre lus à plus haute résolution). Le visualiseur et les
+    // outils de placement travaillent ensuite sur cette zone. En cas d'échec, la photo complète est gardée.
+    step('agrandissement', 'encours');
+    try {
+      const ag = await api.cadrerAgrandir(img.id);
+      Object.assign(img, ag.image);
+      step('agrandissement', 'ok', ag.moteur === 'aucun' ? `${ag.image.width} × ${ag.image.height} px · recadrée` : `${ag.image.width} × ${ag.image.height} px · ×${ag.facteur.toLocaleString('fr-FR', { maximumFractionDigits: 2 })}`);
+    } catch {
+      step('agrandissement', 'erreur', 'photo complète gardée');
+    }
     return placerAffichage(img);
   };
 
