@@ -546,7 +546,10 @@ export default function App() {
     // Lot 11 : repères automatiques des creux → hauteur du fond au-dessus de la droite du dos, mesurée par le serveur.
     const key = (p: Point) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`;
     // Profondeur réelle calibrée (130 sous-outils, 13 perceptrons) si disponible, sinon hauteur mesurée au-dessus du dos.
-    const fromServer = new Map(flatEdited ? [] : dense.creux.filter((c) => (real ? (c.profondeurReelleMm ?? c.hauteurDosMm) : c.hauteurDosMm) != null).map((c) => [key(c.bottom), (real ? (c.profondeurReelleMm ?? c.hauteurDosMm) : c.hauteurDosMm) as number]));
+    // Échelle saisie par l'utilisateur : profondeur = hauteur mesurée × SON échelle, sans correction des perceptrons
+    // (un recalcul du profil ne change plus l'échelle appliquée).
+    const corrige = real && !(image && echelleFixee(image.id));
+    const fromServer = new Map(flatEdited ? [] : dense.creux.filter((c) => (corrige ? (c.profondeurReelleMm ?? c.hauteurDosMm) : c.hauteurDosMm) != null).map((c) => [key(c.bottom), (corrige ? (c.profondeurReelleMm ?? c.hauteurDosMm) : c.hauteurDosMm) as number]));
     const collee = editedGuides && editedGuides.length >= 2;
     return gluedAnnotations.map((a) => {
       const s = fromServer.get(key(a[1])) ?? fromServer.get(key(a[0]));
