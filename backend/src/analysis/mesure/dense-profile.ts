@@ -12,6 +12,7 @@ import { Gray } from './vision';
 import { creuxFeatures, creuxRule } from './creux-check';
 import { doubleFeatures, doubleRule } from './double-profil';
 import { rugosite } from './geometrie-cle';
+import { FusionCreux, ProfilFiltre, fusionnerCreux } from './creux-fusion';
 
 export interface DenseRequest {
   /** Origine des axes (cran de butée, sur l'axe X), axe X (u) et axe Y (n), longueur cran → pointe (px). */
@@ -79,6 +80,8 @@ export interface Creux {
   /** Profondeur réelle estimée (mm) : hauteur au-dessus du dos × correction des perceptrons « profondeur/* ». */
   profondeurReelleMm?: number | null;
   correctionPct?: number;
+  /** Moyenne globale des filtres (nuage, noir et blanc, gradient, mi-niveau × V, minimum) : centre, dispersion, confiance. */
+  fusion?: FusionCreux;
   xMm: number | null;
   depthMm: number | null;
   widthMm: number | null;
@@ -169,6 +172,8 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
   const lines: DenseLine[] = [];
   // Bas de chaque repère AVANT le rappel sur la droite du dos : sert à reconnaître un second bord à dent.
   const rawLow: number[] = [];
+  // Haut de chaque repère vu par chaque filtre séparément (masque noir et blanc, gradient, mi-niveau) : moyenne globale.
+  const hMasque: number[] = [], hGradient: number[] = [], hMiNiveau: number[] = [];
   for (let x = 0; x <= L + 1e-6; x += step) {
     const base: Point = [req.origin[0] + x * u[0], req.origin[1] + x * u[1]];
     // En montant depuis l'axe X : premier point de métal (bas du découpage) et dernier (contour des entailles).
@@ -182,7 +187,8 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
     if (last < 0) continue;
     // Limites exactes de la clé : chaque bord du découpage est affiné sur la photo en comparant le pixel de métal
     // au pixel « derrière » (hors du découpage), par le gradient de gris le long de Y.
-    const top = fuseTop(gray, base, n, last, scale);
+    const det = fuseEdgeDetail(gray, base, n, last, scale, 1);
+    const top: Point = [base[0] + det.t * n[0], base[1] + det.t * n[1]];
     // Bas : l'ombre (ou le halo) gardée sous la clé est traversée — le vrai bord est le pic de gradient le plus haut
     // dont la bande jusqu'au bas du découpage est lisse (ombre), sur au plus 35 % de la hauteur.
     const low = refineEdgeBehind(gray, [base[0] + first * n[0], base[1] + first * n[1]], -n[0], -n[1], 2 / scale + 1, Math.max(8 / scale + 4, 0.35 * (last - first)));
@@ -199,6 +205,9 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
     const bottom: Point = [base[0] + tb * n[0], base[1] + tb * n[1]];
     lines.push({ x: r2(x), base: [r2(bottom[0]), r2(bottom[1])], top: [r2(top[0]), r2(top[1])], heightPx: r2(Math.max(0, height)) });
     rawLow.push(tbRaw);
+    hMasque.push(det.masque);
+    hGradient.push(det.gradient ?? det.t);
+    hMiNiveau.push(det.miNiveau ?? det.t);
   }
   if (lines.length < 10) return null;
 
@@ -242,6 +251,14 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
 
   // Second bord : profil du bas vu « de l'autre côté » (valeur = −t) ; un creux du bas y est un minimum, comme en haut.
   const lowSm = smooth(rawLow.map((t) => -t));
+  // Profils des filtres, lissés comme le nuage, pour la moyenne globale des creux du bord des entailles.
+  const xsLignes = lines.map((l) => l.x);
+  const filtres: ProfilFiltre[] = [
+    { nom: 'nuage', h: sm },
+    { nom: 'noir-blanc', h: smooth(hMasque) },
+    { nom: 'gradient', h: smooth(hGradient) },
+    { nom: 'mi-niveau', h: smooth(hMiNiveau) },
+  ];
   /**
    * Creux d'un bord. prof : profil lissé du bord (valeur croissante vers l'extérieur du bord) ; sign : +1 pour le bord
    * des entailles (t = valeur), −1 pour le bord opposé (t = −valeur). oppT : position le long de Y de la dent la plus
@@ -271,7 +288,14 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
         hb = Math.min(b, b - 0.25 * (a - d) * off);
       }
     }
-    const depth = Math.max(c.depth, nom - hb);
+    // Bord des entailles : centre et fond repris par la moyenne globale des filtres (nuage, noir et blanc, gradient,
+    // mi-niveau ; ajustement en V et minimum sur chacun). Le second bord (double profil) garde le nuage seul.
+    const fusion = prof === sm ? fusionnerCreux(xsLignes, filtres, c.start, c.end, nom) : null;
+    if (fusion) {
+      xb = Math.max(xs, Math.min(xe, fusion.x));
+      hb = fusion.h;
+    }
+    const depth = fusion ? Math.max(0, nom - hb) : Math.max(c.depth, nom - hb);
     const half = (a: number, b: number) => Math.max(1e-6, Math.abs(b - a));
     const features = creuxFeatures(
       { depth, width, prom: c.prom, leftSlope: (level - hb) / half(xs, xb), rightSlope: (level - hb) / half(xb, xe), x: xb },
@@ -311,6 +335,7 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
       pied,
       hauteurDosPx: r2(hauteurDos),
       hauteurDosMm: mmY ? r3(hauteurDos * mmY) : null,
+      ...(fusion ? { fusion } : {}),
       calib: { footT: r2(footT), shift: r3(shift ?? 0), slopeL: r3((level - hb) / half(xs, xb)), slopeR: r3((level - hb) / half(xb, xe)) },
       xMm: mmX ? r3(xb * mmX) : null,
       depthMm: mmY ? r3(depth * mmY) : null,
@@ -440,9 +465,18 @@ export function fuseEdge(gray: Gray, axis: Point, n: Point, tEdge: number, scale
   return cands.length === 3 ? cands[1] : cands.length === 2 ? (cands[0] + cands[1]) / 2 : tEdge;
 }
 
-function fuseTop(gray: Gray, axis: Point, n: Point, tMask: number, scale: number): Point {
-  const t = fuseEdge(gray, axis, n, tMask, scale, 1);
-  return [axis[0] + t * n[0], axis[1] + t * n[1]];
+/** Même fusion que fuseEdge, avec la mesure de chaque filtre : masque (noir et blanc), gradient, mi-niveau. */
+export function fuseEdgeDetail(gray: Gray, axis: Point, n: Point, tEdge: number, scale: number, side: 1 | -1): { t: number; masque: number; gradient: number | null; miNiveau: number | null } {
+  const at = (t: number): Point => [axis[0] + t * n[0], axis[1] + t * n[1]];
+  const tol = 3 / scale + 2;
+  const tOf = (q: Point) => (q[0] - axis[0]) * n[0] + (q[1] - axis[1]) * n[1];
+  const g = tOf(refineEdge(gray, at(tEdge), side * n[0], side * n[1], 2 / scale + 1, 3 / scale + 2));
+  const m = midLevelCrossing(gray, axis, n, tEdge, scale, side);
+  const ok = (t: number | null) => (t !== null && Number.isFinite(t) && Math.abs(t - tEdge) <= tol ? t : null);
+  const gradient = ok(g), miNiveau = ok(m);
+  const cands = [tEdge, gradient, miNiveau].filter((t): t is number => t !== null).sort((x, y) => x - y);
+  const t = cands.length === 3 ? cands[1] : cands.length === 2 ? (cands[0] + cands[1]) / 2 : tEdge;
+  return { t, masque: tEdge, gradient, miNiveau };
 }
 
 /** Gris bilinéaire (bords tronqués). */
