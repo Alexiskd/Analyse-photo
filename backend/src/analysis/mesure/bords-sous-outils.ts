@@ -90,7 +90,8 @@ export function niveauxBords(hauteurs: number[], bases: number[], o: { bladeH: n
   if (n < 3 || !(o.bladeH > 0)) return null;
   // Hors de la zone du cran (6 % après la butée : retombée de l'épaulement) et du biseau de la pointe (3 %).
   const i0 = Math.min(n - 1, Math.ceil(n * 0.06)), i1 = Math.max(i0 + 1, Math.floor(n * 0.97));
-  const H = hauteurs.slice(i0, i1), B = bases.slice(0, n);
+  // Le bas est lu sur la lame seulement : la tête, plus large, descend sous le dos et tirait le « minimum » vers elle.
+  const H = hauteurs.slice(i0, i1), B = bases.slice(i0, i1);
   const marge = 0.03 * o.bladeH, appui = Math.max(3, Math.round(0.012 * n));
 
   // Bord du haut.
@@ -107,9 +108,12 @@ export function niveauxBords(hauteurs: number[], bases: number[], o: { bladeH: n
   const min = Math.min(...B), p2 = centile(B, 0.02);
   const dos = o.dosT ?? centile(B, 0.5);
   const slBas = o.double ? sommetLarge(B.map((x) => -x), marge, marge, appui) : null;
-  const rb = o.double ? (slBas !== null ? -slBas : p2) : Math.min(dos, centile(B, 0.1));
+  // Un profil : mesure robuste = droite du dos (ou médiane des pieds de la lame).
+  const rb = o.double ? (slBas !== null ? -slBas : p2) : dos;
   const isoleBas = c01(1 - (B.filter((x) => x <= min + marge).length - 1) / appui) * c01((rb - min) / (0.04 * o.bladeH));
-  const bas = isoleBas >= 0.5 ? rb : min;
+  // Un profil : le côté bas est le dos, bord droit — sa droite (ou la médiane des pieds) l'emporte sur le minimum dès
+  // que celui-ci s'en écarte de plus de 3 % de la hauteur de lame (ombre, flou d'un agrandissement, bavure).
+  const bas = !o.double && dos - min > marge ? rb : isoleBas >= 0.5 ? rb : min;
 
   // Parallélisme : pente de la droite des points hauts contre celle du bas (1° d'écart → note 0,37).
   const xs = H.map((_, i) => i);
@@ -123,7 +127,7 @@ export function niveauxBords(hauteurs: number[], bases: number[], o: { bladeH: n
   return {
     haut: r2(haut),
     bas: r2(bas),
-    source: { haut: isoleHaut >= 0.5 ? 'robuste' : 'maximum', bas: isoleBas >= 0.5 ? 'robuste' : 'minimum' },
+    source: { haut: isoleHaut >= 0.5 ? 'robuste' : 'maximum', bas: bas === min ? 'minimum' : 'robuste' },
     confiance: r3((1 - 0.4 * isoleHaut - 0.4 * isoleBas) * (0.8 + 0.2 * parallele)),
     sousOutils: [accord(max, haut), accord(p98, haut), accord(pl, haut), accord(sl, haut), isoleHaut, accord(min, bas), accord(p2, bas), accord(dos, bas), isoleBas, parallele].map(r3),
     mesures: { haut: [max, p98, pl, sl].map((v) => (v === null ? null : r2(v))), bas: [min, p2, dos].map((v) => r2(v)) },
