@@ -97,6 +97,8 @@ export const resizeImage = (id: string, factor: number) => request<ImageInfo>(`/
 /** Alignement : dents au nord, lame horizontale ; image recadrée autour de la clé. */
 export const alignImage = (id: string) => request<{ image: ImageInfo; angleDeg: number }>(`/api/images/${id}/align`, json({}));
 
+/** Clé retournée (dents de l'autre côté) : repère de la clé inversé côté serveur, nouvelle version de la photo. */
+export const retournerCle = (id: string) => request<ImageInfo & { inverserDents: boolean }>(`/api/images/${id}/retourner`, { method: 'POST' });
 export const rotateImage = (id: string, clockwise: boolean) =>
   request<ImageInfo>(`/api/images/${id}/rotate`, json({ clockwise }));
 

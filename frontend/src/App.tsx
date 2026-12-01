@@ -141,6 +141,8 @@ export default function App() {
     }
   };
   const [parametresOpen, setParametresOpen] = useState(false);
+  /** Confiance du côté des dents (vote géométrique) pour la photo affichée ; « Retourner » proposé si elle est basse. */
+  const [confianceDents, setConfianceDents] = useState<{ imageId: string; confiance: number; inverse: boolean } | null>(null);
   const annotationsRef = useRef<Annotation[]>([]);
   annotationsRef.current = annotations;
   /** Écart réel saisi par l'utilisateur entre chaque repère et le précédent (le premier : la butée), en mm ; null = non saisi. */
@@ -1136,6 +1138,11 @@ export default function App() {
     const img: LoadedImage = { ...uploaded, fileName: file.name };
     // Lot 13 : mesure de qualité de l'aperçu enregistrée avec la photo (cleservia ajuste les seuils avec les avis).
     if (qualite.current) void api.sendQualite(img, qualite.current).catch(() => undefined);
+    return placerAffichage(img);
+  };
+
+  /** Placement d'affichage d'une photo envoyée (dents au nord, pointe à droite), calculé par le serveur. */
+  const placerAffichage = async (img: LoadedImage): Promise<{ img: LoadedImage; angle: number | null }> => {
     try {
       // Étape 3 préparée côté serveur : repère de la clé + butée / pointe en un seul aller-retour.
       const pl = await api.placementInit(img);
@@ -1143,6 +1150,8 @@ export default function App() {
       const ms = pl.detourageMs?.total;
       step('detourage', 'ok', typeof ms === 'number' && ms > 0 ? `${(ms / 1000).toFixed(1)} s` : pl.detourageMs?.fondFourni ? 'fond déjà détouré' : undefined);
       placed.current.set(`${img.id}:${img.version}`, pl);
+      const vd = (pl.frame as { dents?: { score: number; confiance: number; inverseParUtilisateur: boolean } }).dents;
+      setConfianceDents(vd ? { imageId: img.id, confiance: vd.confiance, inverse: vd.inverseParUtilisateur } : null);
       if (placed.current.size > 4) placed.current.delete(placed.current.keys().next().value as string);
       const kf = pl.frame;
       // Clé toujours placée comme sur le modèle du scan : TÊTE À GAUCHE, DENTS EN HAUT, sans que l'utilisateur la place.
@@ -1254,6 +1263,35 @@ export default function App() {
       // Cran de butée et pointe placés automatiquement dès l'envoi (repère de la clé en pixels si impossible).
       await autoPlaceEnds(img);
     });
+
+  /**
+   * Retourner la clé (dents de l'autre côté) : l'orientation automatique s'est trompée. Le serveur inverse le repère de
+   * la clé, puis tout est replacé (orientation, butée, pointe, axe, profil, repères) comme à l'ouverture de la photo.
+   */
+  const retournerCle = () => {
+    if (!image) return;
+    const courante = image;
+    void withBusy(async () => {
+      try {
+        const info = await api.retournerCle(courante.id);
+        api.noterAction(courante.id, 'cle-retournee', { inverserDents: info.inverserDents, confianceAvant: confianceDents?.confiance ?? null });
+        const r = await placerAffichage({ ...courante, ...info, fileName: courante.fileName });
+        // Repère inversé : échelle figée, repères touchés et nombre de creux de l'ancien sens ne s'appliquent plus.
+        echelleFixe.current = null;
+        reperesTouches.current = null;
+        setNbCreuxSaisi(null);
+        setAnnotations([]);
+        setMarkerMm([]);
+        setAxes(null);
+        setImage(r.img);
+        fit(r.img);
+        await autoPlaceEnds(r.img);
+        setInfo('Clé retournée : dents de l’autre côté, tout a été replacé.');
+      } catch (e) {
+        setInfo(errorText(e));
+      }
+    });
+  };
 
   /** Repère X,Y dans le plan de l'image, gradué en pixels (pas d'échelle) : posé dès l'ouverture d'une photo. */
   const pixelAxes = async (img: LoadedImage): Promise<Axes | null> => {
@@ -1636,6 +1674,15 @@ export default function App() {
       locked: true,
     },
     { id: 'double', label: 'Double profil', icon: <SwapVertIcon fontSize="small" />, onClick: basculerDouble, active: double, needsImage: true, locked: true },
+    {
+      id: 'retourner',
+      label: confianceDents && image && confianceDents.imageId === image.id && confianceDents.confiance < 0.35 ? 'Retourner ⚠' : 'Retourner',
+      icon: <SwapVertIcon fontSize="small" sx={{ transform: 'rotate(90deg)' }} />,
+      onClick: retournerCle,
+      active: !!(confianceDents && image && confianceDents.imageId === image.id && confianceDents.inverse),
+      needsImage: true,
+      locked: true,
+    },
     { id: 'parametres', label: 'Paramètres', icon: <SettingsIcon fontSize="small" />, onClick: () => setParametresOpen(true), active: parametresOpen },
     { id: 'valider', label: fixe ? 'Validé' : 'Valider', icon: fixe ? <LockIcon fontSize="small" /> : <TaskAltIcon fontSize="small" />, onClick: valider, active: fixe, needsImage: true },
   ];

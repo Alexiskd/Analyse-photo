@@ -81,6 +81,8 @@ interface StoredImage {
   work?: { mask: Uint8Array; width: number; height: number; scale: number };
   detourageMs?: Record<string, number>;
   /** Cran de butée et pointe affinés (repère aligné sur le dos de la lame) de la version courante. */
+  /** Clé retournée par l'utilisateur (« dents de l'autre côté ») : Y du repère de la clé inversé. */
+  inverserDents?: boolean;
   /** Repérage géométrique des éléments (tête, butée, lame, dents, pointe), par version. */
   geo?: { version: number; geo: ReperageGeo | null };
   ends?: { version: number; res: KeyEnds | null; al?: BottomAlign | null; axe?: AxeX | null; orient?: { angle: number; miroir: boolean; retournee: boolean; correctionRad: number } };
@@ -435,6 +437,7 @@ export class ImageStoreService {
     }
     // Masque de travail de la gomme : segmentation directe (pas d'agrandissement puis réduction du masque).
     image.seg ??= image.work ? segmentWork(image.work.mask, image.work.width, image.work.height, image.work.scale) : segment(alpha, image.width, image.height);
+    image.seg.inverserDents = !!image.inverserDents;
     return image.seg;
   }
 
@@ -1084,6 +1087,19 @@ export class ImageStoreService {
   }
 
   /** Rotation de 90° (sens horaire ou antihoraire), même convention que cv2.rotate. */
+  /**
+   * Retourne la clé (dents de l'autre côté) quand l'orientation automatique s'est trompée : la photo ne change pas, le
+   * repère de la clé est inversé et tout est recalculé (nouvelle version : butée, axe, profil, orientation).
+   */
+  retourner(id: string): ImageInfo & { inverserDents: boolean } {
+    const image = this.get(id);
+    image.inverserDents = !image.inverserDents;
+    image.version += 1;
+    image.seg = undefined;
+    void learning.annotate(id, { orientation: { retourneeParUtilisateur: image.inverserDents } });
+    return { ...this.info(image), inverserDents: image.inverserDents };
+  }
+
   rotate(id: string, clockwise: boolean): ImageInfo {
     const image = this.get(id);
     const { width: w, height: h, rgb } = image;

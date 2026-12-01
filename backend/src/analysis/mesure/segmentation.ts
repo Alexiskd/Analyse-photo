@@ -4,6 +4,7 @@
  */
 import { Gray, resizeArea, resizeAreaStrided } from './vision';
 import { Point } from '../analysis.types';
+import { profilCle, voteDentsHaut } from './geometrie-cle';
 
 export interface Component {
   id: number;
@@ -30,6 +31,8 @@ export interface Segmentation {
   shadow?: ShadowInfo;
   /** Pixels d'ombre (taille de travail) détectés dans le détourage ; retirés si shadow.removed. */
   shadowMask?: Uint8Array;
+  /** L'utilisateur a retourné la clé (« dents de l'autre côté ») : Y du repère inversé après le vote. */
+  inverserDents?: boolean;
 }
 
 export interface ShadowInfo {
@@ -340,6 +343,8 @@ export interface KeyFrame {
   lengthPx: number;
   /** Composante (objet) de la clé dans la segmentation. */
   componentId: number;
+  /** Vote « dents vers le haut » (geometrie-cle.ts) : score (−1 → 1) et confiance |score| ; absent si non calculé. */
+  dents?: { score: number; confiance: number; votes: number[]; inverseParUtilisateur: boolean };
 }
 
 /**
@@ -348,7 +353,24 @@ export interface KeyFrame {
  * pointe ; Y perpendiculaire, orienté vers les entailles, croisant X à l'épaulement (au tiers de
  * la longueur côté tête si l'épaulement n'est pas net).
  */
+/**
+ * Repère de la clé, Y orienté vers les DENTS : le repère brut (bord droit = dos) est vérifié par le vote géométrique
+ * « dents vers le haut » (rugosité, creux, rectitude, épaulement, biseau) ; s'il désigne l'autre bord, Y est inversé.
+ * Toute la chaîne (butée, axe X, profil, orientation d'affichage) part ainsi du même côté des dents. Clé retournée par
+ * l'utilisateur : Y inversé en plus.
+ */
 export function keyFrame(seg: Segmentation): KeyFrame | null {
+  const f = keyFrameBrut(seg);
+  if (!f) return null;
+  const pc = profilCle(seg, f);
+  const v = pc ? voteDentsHaut(pc) : null;
+  const inverse = (v?.cote === -1) !== !!seg.inverserDents;
+  const dents = v ? { score: v.score, confiance: Math.abs(v.score), votes: v.votes, inverseParUtilisateur: !!seg.inverserDents } : undefined;
+  if (!inverse) return { ...f, dents };
+  return { ...f, n: [-f.n[0], -f.n[1]], yMin: -f.yMax, yMax: -f.yMin, dents };
+}
+
+function keyFrameBrut(seg: Segmentation): KeyFrame | null {
   // La clé : objet le plus grand parmi ceux qui ont une lame (allongés), sinon le plus grand.
   const elongated = seg.components.filter((c) => c.edge || c.extent * c.extent > 4 * c.area);
   const pool = elongated.length ? elongated : seg.components;
