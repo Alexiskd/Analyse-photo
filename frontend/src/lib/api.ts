@@ -197,9 +197,15 @@ export const shadowFeedback = (img: ImageInfo, verdict: 'ok' | 'ombre' | 'rogne'
 export const keyKind = (img: ImageInfo, body: { creux: number; depthMax: number; depthStd: number; nominal: number; removedPercent: number; info?: Record<string, string | number | boolean> }) =>
   request<{ kind: 'taillee' | 'ebauche'; creux: number }>(`/api/learning/${img.id}/kind`, json(body));
 
-/** Questionnaire d'un scan : enregistré (table scan_feedback) et appliqué au modèle ; renvoie les réglages modifiés. */
-export const sendScanForm = (img: ImageInfo, reponses: object, stats?: { creux: number; depthMax: number; depthStd: number; nominal: number; removedPercent: number }) =>
-  request<{ effets: string[]; reglages: { updates: number; creuxSensibilite: number } }>(`/api/learning/${img.id}/form`, json({ reponses, stats }));
+/** Élément placé à la main sur un scan (table placements_manuels). */
+export interface PlacementManuel {
+  element: string;
+  idx?: number;
+  donnees: unknown;
+}
+/** Enregistre l'état des placements faits à la main (remplace les éléments de même nom pour ce scan). */
+export const placementsManuels = (imageId: string, elements: PlacementManuel[]) =>
+  request<{ ok: boolean; elements: number }>(`/api/learning/${imageId}/placements-manuels`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ elements }) });
 
 /** Mesures d'un scan pour la base des références (px ; mm si l'échelle est connue). */
 export interface RefMesures {
@@ -317,9 +323,9 @@ export const noterAction = (imageId: string, type: string, details: unknown) => 
 };
 /** Supprime un scan et toutes ses données en base (photo, placement, questionnaires, échelle, référence). */
 export const supprimerScan = (imageId: string) => request<{ supprime: Record<string, number> }>(`/api/learning/scans/${imageId}`, { method: 'DELETE' });
-/** Modifie un scan du rapport : valeurs réelles enregistrées comme un questionnaire (données corrigées du scan). */
-export const modifierScan = (imageId: string, reponses: { cleTypeReel?: 'taillee' | 'ebauche'; creuxReel?: number; doubleProfil?: 'oui' | 'non'; profondeursReelles?: Array<number | null> }) =>
-  request<{ effets: string[] }>(`/api/learning/${imageId}/form`, json({ reponses }));
+/** Modifie un scan du rapport : valeurs réelles enregistrées avec ses placements manuels (élément « valeurs-reelles »). */
+export const modifierScan = (imageId: string, valeurs: { cleTypeReel?: 'taillee' | 'ebauche'; creuxReel?: number; doubleProfil?: 'oui' | 'non'; profondeursReelles?: Array<number | null> }) =>
+  placementsManuels(imageId, [{ element: 'valeurs-reelles', donnees: valeurs }]);
 /** Profondeurs en mm de tous les scans enregistrés dans cleservia (plus récents d'abord). */
 export const scanDepths = (limit: number | 'all' = 'all') => request<ScanDepths[]>(`/api/learning/profondeurs?limit=${limit}`);
 
@@ -332,6 +338,8 @@ export interface ScanDetail {
   actions?: Array<{ created_at: string; type: string; details: unknown }>;
   /** Échelle saisie pour ce scan (table echelles_saisies). */
   echelle?: Record<string, unknown> | null;
+  /** Placements faits à la main (table placements_manuels), un élément par ligne. */
+  placementsManuels?: Array<{ element: string; idx: number; donnees: unknown; updated_at?: string }>;
 }
 export const scanDetail = (id: string) => request<ScanDetail>(`/api/learning/scans/${id}`);
 /** État de la base cleservia : lignes par table, taille, et stockage par paliers (photos complètes, aperçus, archives). */

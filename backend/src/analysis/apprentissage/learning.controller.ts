@@ -1,10 +1,9 @@
-import { BadRequestException, Body, Controller, Delete, Get, Header, NotFoundException, Param, ParseUUIDPipe, Post, Query, StreamableFile } from '@nestjs/common';
-import { imageMime, learning, Placement, ScanForm, Verdict } from './learning-store';
+import { BadRequestException, Body, Controller, Delete, Get, Header, NotFoundException, Param, ParseUUIDPipe, Post, Put, Query, StreamableFile } from '@nestjs/common';
+import { imageMime, learning, Placement, PlacementManuel, Verdict } from './learning-store';
 import { perceptrons } from './perceptrons';
 import type { EchelleQuery } from '../mesure/echelle-estimee';
 import { fabRefs } from '../references/fab-ref-store';
 
-const ECARTS = ['petit', 'moyen', 'grand'] as const;
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 
 /** Infos accompagnant un scan : 20 champs au plus, texte court, nombres et booléens seulement. */
@@ -99,12 +98,6 @@ export class LearningController {
   @Get('ponderations')
   ponderations(@Query('limit') limit?: string) {
     return learning.history(Number(limit) || 50);
-  }
-
-  /** Derniers questionnaires remplis (?limit=50). */
-  @Get('questionnaires')
-  questionnaires(@Query('limit') limit?: string) {
-    return learning.questionnaires(Number(limit) || 50);
   }
 
   /** Tableau de bord du modèle (précision mesurée, évolution des réglages). */
@@ -209,52 +202,24 @@ export class LearningController {
     return learning.feedback(imageId, v as Verdict);
   }
 
-  /** Questionnaire rempli après un scan : body { reponses, stats? } ; enregistré (scan_feedback) et appliqué au modèle. */
-  @Post(':imageId/form')
-  form(@Param('imageId', ParseUUIDPipe) imageId: string, @Body() body: { reponses?: Record<string, unknown>; stats?: Record<string, unknown> }) {
-    const r = body?.reponses ?? {};
-    const pick = <T extends string>(v: unknown, ok: readonly T[]) => (ok.includes(v as T) ? (v as T) : undefined);
-    const int = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 99 ? Math.round(v) : null);
-    const form: ScanForm = {
-      cleTypeReel: pick(r.cleTypeReel, ['taillee', 'ebauche', 'inconnu'] as const),
-      creuxReel: int(r.creuxReel),
-      creuxDetectes: int(r.creuxDetectes),
-      ombre: pick(r.ombre, ['ok', 'ombre', 'rogne', 'sans'] as const),
-      ombreIntensite: pick(r.ombreIntensite, ECARTS),
-      butee: pick(r.butee, ['ok', 'trop-tete', 'trop-pointe'] as const),
-      buteeEcart: pick(r.buteeEcart, ECARTS),
-      pointe: pick(r.pointe, ['ok', 'courte', 'longue', 'mal'] as const),
-      pointeEcart: pick(r.pointeEcart, ECARTS),
-      pointeForme: pick(r.pointeForme, ['pointue', 'arrondie', 'coupee'] as const),
-      reperes: pick(r.reperes, ['ok', 'faux', 'manquants', 'trop'] as const),
-      profondeurs: pick(r.profondeurs, ['justes', 'trop-profondes', 'pas-assez'] as const),
-      positionCreux: pick(r.positionCreux, ['ok', 'vers-tete', 'vers-pointe'] as const),
-      reperage: pick(r.reperage, ['ok', 'fond', 'rogne'] as const),
-      nettete: pick(r.nettete, ['nette', 'legere', 'floue'] as const),
-      eclairage: pick(r.eclairage, ['bon', 'sombre', 'surexpose', 'reflets'] as const),
-      fond: pick(r.fond, ['clair', 'fonce', 'motif', 'encombre'] as const),
-      prise: pick(r.prise, ['face', 'inclinee'] as const),
-      marque: typeof r.marque === 'string' ? r.marque.slice(0, 60) : undefined,
-      // « Clé réversible » renommée « double profil » (ancien champ encore accepté).
-      doubleProfil: pick(r.doubleProfil ?? r.reversible, ['oui', 'non'] as const),
-      axeEcart: pick(r.axeEcart, ECARTS),
-      axeIncline: pick(r.axeIncline, ['oui', 'non'] as const),
-      echelleEcart: pick(r.echelleEcart, ['1', '3', '5'] as const),
-      note: typeof r.note === 'number' && r.note >= 1 && r.note <= 5 ? Math.round(r.note) : null,
-      profondeursReelles: Array.isArray(r.profondeursReelles)
-        ? r.profondeursReelles.slice(0, 20).map((v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= 20 ? Math.round(v * 1000) / 1000 : null))
-        : undefined,
-      qualite: pick(r.qualite, ['bonne', 'floue', 'sombre', 'reflets'] as const),
-      orientation: pick(r.orientation, ['ok', 'miroir', 'retournee', 'pointe-haute', 'pointe-basse'] as const),
-      orientationEcart: pick(r.orientationEcart, ECARTS),
-      miroirApplique: r.miroirApplique === true,
-      retourneeApplique: r.retourneeApplique === true,
-      axe: pick(r.axe, ['ok', 'trop-haut', 'trop-bas'] as const),
-      echelle: pick(r.echelle, ['ok', 'trop-grande', 'trop-petite'] as const),
-      priorites: Array.isArray(r.priorites) ? r.priorites.filter((x): x is string => typeof x === 'string').map((x) => x.slice(0, 40)).slice(0, 10) : [],
-      commentaire: typeof r.commentaire === 'string' ? r.commentaire.slice(0, 1000) : undefined,
-    };
-    return learning.form(imageId, form);
+  /**
+   * Placements faits à la main par l'utilisateur (orientation, axes, butée, pointe, barres, repères, échelle, nombre de
+   * creux, double profil, avis, validation, valeurs réelles) : body { elements: [{ element, idx?, donnees }] }, 256 Ko
+   * au plus ; remplacent les éléments de même nom pour ce scan (table placements_manuels).
+   */
+  @Put(':imageId/placements-manuels')
+  async placementsManuels(@Param('imageId', ParseUUIDPipe) imageId: string, @Body() b: { elements?: unknown }) {
+    const list = Array.isArray(b?.elements) ? b.elements : null;
+    if (!list || list.length > 200) throw new BadRequestException('elements (liste de 200 au plus) attendu.');
+    const elements: PlacementManuel[] = list.map((e) => {
+      const o = (e ?? {}) as Record<string, unknown>;
+      const element = typeof o.element === 'string' ? o.element.trim().slice(0, 40) : '';
+      if (!element) throw new BadRequestException('element (nom) attendu pour chaque placement.');
+      const idx = typeof o.idx === 'number' && Number.isInteger(o.idx) && o.idx >= 0 && o.idx < 1000 ? o.idx : 0;
+      return { element, idx, donnees: o.donnees ?? null };
+    });
+    if (JSON.stringify(elements).length > 256 * 1024) throw new BadRequestException('Placements trop volumineux (256 Ko au plus).');
+    return learning.enregistrerPlacementsManuels(imageId, elements);
   }
 
   /** Saisie ou modification de l'utilisateur pour un scan : body { type, details } (64 Ko au plus), journal en base. */
