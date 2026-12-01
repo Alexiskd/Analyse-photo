@@ -1,0 +1,15 @@
+{
+  "description": "Banc de photos réelles : pour chaque photo, sens attendu des dents dans l'image (haut / bas / gauche / droite). Ajouter une photo = ajouter le fichier et sa ligne ici.",
+  "photos": [
+    {
+      "fichier": "te5-ia-metal-clair.jpg",
+      "dents": "haut",
+      "note": "Image générée (Gemini) : métal très clair sur fond clair, contours ouverts, ombre sous le dos"
+    },
+    {
+      "fichier": "te5-photo.png",
+      "dents": "haut",
+      "note": "Vraie photo, même clé TE5"
+    }
+  ]
+}
