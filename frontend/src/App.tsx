@@ -19,6 +19,7 @@ import TaskAltIcon from '@mui/icons-material/TaskAlt';
 import LockIcon from '@mui/icons-material/Lock';
 import SettingsIcon from '@mui/icons-material/Settings';
 import { ParametresAffichage } from './components/ParametresAffichage';
+import { creuxParMinimums } from './lib/creux-minimums';
 import { AFFICHAGE_DEFAUT, type Affichage } from './types';
 import * as api from './lib/api';
 import { alignFrameToDisplay, alongY, teethAndFlatGuides, buteeHeightPx, buteeMarker, dist, entreButeePointe, fitPlaced, originAt, parallelToY, placeOf, toHeadBottom, yDir } from './lib/geometry';
@@ -178,6 +179,8 @@ export default function App() {
   /** Nombre de creux saisi dans « Échelle » (par photo). */
   const [nbCreuxSaisi, setNbCreuxSaisi] = useState<{ imageId: string; n: number } | null>(null);
   const nbCreuxRef = useRef<number | null>(null);
+  /** Nombre de creux venant d'être saisi : les repères automatiques sont choisis à nouveau, même après une retouche. */
+  const selectionDemandee = useRef(false);
   nbCreuxRef.current = image && nbCreuxSaisi?.imageId === image.id ? nbCreuxSaisi.n : null;
   const echelleFixee = (id?: string | null) => !!id && echelleFixe.current?.imageId === id;
   // Perceptrons par photo : corrections d'orientation appliquées et facteur d'échelle (log), pour l'affinage.
@@ -380,8 +383,21 @@ export default function App() {
     const key = (p: Point) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`;
     const prevTops = autoTops.current;
     const isAuto = (a: Annotation) => prevTops.has(key(a[0])) || prevTops.has(key(a[1]));
-    const next: Annotation[] =
-      autoCreux && dense
+    const nbVoulu = nbCreuxRef.current;
+    const demande = selectionDemandee.current;
+    selectionDemandee.current = false;
+    // Nombre de creux saisi (un seul profil) : minimums locaux de la fonction profil, N meilleurs choisis
+    // (proéminence, régularité du pas, bords), les repères de l'utilisateur comptant d'office.
+    const f0 = axes?.frame;
+    const xDe = (a: Annotation) => {
+      if (!f0) return (a[0][0] + a[1][0]) / 2;
+      const lu = Math.hypot(f0.u[0], f0.u[1]) || 1;
+      return (((a[0][0] + a[1][0]) / 2 - f0.origin[0]) * f0.u[0] + ((a[0][1] + a[1][1]) / 2 - f0.origin[1]) * f0.u[1]) / lu;
+    };
+    const parMinimums = autoCreux && dense && nbVoulu !== null && !double;
+    const next: Annotation[] = parMinimums
+      ? creuxParMinimums(dense.lines, nbVoulu, annotationsRef.current.filter((a) => manuels.current.has(a)).map(xDe)).map((m) => [m.pied, m.fond] as Annotation)
+      : autoCreux && dense
         ? dense.creux.map((c) => {
             // Lot 11 : pied sur la droite du dos de la lame, à l'aplomb du fond exact (sinon pied du repère le plus proche).
             if (c.pied) return [c.pied, c.bottom] as Annotation;
@@ -393,11 +409,11 @@ export default function App() {
     if (!prevTops.size && !next.length) return;
     // Placement validé : les repères fixés ne sont plus remplacés.
     if (fixeRef.current) return;
-    // Repère de creux déjà touché par l'utilisateur sur cette photo : aucun ajout, aucune position modifiée.
-    if (image && reperesTouches.current === image.id) return;
-    // Nombre de creux saisi déjà atteint par la modélisation : rien n'est ajouté au recalcul du profil.
-    const nbVoulu = nbCreuxRef.current;
-    if (nbVoulu !== null && annotationsRef.current.length === nbVoulu) return;
+    // Repère de creux déjà touché par l'utilisateur sur cette photo : aucun ajout, aucune position modifiée
+    // (sauf choix demandé en saisissant le nombre de creux : seuls les repères automatiques sont alors refaits).
+    if (image && reperesTouches.current === image.id && !demande) return;
+    // Nombre de creux saisi déjà atteint au recalcul du profil : rien n'est changé.
+    if (!demande && nbVoulu !== null && annotationsRef.current.length === nbVoulu) return;
     // Anciens repères automatiques remplacés (en tête), repères manuels gardés tels quels ; un repère automatique
     // tombant sur un repère de l'utilisateur n'est pas ajouté.
     setAnnotations((prev) => {
@@ -413,8 +429,9 @@ export default function App() {
       return ordonnerReperes([...nouveaux, ...gardes], f);
     });
     setMarkerMm([]);
-    if (next.length) setInfo(`${next.length} repère${next.length > 1 ? 's' : ''} de creux tracé${next.length > 1 ? 's' : ''} automatiquement (un par creux, du bas de la clé au fond du creux).`);
-  }, [dense, autoCreux]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (parMinimums) setInfo(`${nbVoulu} creux saisis : ${next.length} repère${next.length > 1 ? 's' : ''} placé${next.length > 1 ? 's' : ''} sur les meilleurs minimums locaux du profil (proéminence, régularité du pas), repères de l'utilisateur gardés.`);
+    else if (next.length) setInfo(`${next.length} repère${next.length > 1 ? 's' : ''} de creux tracé${next.length > 1 ? 's' : ''} automatiquement (un par creux, du bas de la clé au fond du creux).`);
+  }, [dense, autoCreux, nbCreuxSaisi]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Repère « 0 · Butée » : sur l'origine de l'échelle (X = 0, cran de butée), de l'axe X au haut de la clé mesuré par le
   // profil dense au cran ; il est donc aligné avec l'axe Y de l'échelle et avec le premier repère du profil.
@@ -1626,12 +1643,8 @@ export default function App() {
       onNbCreux={
         image
           ? (n: number) => {
+              selectionDemandee.current = true;
               setNbCreuxSaisi({ imageId: image.id, n });
-              setInfo(
-                n === annotations.length
-                  ? `${n} creux saisis = ${n} repères sur la modélisation : aucun repère ne sera ajouté au recalcul du profil.`
-                  : `${n} creux saisis, ${annotations.length} repères sur la modélisation : ajoutez ou retirez des repères à la main.`,
-              );
             }
           : undefined
       }
