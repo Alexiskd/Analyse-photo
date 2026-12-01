@@ -549,7 +549,7 @@ export default function App() {
   /**
    * Profondeur de chaque repère de creux en mm : hauteur du côté plat de la clé jusqu'au point le plus bas du creux
    * (le long de Y), et non plus depuis la dent la plus haute. Conversion px → mm enregistrée selon l'échelle
-   * donnée par l'utilisateur, résultat arrondi au dixième de mm. null sans échelle en mm.
+   * donnée par l'utilisateur, résultat arrondi au millième de mm. null sans échelle en mm.
    */
   const depthsOf = (real: boolean) => {
     if (!axes || axes.unit === 'px' || !dense?.lines.length) return null;
@@ -571,11 +571,11 @@ export default function App() {
     const collee = editedGuides && editedGuides.length >= 2;
     return gluedAnnotations.map((a) => {
       const s = fromServer.get(key(a[1])) ?? fromServer.get(key(a[0]));
-      if (s !== undefined) return Math.round(s * 10) / 10;
+      if (s !== undefined) return Math.round(s * 1000) / 1000;
       // Pied collé sur la barre du bord opposé : la profondeur est la longueur du repère (le long de Y).
-      if (collee) return Math.round(Math.abs((a[1][0] - a[0][0]) * n[0] + (a[1][1] - a[0][1]) * n[1]) * mmPerPxY * 10) / 10;
+      if (collee) return Math.round(Math.abs((a[1][0] - a[0][0]) * n[0] + (a[1][1] - a[0][1]) * n[1]) * mmPerPxY * 1000) / 1000;
       const h = depthMm(a, axes);
-      return h === null ? null : Math.round(Math.max(0, h - flatMm) * 10) / 10;
+      return h === null ? null : Math.round(Math.max(0, h - flatMm) * 1000) / 1000;
     });
   };
   const markerDepths = useMemo(() => depthsOf(true), [axes, dense, gluedAnnotations, editedGuides, flatEdited]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -743,7 +743,7 @@ export default function App() {
     const collee = editedGuides && editedGuides.length >= 2;
     return gluedAnnotations.map((a) => {
       const px = fromServer.get(key(a[1])) ?? fromServer.get(key(a[0])) ?? (collee ? Math.abs(y(a[1]) - y(a[0])) : Math.max(0, Math.max(y(a[0]), y(a[1])) - flatPx));
-      return Math.round(px * estimation.mmPerPx * 10) / 10;
+      return Math.round(px * estimation.mmPerPx * 1000) / 1000;
     });
   }, [axes, dense, gluedAnnotations, estimation, editedGuides, flatEdited]);
   // Profondeur de chaque repère de creux en mm (mêmes valeurs que sur la photo et dans le tableau), dès l'échelle posée.
