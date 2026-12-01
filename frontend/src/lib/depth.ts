@@ -10,7 +10,7 @@ export function depthMm([a, b]: Annotation, axes: Axes | null | undefined): numb
   const { origin, n } = axes.frame;
   const ln = Math.hypot(n[0], n[1]) || 1;
   const y = (p: Point) => ((p[0] - origin[0]) * n[0] + (p[1] - origin[1]) * n[1]) / ln;
-  // Échelle Y : hauteur réelle de la butée saisie, sinon l'échelle des axes.
+  // Échelle Y : hauteur de la lame (côté bas lame → côté haut lame), sinon l'échelle des axes.
   return Math.max(y(a), y(b)) * (axes.mmPerPxY ?? axes.mmPerPx);
 }
 

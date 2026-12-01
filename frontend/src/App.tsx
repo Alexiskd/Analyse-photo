@@ -123,8 +123,6 @@ export default function App() {
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   /** Écart réel saisi par l'utilisateur entre chaque repère et le précédent (le premier : la butée), en mm ; null = non saisi. */
   const [, setMarkerMm] = useState<Array<number | null>>([]);
-  /** Hauteur réelle de la butée saisie (masquée, chiffrée × facteur Y) : fixe l'échelle de l'axe Y. */
-  const [buteeReal] = useState<number | null>(null);
   const [mode, setMode] = useState<Mode>('pan');
   const [annotationStart, setAnnotationStart] = useState<Point | null>(null);
   const [brightness, setBrightness] = useState(0);
@@ -1297,11 +1295,11 @@ export default function App() {
   /** Hauteur (px) du repère Butée : modifiée par l'utilisateur, sinon hauteur de la clé au cran de butée. */
   const buteeHeight = (a: Axes) => a.buteeHeightPx ?? buteeHeightPx(a.frame, a.mmPerPx);
 
-  /** Allonge (+1) ou raccourcit (−1) le repère Butée de 2 % ; l'échelle Y suit si la hauteur réelle est saisie. */
+  /** Allonge (+1) ou raccourcit (−1) le repère Butée de 2 % ; l'échelle Y n'en dépend plus (hauteur de la lame). */
   const adjustButee = (dir: 1 | -1) => {
     if (!axes || axes.unit === 'px') return;
     const h = Math.max(2, buteeHeight(axes) * (1 + 0.02 * dir));
-    setAxes({ ...axes, buteeHeightPx: h, mmPerPxY: buteeReal === null ? axes.mmPerPxY : buteeReal / factor.y / h });
+    setAxes({ ...axes, buteeHeightPx: h });
   };
 
 
