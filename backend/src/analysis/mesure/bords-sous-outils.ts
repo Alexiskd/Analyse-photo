@@ -37,6 +37,8 @@ export interface NiveauxBords {
   bas: number;
   /** maximum / minimum : point extrême gardé ; robuste : point extrême isolé, mesure robuste retenue. */
   source: { haut: 'maximum' | 'robuste'; bas: 'minimum' | 'robuste' };
+  /** Ligne du bas lue au sous-pixel (droite robuste des pieds du dos) : niveau, résidu moyen (px), pieds gardés. */
+  sousPixel: { bas: number; residuPx: number; pieds: number } | null;
   /** Confiance 0 → 1 (bords sans point isolé, parallèles). */
   confiance: number;
   /** Les dix sous-outils, entre 0 et 1 : accord de chaque mesure avec la ligne retenue, et les notes 5, 9 et 10. */
@@ -113,7 +115,16 @@ export function niveauxBords(hauteurs: number[], bases: number[], o: { bladeH: n
   const isoleBas = c01(1 - (B.filter((x) => x <= min + marge).length - 1) / appui) * c01((rb - min) / (0.04 * o.bladeH));
   // Un profil : le côté bas est le dos, bord droit — sa droite (ou la médiane des pieds) l'emporte sur le minimum dès
   // que celui-ci s'en écarte de plus de 3 % de la hauteur de lame (ombre, flou d'un agrandissement, bavure).
-  const bas = !o.double && dos - min > marge ? rb : isoleBas >= 0.5 ? rb : min;
+  const basPixel = !o.double && dos - min > marge ? rb : isoleBas >= 0.5 ? rb : min;
+  // Lecture au sous-pixel (un profil) : le dos est une droite. Ses pieds, mesurés repère par repère sur la photo en
+  // pleine résolution, sont ajustés par une droite robuste (points d'ombre ou de bavure écartés) ; la ligne du bas passe
+  // à la hauteur moyenne de cette droite sur la lame. Une centaine de pieds moyennés donnent le bord à quelques
+  // centièmes de pixel près, là où le minimum ou la médiane gardent le pas de lecture d'un seul pied. Gardée seulement
+  // si la droite est nette (résidu < 0,6 px, au moins 60 % des pieds) et à moins de 3 % de hauteur de lame du niveau choisi.
+  const dosLigne = !o.double ? droiteRobuste(B.map((_, i) => i), B, 0.75) : null;
+  const dosMoyen = dosLigne ? dosLigne.a + (dosLigne.b * (B.length - 1)) / 2 : NaN;
+  const sousPixel = !!dosLigne && dosLigne.residu < 0.6 && dosLigne.gardes >= 0.6 * B.length && Math.abs(dosMoyen - basPixel) <= marge;
+  const bas = sousPixel ? dosMoyen : basPixel;
 
   // Parallélisme : pente de la droite des points hauts contre celle du bas (1° d'écart → note 0,37).
   const xs = H.map((_, i) => i);
@@ -127,7 +138,8 @@ export function niveauxBords(hauteurs: number[], bases: number[], o: { bladeH: n
   return {
     haut: r2(haut),
     bas: r2(bas),
-    source: { haut: isoleHaut >= 0.5 ? 'robuste' : 'maximum', bas: bas === min ? 'minimum' : 'robuste' },
+    source: { haut: isoleHaut >= 0.5 ? 'robuste' : 'maximum', bas: basPixel === min ? 'minimum' : 'robuste' },
+    sousPixel: sousPixel ? { bas: r3(dosMoyen), residuPx: r3(dosLigne!.residu), pieds: dosLigne!.gardes } : null,
     confiance: r3((1 - 0.4 * isoleHaut - 0.4 * isoleBas) * (0.8 + 0.2 * parallele)),
     sousOutils: [accord(max, haut), accord(p98, haut), accord(pl, haut), accord(sl, haut), isoleHaut, accord(min, bas), accord(p2, bas), accord(dos, bas), isoleBas, parallele].map(r3),
     mesures: { haut: [max, p98, pl, sl].map((v) => (v === null ? null : r2(v))), bas: [min, p2, dos].map((v) => r2(v)) },

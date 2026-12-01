@@ -462,19 +462,38 @@ function sample(g: Gray, x: number, y: number): number {
 /**
  * Affine un bord en pleine résolution : maximum du gradient le long de (nx, ny), orienté vers
  * l'extérieur. La recherche va plus loin vers l'intérieur (ombre ou halo pris dans le masque).
+ * Sous-pixel : le sommet du gradient est interpolé par une parabole sur ses deux voisins (pas de 0,25 px), le bord
+ * n'est plus arrondi au quart de pixel.
  */
 export function refineEdge(gray: Gray, p: Point, nx: number, ny: number, outward: number, inward: number): Point {
+  const grad = (t: number) => {
+    const x = p[0] + t * nx;
+    const y = p[1] + t * ny;
+    if (x < 1 || y < 1 || x >= gray.width - 2 || y >= gray.height - 2) return NaN;
+    return Math.abs(sample(gray, x + 0.5 * nx, y + 0.5 * ny) - sample(gray, x - 0.5 * nx, y - 0.5 * ny));
+  };
   let best = 0;
   let bestT = 0;
   for (let t = -inward; t <= outward; t += 0.25) {
-    const x = p[0] + t * nx;
-    const y = p[1] + t * ny;
-    if (x < 1 || y < 1 || x >= gray.width - 2 || y >= gray.height - 2) continue;
-    const gr = Math.abs(sample(gray, x + 0.5 * nx, y + 0.5 * ny) - sample(gray, x - 0.5 * nx, y - 0.5 * ny));
+    const gr = grad(t);
     if (gr > best) {
       best = gr;
       bestT = t;
     }
+  }
+  if (best > 0) {
+    // Centre de masse du gradient au-dessus de la moitié du sommet, de part et d'autre (± 1,5 px, sans franchir un
+    // creux du gradient) : exact sur un bord flou (rampe où le gradient forme un palier) comme sur un bord net.
+    let sw = best - 0.5 * best, st = bestT * sw;
+    for (const dir of [-1, 1]) {
+      let prev = best;
+      for (let k = 1; k <= 6; k++) {
+        const t = bestT + dir * 0.25 * k, g = grad(t);
+        if (!Number.isFinite(g) || g <= 0.5 * best || g > prev + 1e-9) break;
+        (sw += g - 0.5 * best), (st += t * (g - 0.5 * best)), (prev = g);
+      }
+    }
+    bestT = st / sw;
   }
   return [p[0] + bestT * nx, p[1] + bestT * ny];
 }
