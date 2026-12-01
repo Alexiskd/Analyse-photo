@@ -83,6 +83,13 @@ const unit = (a: Point): Point => {
   return [a[0] / l, a[1] / l];
 };
 /** Distance d'un point à un segment (px écran). */
+/** Distance d'un point à la droite (a, b) prolongée. */
+function distLine(q: Point, a: Point, b: Point): number {
+  const dx = b[0] - a[0], dy = b[1] - a[1];
+  const l = Math.hypot(dx, dy);
+  return l < 1e-9 ? Math.hypot(q[0] - a[0], q[1] - a[1]) : Math.abs((q[0] - a[0]) * dy - (q[1] - a[1]) * dx) / l;
+}
+
 function distSeg(q: Point, a: Point, b: Point): number {
   const ab = sub(b, a);
   const l2 = dot(ab, ab);
@@ -474,9 +481,21 @@ export function Viewer(p: Props) {
     const onSeg = (a: Point, b: Point) => distSeg(q, a, b) <= tol;
     const { axes, butee, guides, annotations } = toolsShown();
     const g = axes ? axesGeom(view, axes, guides) : null;
+    /**
+     * Pied du repère i (extrémité posée sur l'axe du bas de la lame, ou sur la barre du bord opposé en double profil) :
+     * jamais déplacé par l'utilisateur, seul le fond du creux s'étend.
+     */
+    const piedOf = (i: number): 0 | 1 | -1 => {
+      const haut = latest.current.annotationColors?.[i] === '#b388ff';
+      const bar = guides?.find((gd) => gd.label.startsWith(haut ? 'Côté haut lame' : 'Côté bas lame'))?.seg;
+      if (!bar) return -1;
+      const d = (q: Point) => distLine(q, bar[0], bar[1]);
+      const a = annotations[i];
+      return d(a[0]) <= d(a[1]) ? 0 : 1;
+    };
     // Extrémités (étendre).
     for (let i = annotations.length - 1; i >= 0; i--)
-      for (const k of [1, 0] as const) if (near(S(annotations[i][k]))) return { t: 'ann-end', i, k };
+      for (const k of [1, 0] as const) if (near(S(annotations[i][k])) && k !== piedOf(i)) return { t: 'ann-end', i, k };
     if (butee && near(S(butee[1]))) return { t: 'butee-top' };
     if (g && near(g.P(0, 0))) return { t: 'axes-move' };
     if (g && near(g.P(g.x1, 0))) return { t: 'axes-tip' };
