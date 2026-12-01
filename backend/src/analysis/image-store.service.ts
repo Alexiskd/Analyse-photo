@@ -7,7 +7,7 @@ import { alignKey } from './mesure/align';
 import { encryptJwt } from '../security/jwe';
 import { randomQuadratic } from '../security/quadratic';
 import { ScaleEnds, scaleFromEnds } from './mesure/scale-ends';
-import { ReperageGeo, geoFeatures, poidsGeo, profilCle, reperageGeometrique } from './mesure/geometrie-cle';
+import { ReperageGeo, coteDents, geoFeatures, poidsGeo, profilCle, reperageGeometrique, rugositeBords } from './mesure/geometrie-cle';
 import { KeyEnds, autoKeyEnds } from './mesure/key-ends';
 import { DenseProfile, DenseRequest, denseProfile } from './mesure/dense-profile';
 import { Palette, colorPalette } from './mesure/palette';
@@ -529,7 +529,12 @@ export class ImageStoreService {
     if (tipSign < 0) u = [-u[0], -u[1]];
     const p = (outil: string, nom: string) => (cle && perceptrons.updates(outil, nom) ? perceptrons.predict(outil, nom, cle) : null);
     const pm = p('orientation', 'miroir'), pr = p('orientation', 'retournee'), pc = p('alignement', 'correction');
-    const miroir = (pm ?? 0) > 0.5, retournee = (pr ?? 0) > 0.5;
+    // Côté des dents par la géométrie (rugosité des deux bords de la lame) : décide quand il est net, y compris sur une
+    // photo agrandie (upscale) ; le perceptron « orientation/retournee » ne tranche que si les deux bords se ressemblent.
+    const pcl = profilCle(seg, { ...f, u, n });
+    const cote = pcl ? coteDents(rugositeBords(pcl, 0.45 * pcl.nb, 0.9 * pcl.nb)) : 0;
+    if (cote < 0) n = [-n[0], -n[1]];
+    const miroir = (pm ?? 0) > 0.5, retournee = cote === 0 && (pr ?? 0) > 0.5;
     if (miroir) u = [-u[0], -u[1]];
     if (retournee) n = [-n[0], -n[1]];
     const base = displayPlacement(u, n);
