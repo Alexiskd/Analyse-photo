@@ -5,7 +5,7 @@ import RefreshIcon from '@mui/icons-material/Refresh';
 import * as api from '../lib/api';
 import { download } from '../lib/files';
 
-const mm = (v: number | null | undefined) => (typeof v === 'number' ? v.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '—');
+const mm = (v: number | null | undefined) => (typeof v === 'number' ? v.toLocaleString('fr-FR', { minimumFractionDigits: 3, maximumFractionDigits: 3 }) : '—');
 const date = (iso: string) => {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -32,7 +32,7 @@ function toCsv(all: api.ScanDepths[]): string {
   const rows = all.map((r) => ({ ...r, ...effectif(r), corrections: r.corrige?.corrections.join(' | ') ?? '' }));
   const max = rows.reduce((m, r) => Math.max(m, r.profondeursMm.length), 0);
   const cell = (v: string | null) => (v === null ? '' : /[;"\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
-  const num = (v: number | null | undefined) => (typeof v === 'number' ? v.toFixed(2).replace('.', ',') : '');
+  const num = (v: number | null | undefined) => (typeof v === 'number' ? v.toFixed(3).replace('.', ',') : '');
   const head = ['date', 'fabricant', 'reference', 'fichier', 'type', 'corrections du formulaire', ...Array.from({ length: max }, (_, i) => `creux ${i + 1} (mm)`)].join(';');
   const lines = rows.map((r) => [r.createdAt, cell(r.fabRef?.fabricant || null), cell(r.fabRef?.reference ?? r.reference), cell(r.fichier), cell(r.cleType), cell(r.corrections), ...Array.from({ length: max }, (_, i) => num(r.profondeursMm[i]))].join(';'));
   return '﻿' + [head, ...lines].join('\r\n');
@@ -63,6 +63,21 @@ export function DepthsDialog({ onClose }: { onClose: () => void }) {
       .catch((e: Error) => setRetrain((p) => ({ ...p, busy: false, error: e.message })));
   };
   const [details, setDetails] = useState<Record<string, api.ScanDetail | string>>({});
+  /** Scan en cours de modification, et message d'erreur d'une suppression ou d'une modification. */
+  const [edition, setEdition] = useState<string | null>(null);
+  const [actionErr, setActionErr] = useState<string | null>(null);
+  const supprimer = (r: api.ScanDepths) => {
+    if (!window.confirm('Supprimer ce scan et toutes ses données en base (photo, placement, questionnaires, échelle, référence) ? Cette action est définitive.')) return;
+    setActionErr(null);
+    api
+      .supprimerScan(r.id)
+      .then(() => {
+        setRows((p) => (p ? p.filter((x) => x.id !== r.id) : p));
+        if (open === r.id) setOpen(null);
+        api.baseCounts().then(setCounts).catch(() => null);
+      })
+      .catch((e: Error) => setActionErr(`Suppression impossible : ${e.message}`));
+  };
   /** Détail complet d'un scan (photo, placement, questionnaires), chargé à la première ouverture. */
   const toggle = (id: string) => {
     setOpen(open === id ? null : id);
@@ -255,6 +270,7 @@ export function DepthsDialog({ onClose }: { onClose: () => void }) {
             </Button>
           </div>
         )}
+        {actionErr && <p className="mb-2 rounded-xl bg-red-50 p-2 text-xs text-red-800">{actionErr}</p>}
         {rows && !rows.length && <p className="p-4 text-center text-sm text-slate-500">Aucun scan enregistré en base pour l’instant.</p>}
         {rows && rows.length > 0 && (
           <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
@@ -286,6 +302,12 @@ export function DepthsDialog({ onClose }: { onClose: () => void }) {
                     <button onClick={() => toggle(r.id)} className="shrink-0 rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-200">
                       {open === r.id ? 'Masquer' : 'Détail'}
                     </button>
+                    <button onClick={() => setEdition(edition === r.id ? null : r.id)} className="shrink-0 rounded-full bg-sky-50 px-2.5 py-1 text-[11px] font-semibold text-sky-800 hover:bg-sky-100">
+                      {edition === r.id ? 'Annuler' : 'Modifier'}
+                    </button>
+                    <button onClick={() => supprimer(r)} className="shrink-0 rounded-full bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100">
+                      Supprimer
+                    </button>
                   </div>
                   {e.profondeursMm.length > 0 && (
                     <div className="mt-1.5 flex flex-wrap gap-1 pl-[106px]">
@@ -297,6 +319,16 @@ export function DepthsDialog({ onClose }: { onClose: () => void }) {
                       <span className="self-center text-[11px] text-slate-400">mm</span>
                     </div>
                   )}
+                  {edition === r.id && (
+                    <ScanEditor
+                      scan={r}
+                      onDone={() => {
+                        setEdition(null);
+                        load();
+                      }}
+                      onError={setActionErr}
+                    />
+                  )}
                   {open === r.id && <ScanDetailView id={r.id} detail={details[r.id]} />}
                 </li>
               );
@@ -305,6 +337,93 @@ export function DepthsDialog({ onClose }: { onClose: () => void }) {
         )}
       </DialogContent>
     </Dialog>
+  );
+}
+
+/**
+ * Modification d'un scan : type, nombre de creux, profils, profondeur de chaque creux (mm, au millième), fabricant et
+ * référence. Enregistré comme un questionnaire (données corrigées du scan, l'apprentissage en tient compte).
+ */
+function ScanEditor({ scan, onDone, onError }: { scan: api.ScanDepths; onDone: () => void; onError: (m: string | null) => void }) {
+  const e = effectif(scan);
+  const [type, setType] = useState<'taillee' | 'ebauche' | ''>(e.cleType === 'taillee' || e.cleType === 'ebauche' ? e.cleType : '');
+  const [creux, setCreux] = useState(typeof e.creux === 'number' ? String(e.creux) : String(e.profondeursMm.length || ''));
+  const [profils, setProfils] = useState<'1' | '2'>(e.nbProfils === 2 ? '2' : '1');
+  const [prof, setProf] = useState<string[]>(e.profondeursMm.map((v) => (typeof v === 'number' ? v.toFixed(3).replace('.', ',') : '')));
+  const [fab, setFab] = useState(scan.fabRef?.fabricant ?? '');
+  const [ref, setRef] = useState(scan.fabRef?.reference ?? scan.reference ?? '');
+  const [busy, setBusy] = useState(false);
+  const n = Math.max(0, Math.min(20, Math.round(Number(creux) || 0)));
+  const valeurs = Array.from({ length: n }, (_, i) => prof[i] ?? '');
+  const num = (t: string) => {
+    const v = Number(t.trim().replace(',', '.'));
+    return t.trim() && Number.isFinite(v) && v > 0 && v <= 20 ? Math.round(v * 1000) / 1000 : null;
+  };
+  const enregistrer = async () => {
+    setBusy(true);
+    onError(null);
+    try {
+      await api.modifierScan(scan.id, {
+        ...(type ? { cleTypeReel: type } : {}),
+        ...(creux !== '' ? { creuxReel: n } : {}),
+        doubleProfil: profils === '2' ? 'oui' : 'non',
+        profondeursReelles: valeurs.map(num),
+      });
+      if (ref.trim()) await api.associerFabRef(scan.id, fab.trim(), ref.trim());
+      onDone();
+    } catch (err) {
+      onError(`Modification impossible : ${(err as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const champ = 'rounded-md border border-slate-300 bg-white px-1.5 py-1 text-[12px]';
+  return (
+    <div className="mt-2 space-y-2 rounded-xl bg-sky-50/60 p-2 text-[12px] ring-1 ring-sky-200">
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="flex items-center gap-1">
+          Type
+          <select className={champ} value={type} onChange={(ev) => setType(ev.target.value as 'taillee' | 'ebauche' | '')}>
+            <option value="">—</option>
+            <option value="taillee">Taillée</option>
+            <option value="ebauche">Ébauche</option>
+          </select>
+        </label>
+        <label className="flex items-center gap-1">
+          Creux
+          <input className={`${champ} w-14`} type="number" min={0} max={20} value={creux} onChange={(ev) => setCreux(ev.target.value)} />
+        </label>
+        <label className="flex items-center gap-1">
+          Profils
+          <select className={champ} value={profils} onChange={(ev) => setProfils(ev.target.value as '1' | '2')}>
+            <option value="1">1</option>
+            <option value="2">2 (double)</option>
+          </select>
+        </label>
+        <input className={`${champ} w-28`} placeholder="Fabricant" value={fab} onChange={(ev) => setFab(ev.target.value)} />
+        <input className={`${champ} w-28`} placeholder="Référence" value={ref} onChange={(ev) => setRef(ev.target.value)} />
+      </div>
+      {n > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {valeurs.map((v, i) => (
+            <label key={i} className="flex items-center gap-1">
+              {i + 1}
+              <input
+                className={`${champ} w-20 tabular-nums`}
+                inputMode="decimal"
+                value={v}
+                placeholder="mm"
+                onChange={(ev) => setProf((p) => Object.assign([...p], { [i]: ev.target.value }))}
+              />
+            </label>
+          ))}
+          <span className="text-[11px] text-slate-500">mm (au millième)</span>
+        </div>
+      )}
+      <Button size="small" variant="contained" disabled={busy} onClick={() => void enregistrer()} sx={{ textTransform: 'none', borderRadius: 5 }}>
+        Enregistrer
+      </Button>
+    </div>
   );
 }
 

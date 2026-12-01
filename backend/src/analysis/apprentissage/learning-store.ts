@@ -818,6 +818,42 @@ class LearningStore {
     return { effets, corrige, ...this.info() };
   }
 
+  /**
+   * Supprime un scan et tout ce qui le concerne dans cleservia : photo (image, rendu, données corrigées), placement,
+   * questionnaires, échelle saisie, échantillons de référence ; le compteur de sa référence fabricant est décrémenté.
+   * L'historique des pondérations (table immuable) est gardé. Rend le nombre de lignes effacées par table.
+   */
+  async supprimerScan(id: string): Promise<Record<string, number>> {
+    await this.load();
+    const out: Record<string, number> = {};
+    if (this.pg) {
+      // Une seule requête (toutes les suppressions réussissent ou aucune) : la base est un pool de connexions.
+      const { rows } = await this.pg.query(
+        `WITH fr AS (UPDATE fabricant_references SET scans = GREATEST(0, scans - 1), updated_at = now()
+                      WHERE cle = (SELECT fab_ref FROM photos WHERE id = $1) RETURNING 1),
+              q AS (DELETE FROM scan_feedback WHERE photo_id = $1 RETURNING 1),
+              pl AS (DELETE FROM placements WHERE photo_id = $1 RETURNING 1),
+              e AS (DELETE FROM echelles_saisies WHERE photo_id = $1 RETURNING 1),
+              rp AS (DELETE FROM reference_profils WHERE photo_id = $1 RETURNING 1),
+              ph AS (DELETE FROM photos WHERE id = $1 RETURNING 1)
+         SELECT (SELECT count(*) FROM ph)::int AS photos, (SELECT count(*) FROM pl)::int AS placements,
+                (SELECT count(*) FROM q)::int AS scan_feedback, (SELECT count(*) FROM e)::int AS echelles_saisies,
+                (SELECT count(*) FROM rp)::int AS reference_profils, (SELECT count(*) FROM fr)::int AS fabricant_references`,
+        [id],
+      );
+      Object.assign(out, rows[0] ?? {});
+    } else if (this.file) {
+      const n0 = this.file.photos.length, f0 = this.forms.length, p0 = this.placementsFile.length;
+      this.file.photos = this.file.photos.filter((x) => x.id !== id);
+      this.forms = this.forms.filter((f) => f.photoId !== id);
+      this.placementsFile = this.placementsFile.filter((x) => x.photoId !== id);
+      Object.assign(out, { photos: n0 - this.file.photos.length, scan_feedback: f0 - this.forms.length, placements: p0 - this.placementsFile.length });
+      await this.saveFile();
+    }
+    perceptrons.oublier(id);
+    return out;
+  }
+
   /** Réponses déjà reçues pour un scan (fusionnées, la plus récente l'emporte), null s'il n'y en a aucune. */
   private async reponsesDuScan(id: string): Promise<ScanForm | null> {
     try {
