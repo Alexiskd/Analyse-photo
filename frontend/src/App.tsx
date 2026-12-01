@@ -172,6 +172,8 @@ export default function App() {
     echelle: Pick<Axes, 'unit' | 'mmPerPx' | 'mmPerPxY' | 'keyLengthMm' | 'stepMm'>;
     /** Distances tapées par l'utilisateur (mm), affichées telles quelles. */
     saisie: { x?: number; y?: number };
+    /** Écart (px) côté bas lame → côté haut lame au moment de la saisie : fixe, il vaut toujours la distance Y saisie. */
+    ecartPx: number | null;
   } | null>(null);
   /** Photo dont un repère de creux a été placé, déplacé ou retiré par l'utilisateur : plus aucun repère ajouté ni bougé automatiquement. */
   const reperesTouches = useRef<string | null>(null);
@@ -235,8 +237,19 @@ export default function App() {
     // Écart plat → dent recalculé sur les barres affichées.
     const n = yDir(axes.frame);
     const y = (p: Point) => (p[0] - axes.frame.origin[0]) * n[0] + (p[1] - axes.frame.origin[1]) * n[1];
+    // Échelle saisie : côté haut lame fixé à sa distance du côté bas lame, toujours égale à l'échelle Y de
+    // l'utilisateur ; seules les distances des repères sont recalculées par rapport à cet écart.
+    const fx = image && echelleFixee(image.id) ? echelleFixe.current! : null;
+    if (fx?.ecartPx && fx.ecartPx > 0) {
+      const dh = y(out[0].seg[0]) - y(out[1].seg[0]);
+      const sens = dh >= 0 ? 1 : -1;
+      const shift = sens * fx.ecartPx - dh;
+      const mv = (p: Point): Point => [p[0] + shift * n[0], p[1] + shift * n[1]];
+      out[0] = { ...out[0], seg: [mv(out[0].seg[0]), mv(out[0].seg[1])] as Annotation };
+    }
     const gap = Math.abs(y(out[0].seg[0]) - y(out[1].seg[0]));
-    const txt = mmY && mmY > 0 ? `${(Math.round(gap * mmY * 100) / 100).toFixed(2)} mm` : `${Math.round(gap)} px`;
+    const saisiY = fx?.saisie.y;
+    const txt = saisiY != null ? `${saisiY.toFixed(2)} mm` : mmY && mmY > 0 ? `${(Math.round(gap * mmY * 100) / 100).toFixed(2)} mm` : `${Math.round(gap)} px`;
     out[0] = { ...out[0], label: `${out[0].label.split(' · ')[0]} · ${txt}` };
     return out;
   }, [axes, dense, pins, double]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -659,6 +672,7 @@ export default function App() {
       imageId: image.id,
       echelle: { unit: 'mm', mmPerPx, mmPerPxY, keyLengthMm: fixee.keyLengthMm, stepMm: 1 },
       saisie: { ...prev, [axis]: mm },
+      ecartPx: m.largeurPx ?? null,
     };
     setAxes(fixee);
     setRefScale({ imageId: image.id, libelle: 'distances saisies (repères)' });
