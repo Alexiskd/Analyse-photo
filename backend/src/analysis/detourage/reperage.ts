@@ -99,10 +99,106 @@ export function reperageCle(rgb: Uint8Array, width: number, height: number, opts
   let mask: Uint8Array = new Uint8Array(n);
   for (let i = 0; i < n; i++) mask[i] = fond[i] ? 0 : 1;
   mask = morpho(mask, w, h, -3);
-  // 4) Outil ombre / clé : l'ombre portée (éclairage, orientation, prise de vue) collée à la clé est retirée.
+  // 3 bis) Métal clair sur fond clair (contours ouverts : le fond « fuit » dans la clé et la coupe en morceaux) :
+  // second repérage par l'écart de couleur au fond (fond = médiane des bords de la photo, seuil d'Otsu), réuni au
+  // premier, fermé (3 px) et rempli (trous intérieurs : reflets, trou de porte-clés gardé s'il touche le fond).
   const [R, G, B] = workChannels(rgb, width, height, scale);
+  mask = reunirEcartFond(mask, R, G, B, w, h);
+  // 4) Outil ombre / clé : l'ombre portée (éclairage, orientation, prise de vue) collée à la clé est retirée.
+
   const om = separerOmbre(mask, R, G, B, mag, w, h, opts.ombre ?? OMBRE_OPTIONS);
   mask = om.mask;
   const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
   return { mask, width: w, height: h, scale, seuil: high, ombrePx: om.ombrePx, fond: om.fond, ms: Math.round(t1 - t0) };
+}
+
+/** Remplit les trous d'un masque (tout ce qui n'est pas relié au bord de l'image par le fond). */
+function remplir(m: Uint8Array, w: number, h: number): Uint8Array {
+  const out = new Uint8Array(m.length).fill(1);
+  const pile: number[] = [];
+  const g = (i: number) => {
+    if (out[i] && !m[i]) (out[i] = 0), pile.push(i);
+  };
+  for (let x = 0; x < w; x++) g(x), g((h - 1) * w + x);
+  for (let y = 0; y < h; y++) g(y * w), g(y * w + w - 1);
+  while (pile.length) {
+    const i = pile.pop()!;
+    const x = i % w;
+    if (x > 0) g(i - 1);
+    if (x < w - 1) g(i + 1);
+    if (i >= w) g(i - w);
+    if (i < (h - 1) * w) g(i + w);
+  }
+  return out;
+}
+
+/**
+ * Réunion du repérage par contours et d'un repérage par écart de couleur au fond (Otsu), fermée et remplie. Utilisée
+ * seulement si le repérage par contours est morcelé (sa plus grande pièce couvre moins de 85 % de la réunion) :
+ * une clé bien repérée garde exactement son masque.
+ */
+export function reunirEcartFond(mask: Uint8Array, R: Uint8Array, G: Uint8Array, B: Uint8Array, w: number, h: number): Uint8Array {
+  const n = w * h;
+  // Fond modélisé par un plan par canal (éclairage en dégradé) ajusté sur les bords de la photo.
+  const pts: Array<[number, number, number, number, number]> = [];
+  for (let x = 0; x < w; x += 2) for (const y of [0, 1, h - 2, h - 1]) pts.push([x, y, R[y * w + x], G[y * w + x], B[y * w + x]]);
+  for (let y = 0; y < h; y += 2) for (const x of [0, 1, w - 2, w - 1]) pts.push([x, y, R[y * w + x], G[y * w + x], B[y * w + x]]);
+  const plan = (k: number) => {
+    // Moindres carrés v = a + b·x + c·y (équations normales 3 × 3).
+    let n0 = 0, sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0, sv = 0, sxv = 0, syv = 0;
+    for (const p of pts) {
+      const [x, y] = [p[0] / w, p[1] / h], v = p[2 + k];
+      n0++, (sx += x), (sy += y), (sxx += x * x), (syy += y * y), (sxy += x * y), (sv += v), (sxv += x * v), (syv += y * v);
+    }
+    const M = [[n0, sx, sy], [sx, sxx, sxy], [sy, sxy, syy]], V = [sv, sxv, syv];
+    const det = (m: number[][]) => m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+    const D = det(M) || 1;
+    const col = (c: number) => det(M.map((r, i) => r.map((x, j) => (j === c ? V[i] : x)))) / D;
+    const [a, b, c] = [col(0), col(1), col(2)];
+    return (x: number, y: number) => a + (b * x) / w + (c * y) / h;
+  };
+  const pr = plan(0), pg = plan(1), pb = plan(2);
+  // Seulement sur un fond uni ou en dégradé régulier (écart des bords au plan < 12) : pas sur un fond à reflets.
+  const ecarts = pts.map(([x, y, r, g, b]) => Math.hypot(r - pr(x, y), g - pg(x, y), b - pb(x, y))).sort((a, b) => a - b);
+  if (ecarts[Math.floor(ecarts.length * 0.75)] > 12) return mask;
+  const hist = new Array(256).fill(0);
+  const d = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    const x = i % w, y = (i - x) / w;
+    hist[(d[i] = Math.min(255, Math.round(Math.hypot(R[i] - pr(x, y), G[i] - pg(x, y), B[i] - pb(x, y)))))]++;
+  }
+  let somme = 0;
+  for (let t = 0; t < 256; t++) somme += t * hist[t];
+  let sB = 0, wB = 0, meilleur = 0, seuil = 30;
+  for (let t = 0; t < 256; t++) {
+    wB += hist[t];
+    if (!wB) continue;
+    const wF = n - wB;
+    if (!wF) break;
+    sB += t * hist[t];
+    const v = wB * wF * (sB / wB - (somme - sB) / wF) ** 2;
+    if (v > meilleur) (meilleur = v), (seuil = t);
+  }
+  seuil = Math.max(seuil, 25);
+  let u: Uint8Array = new Uint8Array(n);
+  for (let i = 0; i < n; i++) u[i] = mask[i] || d[i] > seuil ? 1 : 0;
+  u = remplir(morpho(morpho(u, w, h, 3), w, h, -3), w, h);
+  // Morcellement du masque par contours : part de la réunion couverte par sa plus grande pièce.
+  const lab = new Int32Array(n);
+  let plusGrande = 0, total = 0;
+  for (let i = 0; i < n; i++) if (u[i]) total++;
+  for (let s0 = 0; s0 < n; s0++) {
+    if (!mask[s0] || lab[s0]) continue;
+    let a = 0;
+    const pile = [s0];
+    lab[s0] = 1;
+    while (pile.length) {
+      const i = pile.pop()!;
+      a++;
+      const x = i % w;
+      for (const j of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w]) if (j >= 0 && j < n && mask[j] && !lab[j]) (lab[j] = 1), pile.push(j);
+    }
+    plusGrande = Math.max(plusGrande, a);
+  }
+  return total > 0 && plusGrande < 0.85 * total ? u : mask;
 }
