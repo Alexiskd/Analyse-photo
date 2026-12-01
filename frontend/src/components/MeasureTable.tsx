@@ -21,6 +21,10 @@ interface Props {
   estimate?: { mmPerPx: number; longueurMm: number; largeurMm: number | null; echantillons: number; incertitudePct: number; source: 'apprise' | 'typique' } | null;
   /** Distances tapées par l'utilisateur (mm) : affichées telles quelles, jamais recalculées. */
   saisie?: { x?: number; y?: number } | null;
+  /** Nombre de creux saisi par l'utilisateur, et nombre de repères sur la modélisation. */
+  nbCreux?: number | null;
+  nbCreuxModele?: number;
+  onNbCreux?: (n: number) => void;
   /** Distances mesurées sur la photo (px) : butée → pointe (X) et côté plat → dent la plus haute (Y). */
   measured?: { longueurPx: number | null; largeurPx: number | null } | null;
   /**
@@ -37,7 +41,7 @@ interface Props {
 const fr = (v: number) => v.toLocaleString('fr-FR', { maximumFractionDigits: 3 });
 
 /** Échelle de la clé : distances réelles X (butée → pointe) et Y (plat → dent la plus haute), en mm. */
-export function MeasureTable({ axes, estimate, measured, saisie, onRealDim, part }: Props) {
+export function MeasureTable({ axes, estimate, measured, saisie, nbCreux, nbCreuxModele, onNbCreux, onRealDim, part }: Props) {
   const showScale = part !== 'reperes';
   const hasScale = !!axes && axes.unit !== 'px';
   const lx = measured?.longueurPx ?? null;
@@ -65,6 +69,30 @@ export function MeasureTable({ axes, estimate, measured, saisie, onRealDim, part
               helper={ly ? `${fr(ly)} px sur la photo${hasScale ? ` · ${fr((axes!.mmPerPxY ?? axes!.mmPerPx) * 1000)} µm/px` : estimate?.largeurMm ? ` · estimé ≈ ${fr(Math.round(estimate.largeurMm * 10) / 10)} mm` : ''}` : 'Côté haut / bas lame non détectés'}
               onCommit={(v) => onRealDim('y', v)}
             />
+            {onNbCreux && (
+              <TextField
+                size="small"
+                type="number"
+                label="Nombre de creux"
+                defaultValue={nbCreux ?? ''}
+                key={nbCreux ?? 'vide'}
+                helperText={
+                  nbCreux == null
+                    ? `${nbCreuxModele ?? 0} repère(s) sur la modélisation`
+                    : nbCreux === nbCreuxModele
+                      ? 'Identique à la modélisation : aucun repère ajouté au recalcul'
+                      : `Modélisation : ${nbCreuxModele ?? 0} repère(s)`
+                }
+                inputProps={{ min: 0, max: 20, step: 1, inputMode: 'numeric' }}
+                onBlur={(e) => {
+                  const v = Math.round(Number(e.target.value));
+                  if (e.target.value !== '' && Number.isFinite(v) && v >= 0 && v <= 20 && v !== nbCreux) onNbCreux(v);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                }}
+              />
+            )}
           </Box>
           <Note tone={estimee ? 'info' : hasScale ? undefined : 'warn'}>
             {estimee

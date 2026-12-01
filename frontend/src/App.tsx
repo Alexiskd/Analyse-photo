@@ -121,6 +121,8 @@ export default function App() {
   const qualite = useRef<QualitePhoto | null>(null);
   const [calib, setCalib] = useState<Calibration>(EMPTY_CALIBRATION);
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
+  const annotationsRef = useRef<Annotation[]>([]);
+  annotationsRef.current = annotations;
   /** Écart réel saisi par l'utilisateur entre chaque repère et le précédent (le premier : la butée), en mm ; null = non saisi. */
   const [, setMarkerMm] = useState<Array<number | null>>([]);
   const [mode, setMode] = useState<Mode>('pan');
@@ -150,6 +152,12 @@ export default function App() {
     /** Distances tapées par l'utilisateur (mm), affichées telles quelles. */
     saisie: { x?: number; y?: number };
   } | null>(null);
+  /** Photo dont un repère de creux a été placé, déplacé ou retiré par l'utilisateur : plus aucun repère ajouté ni bougé automatiquement. */
+  const reperesTouches = useRef<string | null>(null);
+  /** Nombre de creux saisi dans « Échelle » (par photo). */
+  const [nbCreuxSaisi, setNbCreuxSaisi] = useState<{ imageId: string; n: number } | null>(null);
+  const nbCreuxRef = useRef<number | null>(null);
+  nbCreuxRef.current = image && nbCreuxSaisi?.imageId === image.id ? nbCreuxSaisi.n : null;
   const echelleFixee = (id?: string | null) => !!id && echelleFixe.current?.imageId === id;
   // Perceptrons par photo : corrections d'orientation appliquées et facteur d'échelle (log), pour l'affinage.
   const hints = useRef(new Map<string, { miroir: boolean; retournee: boolean; echelle: number }>());
@@ -353,6 +361,11 @@ export default function App() {
     if (!prevTops.size && !next.length) return;
     // Placement validé : les repères fixés ne sont plus remplacés.
     if (fixeRef.current) return;
+    // Repère de creux déjà touché par l'utilisateur sur cette photo : aucun ajout, aucune position modifiée.
+    if (image && reperesTouches.current === image.id) return;
+    // Nombre de creux saisi déjà atteint par la modélisation : rien n'est ajouté au recalcul du profil.
+    const nbVoulu = nbCreuxRef.current;
+    if (nbVoulu !== null && annotationsRef.current.length === nbVoulu) return;
     // Anciens repères automatiques remplacés (en tête), repères manuels gardés tels quels ; un repère automatique
     // tombant sur un repère de l'utilisateur n'est pas ajouté.
     setAnnotations((prev) => {
@@ -362,7 +375,9 @@ export default function App() {
       const xOf = (a: Annotation) => (f ? (((a[0][0] + a[1][0]) / 2 - f.origin[0]) * f.u[0] + ((a[0][1] + a[1][1]) / 2 - f.origin[1]) * f.u[1]) / lu : (a[0][0] + a[1][0]) / 2);
       const tol = Math.max(4, (f?.lengthPx ?? 400) * 0.012);
       const xs = gardes.filter((a) => manuels.current.has(a)).map(xOf);
-      const nouveaux = next.filter((a) => !xs.some((x) => Math.abs(x - xOf(a)) < tol));
+      let nouveaux = next.filter((a) => !xs.some((x) => Math.abs(x - xOf(a)) < tol));
+      // Jamais plus de repères que le nombre de creux saisi.
+      if (nbVoulu !== null) nouveaux = nouveaux.slice(0, Math.max(0, nbVoulu - gardes.length));
       return ordonnerReperes([...nouveaux, ...gardes], f);
     });
     setMarkerMm([]);
@@ -949,6 +964,7 @@ export default function App() {
         }
         const seg: Annotation = [e.seg[0], e.seg[1]];
         manuels.current.add(seg);
+        if (image) reperesTouches.current = image.id;
         return ordonnerReperes(prev.map((a, i) => (i === e.index ? seg : a)), axes?.frame);
       });
       setInfo('Repère replacé à la main ; numéros remis dans l’ordre, de la butée à la pointe.');
@@ -1288,6 +1304,7 @@ export default function App() {
       const key = (q: Point) => `${q[0].toFixed(1)},${q[1].toFixed(1)}`;
       autoTops.current.delete(key(annotations[best][1]));
       autoTops.current.delete(key(annotations[best][0]));
+      reperesTouches.current = image.id;
       setAnnotations((prev) => prev.filter((_, i) => i !== best));
       noteCorrection((c) => c.retires++);
       setInfo(`Repère n°${best + 1} retiré. Cliquez sur un autre repère, ou Échap pour terminer.`);
@@ -1300,6 +1317,7 @@ export default function App() {
           // Repère parallèle à Y ; son pied est ensuite posé sur la barre du côté plat (gluedAnnotations).
           const segment = parallelToY(snapped.segment, yDir(axes?.frame));
           manuels.current.add(segment);
+          reperesTouches.current = image.id;
           // Mise à jour fonctionnelle : plusieurs clics rapides ne s'écrasent pas.
           noteCorrection((c) => c.ajoutes++);
           setAnnotations((prev) => {
@@ -1321,6 +1339,7 @@ export default function App() {
         // Repère toujours parallèle à l'axe Y : le second point est projeté sur l'axe passant par le premier.
         const ajout = alongY(annotationStart, pt, yDir(axes?.frame));
         manuels.current.add(ajout);
+        reperesTouches.current = image.id;
         const next: Annotation[] = ordonnerReperes([...annotations, ajout], axes?.frame);
         setAnnotations(next);
         noteCorrection((c) => c.ajoutes++);
@@ -1594,6 +1613,20 @@ export default function App() {
       estimate={estimation}
       measured={refMesures()}
       saisie={image && echelleFixee(image.id) ? echelleFixe.current!.saisie : null}
+      nbCreux={image && nbCreuxSaisi?.imageId === image.id ? nbCreuxSaisi.n : null}
+      nbCreuxModele={annotations.length}
+      onNbCreux={
+        image
+          ? (n: number) => {
+              setNbCreuxSaisi({ imageId: image.id, n });
+              setInfo(
+                n === annotations.length
+                  ? `${n} creux saisis = ${n} repères sur la modélisation : aucun repère ne sera ajouté au recalcul du profil.`
+                  : `${n} creux saisis, ${annotations.length} repères sur la modélisation : ajoutez ou retirez des repères à la main.`,
+              );
+            }
+          : undefined
+      }
       onRealDim={setRealDim}
       bords={['Côté haut lame', 'Côté bas lame']}
     />
