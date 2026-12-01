@@ -955,14 +955,18 @@ class LearningStore {
     return res;
   }
 
-  /** Au démarrage : résumé du dernier réentraînement relu ; aucun (ou d'une version plus ancienne) → réentraînement. */
+  /**
+   * Au démarrage (donc à chaque déploiement) : résumé du dernier réentraînement relu, puis réentraînement complet sur
+   * tous les scans enregistrés, derniers scans compris, pour que le modèle en service suive toujours les dernières
+   * corrections. Un perceptron n'est remplacé que s'il fait mieux en validation croisée.
+   */
   private async reprendreReentrainement() {
     if (!this.pg) return;
     try {
       const { rows } = await this.pg.query(`SELECT weights FROM shadow_model WHERE name = 'reentrainement'`);
       const r = rows[0]?.weights as Reentrainement | undefined;
       if (r?.version === REENTRAINEMENT_VERSION) this.dernierReentrainement = r;
-      else await this.reentrainer('reentrainement-initial', true);
+      await this.reentrainer(r?.version === REENTRAINEMENT_VERSION ? 'reentrainement-demarrage' : 'reentrainement-initial', true);
     } catch (e) {
       console.warn(`[cleservia] réentraînement du modèle impossible : ${(e as Error).message}`);
     }
