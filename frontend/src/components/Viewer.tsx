@@ -99,8 +99,19 @@ const SHOW_SCALE_VALUES = false;
 /** Croix latine graduée : X le long de la lame (long), Y perpendiculaire (court), graduations en mm (px sans échelle). */
 const projectors = new WeakMap<object, (x: number, y: number) => Point>();
 
-/** Géométrie à l'écran de l'échelle X,Y (sans perspective) : projection, bornes des axes, poignées. */
-function axesGeom(view: View, axes: Axes) {
+/** Barres « Côté bas lame » et « Côté haut lame » parmi les guides affichés. */
+function lameGuides(guides: Guide[] | null | undefined) {
+  const bas = guides?.find((g) => g.label.startsWith('Côté bas lame'))?.seg ?? null;
+  const haut = guides?.find((g) => g.label.startsWith('Côté haut lame'))?.seg ?? null;
+  return bas && haut ? { bas, haut } : null;
+}
+
+/**
+ * Géométrie à l'écran de l'échelle X,Y (sans perspective) : projection, bornes des axes, poignées.
+ * Avec les barres de la lame, l'axe Y va du côté bas lame au côté haut lame (hauteur de la lame), plus du bas de
+ * la clé à la hauteur de la butée.
+ */
+function axesGeom(view: View, axes: Axes, guides?: Guide[] | null) {
   const f = axes.frame;
   // Repère orthonormé : X et Y unitaires et perpendiculaires, donc la même échelle (mm/px) sur les deux axes.
   const lu = Math.hypot(f.u[0], f.u[1]) || 1;
@@ -117,6 +128,24 @@ function axesGeom(view: View, axes: Axes) {
   };
   const marginX = (f.xMax - f.xMin) * 0.04;
   const height = f.yMax - f.yMin;
+  const lg = lameGuides(guides);
+  if (lg) {
+    // Hauteur de la lame : milieu de chaque barre ramené sur l'axe Y.
+    const yOf = (s: Annotation) => local([(s[0][0] + s[1][0]) / 2, (s[0][1] + s[1][1]) / 2])[1];
+    const lameBas = yOf(lg.bas), lameHaut = yOf(lg.haut);
+    const h = Math.abs(lameHaut - lameBas) || height;
+    const sgn = lameHaut >= lameBas ? 1 : -1;
+    return {
+      P,
+      local,
+      u: [ux, uy] as Point,
+      x0: Math.min(0, f.xMin) - marginX * 0.5,
+      x1: f.xMax,
+      y0: lameBas - sgn * h * 0.08,
+      y1: lameHaut + sgn * h * 0.12,
+      lame: { bas: lameBas, haut: lameHaut },
+    };
+  }
   return {
     P,
     local,
@@ -125,14 +154,15 @@ function axesGeom(view: View, axes: Axes) {
     x1: f.xMax,
     y0: Math.min(f.yMin, 0) - height * 0.15,
     y1: f.yMax - dX + height * 0.35,
+    lame: null as { bas: number; haut: number } | null,
   };
 }
 
-function drawAxes(ctx: CanvasRenderingContext2D, view: View, axes: Axes, factorX = 1) {
+function drawAxes(ctx: CanvasRenderingContext2D, view: View, axes: Axes, factorX = 1, guides?: Guide[] | null) {
   const { frame: f, mmPerPx, stepMm, pose } = axes;
   const unit = axes.unit ?? 'mm';
   const s = scaleOf(view);
-  const g = axesGeom(view, axes);
+  const g = axesGeom(view, axes, guides);
   let P = g.P;
   // Axes dessinés dans le plan de l'image, parallèles au bas de la clé (clé alignée horizontalement).
   // La perspective (pose) sert aux mesures, plus au tracé : projetées, les graduations penchaient.
@@ -183,7 +213,7 @@ function drawAxes(ctx: CanvasRenderingContext2D, view: View, axes: Axes, factorX
   ctx.strokeStyle = ctx.fillStyle = TIP_COLOR;
   ctx.lineWidth = 2;
   ctx.setLineDash([6, 4]);
-  seg(P(tipX, y0 * 0.5), P(tipX, y1));
+  seg(P(tipX, g.lame ? y0 : y0 * 0.5), P(tipX, y1));
   ctx.setLineDash([]);
   const tl = P(tipX, y1);
   ctx.font = 'bold 12px Arial';
@@ -214,7 +244,24 @@ function drawAxes(ctx: CanvasRenderingContext2D, view: View, axes: Axes, factorX
     }
   };
   ticks(x0, x1, 'x');
-  ticks(y0, y1, 'y');
+  if (g.lame) {
+    // Échelle Y = hauteur de la lame : graduations depuis le côté bas lame jusqu'au côté haut lame, au pas mm/px Y.
+    const { bas, haut } = g.lame;
+    const sgn = haut >= bas ? 1 : -1;
+    const stepY = unit === 'px' ? stepPx : stepMm / (axes.mmPerPxY ?? mmPerPx);
+    const sy = stepY * s;
+    for (let k = 1; k * stepY <= Math.abs(haut - bas) + 1e-6; k++) {
+      const major = k % 5 === 0;
+      if (!major && sy < 4) continue;
+      const len = (major ? 7 : 4) / s;
+      const v = bas + sgn * k * stepY;
+      seg(P(-len, v), P(len, v));
+    }
+    // Bornes de l'échelle Y : côté bas lame (0) et côté haut lame.
+    ctx.lineWidth = 2.5;
+    for (const v of [bas, haut]) seg(P(-10 / s, v), P(10 / s, v));
+    ctx.lineWidth = 1.5;
+  } else ticks(y0, y1, 'y');
   const o = P(0, 0);
   ctx.beginPath();
   ctx.arc(o[0], o[1], 4, 0, Math.PI * 2);
@@ -415,20 +462,21 @@ export function Viewer(p: Props) {
     const near = (a: Point) => Math.hypot(a[0] - x, a[1] - y) <= tol;
     const onSeg = (a: Point, b: Point) => distSeg(q, a, b) <= tol;
     const { axes, butee, guides, annotations } = toolsShown();
-    const g = axes ? axesGeom(view, axes) : null;
+    const g = axes ? axesGeom(view, axes, guides) : null;
     // Extrémités (étendre).
     for (let i = annotations.length - 1; i >= 0; i--)
       for (const k of [1, 0] as const) if (near(S(annotations[i][k]))) return { t: 'ann-end', i, k };
     if (butee && near(S(butee[1]))) return { t: 'butee-top' };
     if (g && near(g.P(0, 0))) return { t: 'axes-move' };
     if (g && near(g.P(g.x1, 0))) return { t: 'axes-tip' };
-    if (g && near(g.P(0, g.y1))) return { t: 'axes-ytop' };
+    // Échelle Y sur la hauteur de la lame : elle suit les barres (étirées à la main), pas de poignée propre.
+    if (g && !g.lame && near(g.P(0, g.y1))) return { t: 'axes-ytop' };
     for (let i = (guides?.length ?? 0) - 1; i >= 0; i--)
       for (const k of [1, 0] as const) if (near(S(guides![i].seg[k]))) return { t: 'guide-end', i, k };
     // Corps (déplacer).
     for (let i = annotations.length - 1; i >= 0; i--) if (onSeg(S(annotations[i][0]), S(annotations[i][1]))) return { t: 'ann-move', i };
     if (butee && onSeg(S(butee[0]), S(butee[1]))) return { t: 'butee-move' };
-    if (g && onSeg(g.P(g.x1, g.y0 * 0.5), g.P(g.x1, g.y1))) return { t: 'axes-tip' };
+    if (g && onSeg(g.P(g.x1, g.lame ? g.y0 : g.y0 * 0.5), g.P(g.x1, g.y1))) return { t: 'axes-tip' };
     for (let i = (guides?.length ?? 0) - 1; i >= 0; i--) if (onSeg(S(guides![i].seg[0]), S(guides![i].seg[1]))) return { t: 'guide-move', i };
     if (g && (onSeg(g.P(g.x0, 0), g.P(g.x1, 0)) || onSeg(g.P(0, g.y0), g.P(0, g.y1)))) return { t: 'axes-move' };
     return null;
@@ -531,7 +579,7 @@ export function Viewer(p: Props) {
   const handlesOf = (target: Target, view: View): { pts: Point[]; dir: Point | null } => {
     const { axes, butee, guides, annotations } = toolsShown();
     const S = (q: Point) => toScreen(view, q);
-    const g = axes ? axesGeom(view, axes) : null;
+    const g = axes ? axesGeom(view, axes, guides) : null;
     const segOf = (seg: Annotation | undefined): Point[] => (seg ? [S(seg[0]), S(seg[1])] : []);
     const dirOf = (a: Point, b: Point): Point => unit(sub(b, a));
     switch (target.t) {
@@ -604,7 +652,7 @@ export function Viewer(p: Props) {
   const drawFixed = (ctx: CanvasRenderingContext2D, view: View) => {
     const { dense, bitting, depths, compact, factorX } = latest.current;
     const { axes, guides, butee } = toolsShown();
-    if (axes) drawAxes(ctx, view, axes, factorX ?? 1);
+    if (axes) drawAxes(ctx, view, axes, factorX ?? 1, guides);
     // Barres vertes côté bas lame / côté haut lame : les traits du profil dense restent entre les deux.
     const flatGuide = guides?.find((g) => g.label.startsWith('Côté bas lame')) ?? null;
     const topGuide = guides?.find((g) => g.label.startsWith('Côté haut lame')) ?? null;
