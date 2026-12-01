@@ -99,6 +99,8 @@ const SHOW_SCALE_VALUES = false;
 /** Croix latine graduée : X le long de la lame (long), Y perpendiculaire (court), graduations en mm (px sans échelle). */
 const projectors = new WeakMap<object, (x: number, y: number) => Point>();
 
+const CREUX_COLOR = '#ff4081';
+
 /** Barres « Côté bas lame » et « Côté haut lame » parmi les guides affichés. */
 function lameGuides(guides: Guide[] | null | undefined) {
   const bas = guides?.find((g) => g.label.startsWith('Côté bas lame'))?.seg ?? null;
@@ -350,54 +352,6 @@ function sourceReady(s: CanvasImageSource): boolean {
   return typeof o.width !== 'number' || typeof o.height !== 'number' || (o.width > 0 && o.height > 0);
 }
 
-const DENSE_COLOR = 'rgba(255, 213, 0, 0.35)';
-const CREUX_COLOR = '#ff4081';
-
-/**
- * Profil dense : un trait par repère, dans la lame, du contour détouré (côté des entailles) jusqu'au côté bas lame.
- * Chaque trait est ramené entre les deux barres vertes : son pied sur la barre « Côté bas lame » (`flat`), son haut
- * jamais au-delà de la barre « Côté haut lame » (`top`).
- */
-function drawDense(
-  ctx: CanvasRenderingContext2D,
-  view: View,
-  d: DenseProfile,
-  _labels = true,
-  _compact = false,
-  flat: [Point, Point] | null = null,
-  top: [Point, Point] | null = null,
-) {
-  ctx.save();
-  ctx.strokeStyle = DENSE_COLOR;
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  // Paramètre t (0 = pied du trait, 1 = haut du trait) où la droite du trait coupe la droite d'une barre.
-  const cut = (l: { base: Point; top: Point }, g: [Point, Point] | null): number | null => {
-    if (!g) return null;
-    const d1x = l.top[0] - l.base[0], d1y = l.top[1] - l.base[1];
-    const d2x = g[1][0] - g[0][0], d2y = g[1][1] - g[0][1];
-    const den = d1x * d2y - d1y * d2x;
-    if (Math.abs(den) < 1e-9) return null;
-    const qx = g[0][0] - l.base[0], qy = g[0][1] - l.base[1];
-    return (qx * d2y - qy * d2x) / den;
-  };
-  for (const l of d.lines) {
-    const d1x = l.top[0] - l.base[0], d1y = l.top[1] - l.base[1];
-    const tb = cut(l, flat);
-    const th = cut(l, top);
-    const t0 = tb ?? 0;
-    const t1 = th !== null ? Math.min(1, th) : 1;
-    // Trait hors de la lame (au-dessus du côté haut lame ou sous le côté bas lame) : pas dessiné.
-    if (t1 <= t0) continue;
-    const a = toScreen(view, [l.base[0] + t0 * d1x, l.base[1] + t0 * d1y]);
-    const b = toScreen(view, [l.base[0] + t1 * d1x, l.base[1] + t1 * d1y]);
-    ctx.moveTo(a[0], a[1]);
-    ctx.lineTo(b[0], b[1]);
-  }
-  ctx.stroke();
-  // Creux (points roses) : dessinés sur le haut de chaque repère de creux (calque des repères) ; dents non affichées.
-  ctx.restore();
-}
 
 /**
  * Zone photo : zoom molette au curseur, glisser pour déplacer, double-clic pour ajuster.
@@ -650,13 +604,11 @@ export function Viewer(p: Props) {
   // si la vue, la taille ou l'une de ces données change. Les repères, eux, sont redessinés à chaque fois.
   const fixed = useRef<{ canvas: HTMLCanvasElement | null; key: unknown[] }>({ canvas: null, key: [] });
   const drawFixed = (ctx: CanvasRenderingContext2D, view: View) => {
-    const { dense, bitting, depths, compact, factorX } = latest.current;
+    const { bitting, compact, factorX } = latest.current;
     const { axes, guides, butee } = toolsShown();
     if (axes) drawAxes(ctx, view, axes, factorX ?? 1, guides);
     // Barres vertes côté bas lame / côté haut lame : les traits du profil dense restent entre les deux.
-    const flatGuide = guides?.find((g) => g.label.startsWith('Côté bas lame')) ?? null;
-    const topGuide = guides?.find((g) => g.label.startsWith('Côté haut lame')) ?? null;
-    if (dense?.lines.length) drawDense(ctx, view, dense, !depths?.some((v) => v !== null), !!compact, flatGuide?.seg ?? null, topGuide?.seg ?? null);
+    // Nuage de traits jaunes du profil dense retiré : seuls les repères de creux et les barres restent affichés.
     if (bitting && (bitting.profile?.length || bitting.cuts.length)) {
       // Clé affichée dents au nord : numéros posés au-dessus des entailles.
       const up: Point = [0, -1];
