@@ -18,6 +18,9 @@ import SwapVertIcon from '@mui/icons-material/SwapVert';
 import TaskAltIcon from '@mui/icons-material/TaskAlt';
 import LockIcon from '@mui/icons-material/Lock';
 import RotateRightIcon from '@mui/icons-material/RotateRight';
+import SettingsIcon from '@mui/icons-material/Settings';
+import { ParametresAffichage } from './components/ParametresAffichage';
+import { AFFICHAGE_DEFAUT, type Affichage } from './types';
 import * as api from './lib/api';
 import { alignFrameToDisplay, alongY, teethAndFlatGuides, buteeHeightPx, buteeMarker, dist, entreButeePointe, fitPlaced, originAt, parallelToY, placeOf, toHeadBottom, yDir } from './lib/geometry';
 import { type PreparedPhoto, preparePhoto } from './lib/photo';
@@ -121,6 +124,24 @@ export default function App() {
   const qualite = useRef<QualitePhoto | null>(null);
   const [calib, setCalib] = useState<Calibration>(EMPTY_CALIBRATION);
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
+  /** Paramètres d'affichage des outils (gardés dans ce navigateur) ; outils déjà affichés cochés par défaut. */
+  const [affichage, setAffichageState] = useState<Affichage>(() => {
+    try {
+      const v = JSON.parse(localStorage.getItem('affichage-outils') ?? 'null');
+      return v && typeof v === 'object' ? { ...AFFICHAGE_DEFAUT, ...v } : AFFICHAGE_DEFAUT;
+    } catch {
+      return AFFICHAGE_DEFAUT;
+    }
+  });
+  const setAffichage = (a: Affichage) => {
+    setAffichageState(a);
+    try {
+      localStorage.setItem('affichage-outils', JSON.stringify(a));
+    } catch {
+      /* stockage indisponible : réglage gardé pour la session */
+    }
+  };
+  const [parametresOpen, setParametresOpen] = useState(false);
   const annotationsRef = useRef<Annotation[]>([]);
   annotationsRef.current = annotations;
   /** Écart réel saisi par l'utilisateur entre chaque repère et le précédent (le premier : la butée), en mm ; null = non saisi. */
@@ -1594,6 +1615,7 @@ export default function App() {
       locked: true,
     },
     { id: 'double', label: 'Double profil', icon: <SwapVertIcon fontSize="small" />, onClick: basculerDouble, active: double, needsImage: true, locked: true },
+    { id: 'parametres', label: 'Paramètres', icon: <SettingsIcon fontSize="small" />, onClick: () => setParametresOpen(true), active: parametresOpen },
     { id: 'valider', label: fixe ? 'Validé' : 'Valider', icon: fixe ? <LockIcon fontSize="small" /> : <TaskAltIcon fontSize="small" />, onClick: valider, active: fixe, needsImage: true },
   ];
   // Placement validé : ajout, retrait de repères et double profil verrouillés jusqu'à « Validé » (déverrouiller).
@@ -1727,6 +1749,7 @@ export default function App() {
             dense={showDense ? shownDense : null}
             depths={markerDepths}
             guides={viewGuides}
+            affichage={affichage}
             onImageClick={onImageClick}
             onEdit={image && !fixe ? onToolEdit : undefined}
             annotationColors={annotationColors}
@@ -1824,6 +1847,7 @@ export default function App() {
         </>
       )}
       {depthsOpen && <DepthsDialog onClose={() => setDepthsOpen(false)} />}
+      <ParametresAffichage open={parametresOpen} value={affichage} onChange={setAffichage} onClose={() => setParametresOpen(false)} />
       <AntiOcrShield />
       <input
         ref={photoInput}
