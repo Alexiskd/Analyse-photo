@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, Header, NotFoundException, Param, ParseUUIDPipe, Post, Query, StreamableFile } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Header, NotFoundException, Param, ParseUUIDPipe, Post, Query, StreamableFile } from '@nestjs/common';
 import { imageMime, learning, Placement, ScanForm, Verdict } from './learning-store';
 import { perceptrons } from './perceptrons';
 import type { EchelleQuery } from '../mesure/echelle-estimee';
@@ -255,6 +255,12 @@ export class LearningController {
       commentaire: typeof r.commentaire === 'string' ? r.commentaire.slice(0, 1000) : undefined,
     };
     return learning.form(imageId, form);
+  }
+
+  /** Supprime un scan et toutes ses données en base (photo, placement, questionnaires, échelle, référence). */
+  @Delete('scans/:imageId')
+  async supprimerScan(@Param('imageId', ParseUUIDPipe) imageId: string) {
+    return { supprime: await learning.supprimerScan(imageId) };
   }
 
   /** Résumé du dernier réentraînement du modèle sur les scans corrigés (perceptron par perceptron). */

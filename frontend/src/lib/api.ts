@@ -303,6 +303,11 @@ export interface ScanDepths {
     questionnaires: number;
   } | null;
 }
+/** Supprime un scan et toutes ses données en base (photo, placement, questionnaires, échelle, référence). */
+export const supprimerScan = (imageId: string) => request<{ supprime: Record<string, number> }>(`/api/learning/scans/${imageId}`, { method: 'DELETE' });
+/** Modifie un scan du rapport : valeurs réelles enregistrées comme un questionnaire (données corrigées du scan). */
+export const modifierScan = (imageId: string, reponses: { cleTypeReel?: 'taillee' | 'ebauche'; creuxReel?: number; doubleProfil?: 'oui' | 'non'; profondeursReelles?: Array<number | null> }) =>
+  request<{ effets: string[] }>(`/api/learning/${imageId}/form`, json({ reponses }));
 /** Profondeurs en mm de tous les scans enregistrés dans cleservia (plus récents d'abord). */
 export const scanDepths = (limit: number | 'all' = 'all') => request<ScanDepths[]>(`/api/learning/profondeurs?limit=${limit}`);
 

@@ -335,6 +335,12 @@ export class PerceptronBank {
   private partiels = new Map<string, Partial<Descripteurs>>();
 
   /** Mémorise (et enregistre dans cleservia) une partie des descripteurs d'une photo. */
+  /** Scan supprimé : ses descripteurs en mémoire sont oubliés. */
+  oublier(id: string) {
+    this.descr.delete(id);
+    this.partiels.delete(id);
+  }
+
   remember(id: string, part: Partial<Descripteurs>) {
     const connu = this.descr.get(id);
     const pg = this.pg;
