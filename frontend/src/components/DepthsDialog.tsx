@@ -451,6 +451,7 @@ const ACTIONS: Record<string, string> = {
   deverrouillage: 'Placement déverrouillé',
   'fabricant-reference': 'Fabricant / référence',
   'modification-rapport': 'Modifié depuis le rapport',
+  'cle-retournee': 'Clé retournée (dents de l’autre côté)',
 };
 
 /** Noms lisibles des tables de la base. */

@@ -383,6 +383,13 @@ export class AnalysisController {
     return res;
   }
 
+  /** Clé retournée par l'utilisateur (dents de l'autre côté) : repère inversé, tout est recalculé. */
+  @Post(':id/retourner')
+  async retourner(@Param('id', ParseUUIDPipe) id: string) {
+    await this.store.ready(id);
+    return this.store.retourner(id);
+  }
+
   @Post(':id/rotate')
   rotate(@Param('id', ParseUUIDPipe) id: string, @Body() body: { clockwise?: unknown }): ImageInfo {
     if (typeof body?.clockwise !== 'boolean') throw new BadRequestException('clockwise invalide');
