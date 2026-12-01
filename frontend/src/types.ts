@@ -379,3 +379,35 @@ export type ToolEdit =
   | { kind: 'axes'; axes: Axes; what: 'deplacer' | 'pointe' | 'hauteur' | 'butee' | 'hauteur-butee' }
   | { kind: 'annotation'; index: number; seg: Annotation }
   | { kind: 'guide'; index: number; seg: Annotation };
+
+/** Affichage de chaque outil et sous-outil dans la visionneuse (Paramètres) : affichage seulement, rien n'est recalculé. */
+export interface Affichage {
+  axeX: boolean;
+  axeY: boolean;
+  graduations: boolean;
+  pointe: boolean;
+  butee: boolean;
+  barresLame: boolean;
+  libellesBarres: boolean;
+  reperesCreux: boolean;
+  pointsCreux: boolean;
+  profondeurs: boolean;
+  nuage: boolean;
+  profilTaille: boolean;
+}
+
+/** Outils déjà affichés : affichés par défaut ; le nuage de repères (profil dense) est masqué par défaut. */
+export const AFFICHAGE_DEFAUT: Affichage = {
+  axeX: true,
+  axeY: true,
+  graduations: true,
+  pointe: true,
+  butee: true,
+  barresLame: true,
+  libellesBarres: true,
+  reperesCreux: true,
+  pointsCreux: true,
+  profondeurs: true,
+  nuage: false,
+  profilTaille: true,
+};

@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
-import type { AiPoint, Annotation, Axes, Bitting, DenseProfile, Mode, Placement, Point, ToolEdit, View } from '../types';
+import type { Affichage, AiPoint, Annotation, Axes, Bitting, DenseProfile, Mode, Placement, Point, ToolEdit, View } from '../types';
 import { depthMm, mm3 } from '../lib/depth';
+import { AFFICHAGE_DEFAUT } from '../types';
 import { originAt, placed, scaleOf, toImage, toScreen, zoomAt, type Guide } from '../lib/geometry';
 import { levelsOf, pick } from '../lib/pyramid';
 import { viewStore } from '../lib/viewStore';
@@ -39,6 +40,8 @@ interface Props {
   onImageClick: (p: Point, inside: boolean) => void;
   /** Couleur de chaque repère de creux (double profil : bord du haut / bord du bas), même indice qu'annotations. */
   annotationColors?: string[] | null;
+  /** Affichage de chaque outil et sous-outil (Paramètres) ; tout affiché sauf le nuage si absent. */
+  affichage?: Affichage;
   /** Outil replacé à la main (glisser le corps : déplacer ; glisser une extrémité : étendre), validé au relâcher. */
   onEdit?: (e: ToolEdit) => void;
 }
@@ -100,6 +103,54 @@ const SHOW_SCALE_VALUES = false;
 const projectors = new WeakMap<object, (x: number, y: number) => Point>();
 
 const CREUX_COLOR = '#ff4081';
+const DENSE_COLOR = 'rgba(255, 213, 0, 0.35)';
+
+/**
+ * Profil dense : un trait par repère, dans la lame, du contour détouré (côté des entailles) jusqu'au côté bas lame.
+ * Chaque trait est ramené entre les deux barres vertes : son pied sur la barre « Côté bas lame » (`flat`), son haut
+ * jamais au-delà de la barre « Côté haut lame » (`top`).
+ */
+function drawDense(
+  ctx: CanvasRenderingContext2D,
+  view: View,
+  d: DenseProfile,
+  _labels = true,
+  _compact = false,
+  flat: [Point, Point] | null = null,
+  top: [Point, Point] | null = null,
+) {
+  ctx.save();
+  ctx.strokeStyle = DENSE_COLOR;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  // Paramètre t (0 = pied du trait, 1 = haut du trait) où la droite du trait coupe la droite d'une barre.
+  const cut = (l: { base: Point; top: Point }, g: [Point, Point] | null): number | null => {
+    if (!g) return null;
+    const d1x = l.top[0] - l.base[0], d1y = l.top[1] - l.base[1];
+    const d2x = g[1][0] - g[0][0], d2y = g[1][1] - g[0][1];
+    const den = d1x * d2y - d1y * d2x;
+    if (Math.abs(den) < 1e-9) return null;
+    const qx = g[0][0] - l.base[0], qy = g[0][1] - l.base[1];
+    return (qx * d2y - qy * d2x) / den;
+  };
+  for (const l of d.lines) {
+    const d1x = l.top[0] - l.base[0], d1y = l.top[1] - l.base[1];
+    const tb = cut(l, flat);
+    const th = cut(l, top);
+    const t0 = tb ?? 0;
+    const t1 = th !== null ? Math.min(1, th) : 1;
+    // Trait hors de la lame (au-dessus du côté haut lame ou sous le côté bas lame) : pas dessiné.
+    if (t1 <= t0) continue;
+    const a = toScreen(view, [l.base[0] + t0 * d1x, l.base[1] + t0 * d1y]);
+    const b = toScreen(view, [l.base[0] + t1 * d1x, l.base[1] + t1 * d1y]);
+    ctx.moveTo(a[0], a[1]);
+    ctx.lineTo(b[0], b[1]);
+  }
+  ctx.stroke();
+  // Creux (points roses) : dessinés sur le haut de chaque repère de creux (calque des repères) ; dents non affichées.
+  ctx.restore();
+}
+
 
 /** Barres « Côté bas lame » et « Côté haut lame » parmi les guides affichés. */
 function lameGuides(guides: Guide[] | null | undefined) {
@@ -160,7 +211,7 @@ function axesGeom(view: View, axes: Axes, guides?: Guide[] | null) {
   };
 }
 
-function drawAxes(ctx: CanvasRenderingContext2D, view: View, axes: Axes, factorX = 1, guides?: Guide[] | null) {
+function drawAxes(ctx: CanvasRenderingContext2D, view: View, axes: Axes, factorX = 1, guides?: Guide[] | null, aff: Affichage = AFFICHAGE_DEFAUT) {
   const { frame: f, mmPerPx, stepMm, pose } = axes;
   const unit = axes.unit ?? 'mm';
   const s = scaleOf(view);
@@ -208,9 +259,10 @@ function drawAxes(ctx: CanvasRenderingContext2D, view: View, axes: Axes, factorX
   };
   // Échelle connue : valeurs affichées en micromètres.
   const shown = unit === 'px' ? 'px' : 'mm';
-  arrow(P(x0, 0), P(x1, 0), `X (${shown})`);
-  arrow(P(0, y0), P(0, y1), `Y (${shown})`);
+  if (aff.axeX) arrow(P(x0, 0), P(x1, 0), `X (${shown})`);
+  if (aff.axeY) arrow(P(0, y0), P(0, y1), `Y (${shown})`);
   // Repère vertical de la pointe : parallèle à Y, à l'extrémité de l'axe X.
+  if (aff.pointe) {
   ctx.save();
   ctx.strokeStyle = ctx.fillStyle = TIP_COLOR;
   ctx.lineWidth = 2;
@@ -221,6 +273,7 @@ function drawAxes(ctx: CanvasRenderingContext2D, view: View, axes: Axes, factorX
   ctx.font = 'bold 12px Arial';
   ctx.fillText('Pointe', tl[0] + 6, tl[1] - 4);
   ctx.restore();
+  }
   // Graduations : mineures si assez espacées à l'écran, majeures (et valeurs) toutes les 5.
   const showMinor = tickScreen >= 4;
   const showLabels = tickScreen * 5 >= 28;
@@ -245,8 +298,10 @@ function drawAxes(ctx: CanvasRenderingContext2D, view: View, axes: Axes, factorX
       }
     }
   };
-  ticks(x0, x1, 'x');
-  if (g.lame) {
+  if (aff.graduations && aff.axeX) ticks(x0, x1, 'x');
+  if (!aff.graduations || !aff.axeY) {
+    /* graduations Y masquées */
+  } else if (g.lame) {
     // Échelle Y = hauteur de la lame : graduations depuis le côté bas lame jusqu'au côté haut lame, au pas mm/px Y.
     const { bas, haut } = g.lame;
     const sgn = haut >= bas ? 1 : -1;
@@ -265,9 +320,11 @@ function drawAxes(ctx: CanvasRenderingContext2D, view: View, axes: Axes, factorX
     ctx.lineWidth = 1.5;
   } else ticks(y0, y1, 'y');
   const o = P(0, 0);
-  ctx.beginPath();
-  ctx.arc(o[0], o[1], 4, 0, Math.PI * 2);
-  ctx.fill();
+  if (aff.axeX || aff.axeY) {
+    ctx.beginPath();
+    ctx.arc(o[0], o[1], 4, 0, Math.PI * 2);
+    ctx.fill();
+  }
   ctx.font = 'bold 12px Arial';
   if (SHOW_SCALE_VALUES)
     ctx.fillText(
@@ -604,19 +661,24 @@ export function Viewer(p: Props) {
   // si la vue, la taille ou l'une de ces données change. Les repères, eux, sont redessinés à chaque fois.
   const fixed = useRef<{ canvas: HTMLCanvasElement | null; key: unknown[] }>({ canvas: null, key: [] });
   const drawFixed = (ctx: CanvasRenderingContext2D, view: View) => {
-    const { bitting, compact, factorX } = latest.current;
+    const { bitting, compact, factorX, dense } = latest.current;
+    const aff = latest.current.affichage ?? AFFICHAGE_DEFAUT;
     const { axes, guides, butee } = toolsShown();
-    if (axes) drawAxes(ctx, view, axes, factorX ?? 1, guides);
-    // Barres vertes côté bas lame / côté haut lame : les traits du profil dense restent entre les deux.
-    // Nuage de traits jaunes du profil dense retiré : seuls les repères de creux et les barres restent affichés.
-    if (bitting && (bitting.profile?.length || bitting.cuts.length)) {
+    if (axes) drawAxes(ctx, view, axes, factorX ?? 1, guides, aff);
+    // Nuage de repères (profil dense) : affiché seulement si coché dans les Paramètres, entre les deux barres vertes.
+    if (aff.nuage && dense?.lines.length) {
+      const flat = guides?.find((g) => g.label.startsWith('Côté bas lame'))?.seg ?? null;
+      const top = guides?.find((g) => g.label.startsWith('Côté haut lame'))?.seg ?? null;
+      drawDense(ctx, view, dense, true, !!compact, flat, top);
+    }
+    if (aff.profilTaille && bitting && (bitting.profile?.length || bitting.cuts.length)) {
       // Clé affichée dents au nord : numéros posés au-dessus des entailles.
       const up: Point = [0, -1];
       drawProfile(ctx, view, bitting, up);
     }
     // Smartphone : numéro + profondeur (mm) du repère en police un peu plus petite, lisible à côté du trait.
     ctx.font = `bold ${compact ? 12 : 14}px Arial`;
-    if (butee) {
+    if (butee && aff.butee) {
       const [x1, y1] = toScreen(view, butee[0]);
       const [x2, y2] = toScreen(view, butee[1]);
       ctx.strokeStyle = ctx.fillStyle = '#ff8a00';
@@ -628,7 +690,7 @@ export function Viewer(p: Props) {
       ctx.fillText('0 · Butée', x2 + 7, y2 - 2);
     }
     // Repères à angle droit de la butée : haut de la dent la plus haute et côté plat (dos de la lame).
-    for (const g of guides ?? []) {
+    for (const g of aff.barresLame ? (guides ?? []) : []) {
       const [x1, y1] = toScreen(view, g.seg[0]);
       const [x2, y2] = toScreen(view, g.seg[1]);
       ctx.strokeStyle = ctx.fillStyle = '#00e676';
@@ -639,7 +701,7 @@ export function Viewer(p: Props) {
       ctx.lineTo(x2, y2);
       ctx.stroke();
       ctx.setLineDash([]);
-      ctx.fillText(g.label, x2 + 7, y2 + 4);
+      if (aff.libellesBarres) ctx.fillText(g.label, x2 + 7, y2 + 4);
     }
   };
 
@@ -659,7 +721,7 @@ export function Viewer(p: Props) {
     if (!source || !canvas.width || !canvas.height) return;
     const L = latest.current;
     const sh = toolsShown();
-    const key = [view.base, view.zoom, view.offset[0], view.offset[1], view.angle, view.flip, w, h, dpr, sh.axes, L.dense, sh.guides, L.bitting, L.depths, L.compact, L.factorX, sh.butee];
+    const key = [view.base, view.zoom, view.offset[0], view.offset[1], view.angle, view.flip, w, h, dpr, sh.axes, L.dense, sh.guides, L.bitting, L.depths, L.compact, L.factorX, sh.butee, L.affichage];
     const f = fixed.current;
     if (!f.canvas || f.key.length !== key.length || key.some((v, i) => v !== f.key[i])) {
       const c = f.canvas ?? document.createElement('canvas');
@@ -698,28 +760,33 @@ export function Viewer(p: Props) {
     }
     // Smartphone : numéro + profondeur (mm) du repère en police un peu plus petite, lisible à côté du trait.
     ctx.font = `bold ${latest.current.compact ? 12 : 14}px Arial`;
+    const affR = latest.current.affichage ?? AFFICHAGE_DEFAUT;
     annotations.forEach(([a, b], i) => {
       const [x1, y1] = toScreen(view, a);
       const [x2, y2] = toScreen(view, b);
       ctx.strokeStyle = ctx.fillStyle = latest.current.annotationColors?.[i] ?? '#ffd500';
       ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x2, y2);
-      ctx.stroke();
+      if (affR.reperesCreux) {
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+      }
       // Position du creux (point rose) : sur le haut du repère — extrémité vers les dents (nord de l'écran), ou vers le
       // bas pour un creux du bord du bas (double profil, repère violet).
       const bas = latest.current.annotationColors?.[i] === '#b388ff';
       const [cx, cy] = (bas ? y1 > y2 : y1 < y2) ? [x1, y1] : [x2, y2];
-      ctx.save();
-      ctx.fillStyle = CREUX_COLOR;
-      ctx.beginPath();
-      ctx.arc(cx, cy, 3.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
+      if (affR.pointsCreux) {
+        ctx.save();
+        ctx.fillStyle = CREUX_COLOR;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
       // Numéro du repère et, si l'échelle est connue, sa profondeur en mm (distance au bas de la clé).
       const d = latest.current.depths ? (latest.current.depths[i] ?? null) : depthMm([a, b], axes);
-      ctx.fillText(d === null ? String(i + 1) : `${i + 1} · ${mm3(d)} mm`, x2 + 7, y2 - 2);
+      if (affR.profondeurs) ctx.fillText(d === null ? String(i + 1) : `${i + 1} · ${mm3(d)} mm`, x2 + 7, y2 - 2);
     });
     // Nuage de points IA : point + repère horizontal (parallèle à l'axe X du cadre de l'échelle).
     const { aiPoints, aiAxis } = latest.current;
@@ -838,7 +905,7 @@ export function Viewer(p: Props) {
     const prev = shown.current;
     const changed = prev.source !== p.source || prev.width !== p.width || prev.height !== p.height || prev.place !== p.place;
     shown.current = { source: p.source, width: p.width, height: p.height, place: p.place };
-    const deps = [p.annotations, p.pts, p.annotationStart, p.axes, p.dense, p.guides, p.bitting, p.depths, p.aiPoints, p.aiAxis, p.butee, p.compact, p.factorX, p.mode, p.annotationColors];
+    const deps = [p.annotations, p.pts, p.annotationStart, p.axes, p.dense, p.guides, p.bitting, p.depths, p.aiPoints, p.aiAxis, p.butee, p.compact, p.factorX, p.mode, p.annotationColors, p.affichage];
     const same = deps.length === drawn.current.length && deps.every((v, i) => v === drawn.current[i]);
     drawn.current = deps;
     // Outil replacé : l'aperçu gardé jusqu'ici laisse la place aux données de l'application.
