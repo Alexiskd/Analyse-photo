@@ -30,6 +30,7 @@ import { refKey } from './references/reference-model';
 import { GlobalStats } from './analysis.logic';
 import { ImageInfo, Point } from './analysis.types';
 import { refineEdgesFullRes } from './detourage/edge-fullres';
+import { MoteurAgrandissement, cadreCle, cadrerEtAgrandir } from './detourage/agrandissement';
 
 // Mémoire limitée (offre Render gratuite : 512 Mo) : pas de cache libvips, un seul thread.
 sharp.cache(false);
@@ -1050,6 +1051,33 @@ export class ImageStoreService {
     image.gray = image.stats = image.seg = image.palette = image.work = undefined;
     void this.persistScan(image);
     return { image: this.info(image), angleDeg: res.angleDeg };
+  }
+
+  /**
+   * Upload : photo recadrée sur la clé (cadre donné par le premier repérage), puis zone de la clé agrandie en interne
+   * (Lanczos 3 + netteté des seuls bords francs, sans API) avant tous les autres outils. Le repérage complet (contours,
+   * écart au fond, outil ombre / clé) est ensuite refait sur la zone agrandie : la lame occupe toute la taille de
+   * travail, ses bords et ses creux sont lus avec plus de pixels, l'ombre portée est séparée du métal à cette
+   * résolution. Nouvelle version de la photo : butée, axe, profil recalculés dessus.
+   */
+  async cadrerAgrandir(id: string): Promise<{ image: ImageInfo; cadre: { x: number; y: number; w: number; h: number }; facteur: number; moteur: MoteurAgrandissement }> {
+    await this.ready(id);
+    const image = this.get(id);
+    const seg = this.segmentation(id);
+    const f = keyFrame(seg);
+    if (!f) throw new UnprocessableEntityException('Agrandissement impossible : aucune clé détectée sur la photo.');
+    const cadre = cadreCle(seg.labels, seg.width, seg.height, seg.scale, f.componentId, image.width, image.height);
+    if (!cadre) throw new UnprocessableEntityException('Agrandissement impossible : cadre de la clé vide.');
+    const t0 = performance.now();
+    const res = await cadrerEtAgrandir(image.rgb, image.width, image.height, cadre);
+    Object.assign(image, { rgb: res.rgb, width: res.width, height: res.height, alpha: undefined, version: image.version + 1 });
+    image.gray = image.stats = image.seg = image.palette = image.work = image.detourage = undefined;
+    // Repérage refait sur la zone agrandie (déjà enregistré pour la photo : pas de second enregistrement).
+    this.startBackground(image, false);
+    const ms = Math.round(performance.now() - t0);
+    void learning.annotate(id, { agrandissement: { cadre, facteur: res.facteur, moteur: res.moteur, ms } });
+    void this.persistScan(image);
+    return { image: this.info(image), cadre, facteur: res.facteur, moteur: res.moteur };
   }
 
   /**
