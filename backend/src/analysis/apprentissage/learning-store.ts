@@ -13,10 +13,19 @@ import { typeFromStats, typeRule } from '../mesure/type-cle';
 import { PROFONDEUR_OUTILS } from '../mesure/sous-outils';
 import { capaciteStockage, paliersStockage } from './stockage';
 import { Verdict as VerdictModele, echantillonsClasse, empreinte, reentrainerPerceptron, reentrainerRegression } from './reentrainement';
-import { DonneesCorrigees, DonneesMesurees, corrigerDonnees, fusionnerReponses, nouvellesReponses } from './correction';
+import { DonneesCorrigees, DonneesMesurees, corrigerDonnees, fusionnerReponses } from './correction';
 import { EchelleEstimee, EchelleQuery, EchelleSaisie, coteAttendue, estimerEchelle, plausible, zoomFeatures } from '../mesure/echelle-estimee';
 
 export type Verdict = 'ok' | 'ombre' | 'rogne';
+
+/** Élément placé à la main par l'utilisateur sur un scan (table placements_manuels). */
+export interface PlacementManuel {
+  /** orientation, axes, butee, pointe, barre-haut, barre-bas, repere, echelle, nombre-creux, double-profil, avis, validation, valeurs-reelles. */
+  element: string;
+  /** Rang (repères de creux numérotés de la butée vers la pointe) ; 0 sinon. */
+  idx?: number;
+  donnees: unknown;
+}
 /** Ampleur d'une erreur signalée : multiplie le pas de correction (× 0,5, × 1, × 2). */
 export type Ecart = 'petit' | 'moyen' | 'grand';
 const ECART: Record<Ecart, number> = { petit: 0.5, moyen: 1, grand: 2 };
@@ -316,6 +325,18 @@ CREATE TABLE IF NOT EXISTS actions_utilisateur (
   details jsonb
 );
 CREATE INDEX IF NOT EXISTS actions_utilisateur_photo ON actions_utilisateur (photo_id, id);
+-- État courant de tout ce que l'utilisateur a placé à la main sur un scan, un élément par ligne (remplace le
+-- questionnaire) : orientation (angle, miroir, clé retournée), axes, butée, pointe, barres côté haut / bas lame,
+-- chaque repère de creux (idx), échelle saisie, nombre de creux, double profil, avis, validation, valeurs réelles.
+CREATE TABLE IF NOT EXISTS placements_manuels (
+  photo_id uuid NOT NULL,
+  element text NOT NULL,
+  idx integer NOT NULL DEFAULT 0,
+  donnees jsonb NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (photo_id, element, idx)
+);
 CREATE TABLE IF NOT EXISTS references_cles (
   reference text PRIMARY KEY,
   libelle text NOT NULL,
@@ -753,84 +774,6 @@ class LearningStore {
   }
 
   /**
-   * Questionnaire d'un scan : enregistré dans la table scan_feedback, puis chaque réponse règle les seuils :
-   * - creux réels vs détectés → sensibilité de détection des creux (×1,06 si trop de creux, ×0,94 si pas assez) ;
-   * - ombre restée / clé rognée → seuils du retrait d'ombre (comme l'avis du menu).
-   * Les autres réponses (butée, pointe, repères, détourage, qualité, priorités, commentaire) sont gardées pour
-   * l'analyse et les prochains réglages.
-   */
-  async form(id: string, rRecu: ScanForm) {
-    await this.load();
-    const effets: string[] = [];
-    // Questionnaire enregistré tel quel ; seules les réponses nouvelles pour ce scan entraînent les outils.
-    const { a: r, ignorees } = nouvellesReponses(rRecu, await this.reponsesDuScan(id));
-    if (ignorees.length) effets.push(`déjà appris pour ce scan (non réappliqué) : ${ignorees.join(', ')}`);
-    const real = r.creuxReel, det = r.creuxDetectes;
-    if (typeof real === 'number' && typeof det === 'number' && real >= 0 && det >= 0 && real !== det) {
-      const before = this.creuxSensitivity();
-      // Correction proportionnelle à l'écart (au lieu de ±6 % fixes) : 3 creux vus sur 6 → × 0,78 ; 6 sur 5 → × 1,07.
-      const ratio = real > 0 && det > 0 ? det / real : det > real ? 1.5 : 0.5;
-      const after = Math.max(0.3, Math.min(2, before * Math.pow(ratio, CREUX_EXPONENT)));
-      this.reglages.weights = [r3(after), this.reglages.weights[1], this.reglages.weights[2], this.reglages.weights[3], this.reglages.weights[4] ?? 0];
-      this.reglages.updates++;
-      effets.push(`sensibilité des creux ${before.toFixed(3)} → ${after.toFixed(3)} (${det} détectés, ${real} réels)`);
-    }
-    if (r.butee === 'trop-tete' || r.butee === 'trop-pointe') {
-      const before = this.buteeOffset();
-      const after = clampOffset(before + (r.butee === 'trop-tete' ? BUTEE_STEP : -BUTEE_STEP));
-      const w = this.reglages.weights;
-      this.reglages.weights = [w[0], w[1], w[2], w[3], after];
-      this.reglages.updates++;
-      effets.push(`cran de butée décalé ${r.butee === 'trop-tete' ? 'vers la pointe' : 'vers la tête'} (${(before * 100).toFixed(1)} % → ${(after * 100).toFixed(1)} % de la longueur)`);
-    }
-    effets.push(...this.trainPerceptrons(id, await perceptrons.descripteurs(id), r));
-    effets.push(...(await this.adjustSeuils(id, r).catch(() => [] as string[])));
-    // Lot 8 : facteur d'échelle de la référence utilisée pour ce scan (rendu.echelle.cle), corrigé par l'avis.
-    if (this.pg && (r.echelle === 'trop-grande' || r.echelle === 'trop-petite')) {
-      const pct = r.echelleEcart ? Number(r.echelleEcart) : 3;
-      const k = r.echelle === 'trop-petite' ? 1 + pct / 100 : 1 / (1 + pct / 100);
-      try {
-        const { rows } = await this.pg.query(
-          `UPDATE references_cles SET facteur_echelle = LEAST(1.3, GREATEST(0.77, facteur_echelle * $2)), avis_echelle = avis_echelle + 1, updated_at = now()
-           WHERE reference = (SELECT rendu->'echelle'->>'cle' FROM photos WHERE id = $1) RETURNING libelle, facteur_echelle`,
-          [id, k],
-        );
-        if (rows[0]) effets.push(`facteur d'échelle de ${rows[0].libelle} → ${Number(rows[0].facteur_echelle).toFixed(4)}`);
-      } catch (e) {
-        console.warn(`[cleservia] facteur d'échelle non mis à jour : ${(e as Error).message}`);
-      }
-    }
-    if (!effets.length) effets.push('réponses enregistrées (aucun réglage à corriger)');
-    const createdAt = new Date().toISOString();
-    this.saving = this.saving.then(async () => {
-      if (this.pg) {
-        await this.pg.query(
-          `INSERT INTO scan_feedback (photo_id, cle_type_reel, creux_reel, creux_detectes, ombre, butee, pointe, reperes, detourage, qualite, priorites, commentaire, reponses, effets)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
-          [id, rRecu.cleTypeReel ?? null, rRecu.creuxReel ?? null, rRecu.creuxDetectes ?? null, rRecu.ombre ?? null, rRecu.butee ?? null, rRecu.pointe ?? null, rRecu.reperes ?? null, null, rRecu.qualite ?? null, rRecu.priorites ?? [], rRecu.commentaire ?? null, JSON.stringify(rRecu), JSON.stringify(effets)],
-        );
-        if (r.ombre && r.ombre !== 'sans') await this.pg.query('UPDATE photos SET feedback = $2 WHERE id = $1', [id, r.ombre]);
-        await this.saveModel('questionnaire', id);
-      } else if (this.file) {
-        this.forms = [...this.forms, { photoId: id, createdAt, reponses: rRecu, effets }].slice(-MAX_FILE_PHOTOS);
-        const p = this.file.photos.find((x) => x.id === id);
-        if (p && r.ombre && r.ombre !== 'sans') p.feedback = r.ombre;
-        await this.saveFile();
-      }
-    }).catch((e: Error) => console.warn(`[cleservia] questionnaire non enregistré : ${e.message}`));
-    await this.saving;
-    // Données corrigées du scan (mesures reprises avec toutes les réponses reçues pour cette photo), en base.
-    const corrige = await this.corrigerScan(id).catch((e: Error) => {
-      console.warn(`[cleservia] données corrigées non enregistrées : ${e.message}`);
-      return null;
-    });
-    // Tous les 10 questionnaires : modèle réadapté sur l'ensemble des scans corrigés, en arrière-plan.
-    if (++this.depuisReentrainement >= REENTRAINEMENT_TOUS_LES) void this.reentrainer('reentrainement-auto').catch(() => null);
-    if (corrige) effets.push(corrige.corrections.length ? `données corrigées enregistrées — ${corrige.corrections.join(' ; ')}` : 'données du scan confirmées par le formulaire (aucune valeur à corriger)');
-    return { effets, corrige, ...this.info() };
-  }
-
-  /**
    * Supprime un scan et tout ce qui le concerne dans cleservia : photo (image, rendu, données corrigées), placement,
    * questionnaires, échelle saisie, échantillons de référence ; le compteur de sa référence fabricant est décrémenté.
    * L'historique des pondérations (table immuable) est gardé. Rend le nombre de lignes effacées par table.
@@ -848,10 +791,11 @@ class LearningStore {
               e AS (DELETE FROM echelles_saisies WHERE photo_id = $1 RETURNING 1),
               rp AS (DELETE FROM reference_profils WHERE photo_id = $1 RETURNING 1),
               ac AS (DELETE FROM actions_utilisateur WHERE photo_id = $1 RETURNING 1),
+              pm AS (DELETE FROM placements_manuels WHERE photo_id = $1 RETURNING 1),
               ph AS (DELETE FROM photos WHERE id = $1 RETURNING 1)
          SELECT (SELECT count(*) FROM ph)::int AS photos, (SELECT count(*) FROM pl)::int AS placements,
                 (SELECT count(*) FROM q)::int AS scan_feedback, (SELECT count(*) FROM e)::int AS echelles_saisies,
-                (SELECT count(*) FROM rp)::int AS reference_profils, (SELECT count(*) FROM ac)::int AS actions_utilisateur, (SELECT count(*) FROM fr)::int AS fabricant_references`,
+                (SELECT count(*) FROM rp)::int AS reference_profils, (SELECT count(*) FROM ac)::int AS actions_utilisateur, (SELECT count(*) FROM pm)::int AS placements_manuels, (SELECT count(*) FROM fr)::int AS fabricant_references`,
         [id],
       );
       Object.assign(out, rows[0] ?? {});
@@ -861,6 +805,7 @@ class LearningStore {
       this.forms = this.forms.filter((f) => f.photoId !== id);
       this.placementsFile = this.placementsFile.filter((x) => x.photoId !== id);
       this.actionsFile = this.actionsFile.filter((x) => x.photoId !== id);
+      this.manuelsMem.delete(id);
       Object.assign(out, { photos: n0 - this.file.photos.length, scan_feedback: f0 - this.forms.length, placements: p0 - this.placementsFile.length });
       await this.saveFile();
     }
@@ -879,16 +824,39 @@ class LearningStore {
     return { ok: true };
   }
 
-  /** Réponses déjà reçues pour un scan (fusionnées, la plus récente l'emporte), null s'il n'y en a aucune. */
-  private async reponsesDuScan(id: string): Promise<ScanForm | null> {
-    try {
-      const list: ScanForm[] = this.pg
-        ? (await this.pg.query('SELECT reponses FROM scan_feedback WHERE photo_id = $1 AND reponses IS NOT NULL ORDER BY id', [id])).rows.map((x) => x.reponses as ScanForm)
-        : this.forms.filter((f) => f.photoId === id).map((f) => f.reponses as ScanForm);
-      return list.length ? fusionnerReponses(list) : null;
-    } catch {
-      return null;
+  /** Placements manuels sans base (mémoire). */
+  private manuelsMem = new Map<string, PlacementManuel[]>();
+
+  /**
+   * Enregistre l'état courant de ce que l'utilisateur a placé à la main sur un scan : les éléments envoyés remplacent
+   * ceux de même nom (un repère retiré disparaît), en une seule requête.
+   */
+  async enregistrerPlacementsManuels(id: string, elements: PlacementManuel[]) {
+    await this.load();
+    const noms = [...new Set(elements.map((e) => e.element))];
+    if (this.pg) {
+      await this.pg.query(
+        `WITH d AS (DELETE FROM placements_manuels WHERE photo_id = $1 AND element = ANY($2::text[]) RETURNING 1)
+         INSERT INTO placements_manuels (photo_id, element, idx, donnees)
+         SELECT $1, e->>'element', COALESCE((e->>'idx')::int, 0), e->'donnees' FROM jsonb_array_elements($3::jsonb) e
+         ON CONFLICT (photo_id, element, idx) DO UPDATE SET donnees = EXCLUDED.donnees, updated_at = now()`,
+        [id, noms, JSON.stringify(elements)],
+      );
+    } else {
+      const reste = (this.manuelsMem.get(id) ?? []).filter((e) => !noms.includes(e.element));
+      this.manuelsMem.set(id, [...reste, ...elements]);
     }
+    // Valeurs réelles du rapport : données corrigées du scan recalculées (profondeurs, creux, type affichés).
+    if (noms.includes('valeurs-reelles')) await this.corrigerScan(id).catch(() => null);
+    return { ok: true, elements: elements.length };
+  }
+
+  /** Placements manuels d'un scan (un élément par ligne). */
+  async placementsManuels(id: string): Promise<Array<Record<string, unknown>>> {
+    await this.load();
+    if (!this.pg) return (this.manuelsMem.get(id) ?? []).map((e) => ({ ...e }));
+    const { rows } = await this.pg.query('SELECT element, idx, donnees, created_at, updated_at FROM placements_manuels WHERE photo_id = $1 ORDER BY element, idx', [id]).catch(() => ({ rows: [] }));
+    return rows;
   }
 
   /** Dernier réentraînement (résumé) et questionnaires reçus depuis. */
@@ -1040,15 +1008,18 @@ class LearningStore {
   async corrigerScan(id: string): Promise<DonneesCorrigees | null> {
     await this.load();
     if (this.pg) {
-      const [ph, pl, fb] = await Promise.all([
+      const [ph, pl, fb, vr] = await Promise.all([
         this.pg.query('SELECT cle_type, creux, rendu FROM photos WHERE id = $1', [id]),
         this.pg.query('SELECT mesures FROM placements WHERE photo_id = $1', [id]),
         this.pg.query('SELECT reponses, created_at FROM scan_feedback WHERE photo_id = $1 ORDER BY created_at', [id]),
+        // Valeurs réelles saisies depuis le rapport (placements manuels) : elles l'emportent sur les anciennes réponses.
+        this.pg.query(`SELECT donnees AS reponses, updated_at AS created_at FROM placements_manuels WHERE photo_id = $1 AND element = 'valeurs-reelles'`, [id]).catch(() => ({ rows: [] })),
       ]);
-      if (!ph.rows[0] || !fb.rows.length) return null;
+      const reponses = [...fb.rows, ...vr.rows.filter((r) => r.reponses && typeof r.reponses === 'object')];
+      if (!ph.rows[0] || !reponses.length) return null;
       const mesure = mesuresDuScan(ph.rows[0].cle_type, ph.rows[0].creux, (ph.rows[0].rendu as Record<string, unknown>) ?? null, (pl.rows[0]?.mesures as Record<string, unknown>) ?? null);
-      const dernier = fb.rows[fb.rows.length - 1].created_at;
-      const c = corrigerDonnees(mesure, fusionnerReponses(fb.rows.map((r) => (r.reponses as ScanForm) ?? {})), fb.rows.length, new Date(dernier as string).toISOString());
+      const dernier = reponses[reponses.length - 1].created_at;
+      const c = corrigerDonnees(mesure, fusionnerReponses(reponses.map((r) => (r.reponses as ScanForm) ?? {})), reponses.length, new Date(dernier as string).toISOString());
       await this.pg.query('UPDATE photos SET corrige = $2::jsonb WHERE id = $1', [id, JSON.stringify(c)]);
       return c;
     }
@@ -1231,18 +1202,6 @@ class LearningStore {
     return rows;
   }
 
-  /** Derniers questionnaires (table scan_feedback), plus récents d'abord. */
-  async questionnaires(limit = 50) {
-    await this.load();
-    const n = Math.max(1, Math.min(500, Math.round(limit) || 50));
-    if (!this.pg) return [...this.forms].reverse().slice(0, n);
-    const { rows } = await this.pg.query(
-      'SELECT id, created_at, photo_id, cle_type_reel, creux_reel, creux_detectes, ombre, butee, pointe, reperes, detourage, qualite, priorites, commentaire, effets FROM scan_feedback ORDER BY id DESC LIMIT $1',
-      [n],
-    );
-    return rows;
-  }
-
   /**
    * Tableau de bord du modèle : précision mesurée par les questionnaires (creux exacts, écart moyen, ombre / butée /
    * pointe / repères / détourage jugés bons) et évolution des réglages clés d'après l'historique « ponderations ».
@@ -1385,6 +1344,7 @@ class LearningStore {
           await pg.query('DELETE FROM placements WHERE photo_id = ANY($1::uuid[])', [ids]);
           await pg.query('DELETE FROM scan_feedback WHERE photo_id = ANY($1::uuid[])', [ids]);
           await pg.query('DELETE FROM actions_utilisateur WHERE photo_id = ANY($1::uuid[])', [ids]);
+          await pg.query('DELETE FROM placements_manuels WHERE photo_id = ANY($1::uuid[])', [ids]);
           console.log(`[cleservia] base pleine : ${ids.length} scans les plus anciens résumés (cumul_jours) puis effacés (passe ${pass + 1}).`);
         }
         for (const t of LOG_TABLES) await pg.query(`VACUUM FULL ${t}`);
@@ -1525,6 +1485,7 @@ class LearningStore {
     questionnaires: Array<Record<string, unknown>>;
     actions: Array<Record<string, unknown>>;
     echelle: Record<string, unknown> | null;
+    placementsManuels: Array<Record<string, unknown>>;
   }> {
     await this.load();
     if (this.pg) {
@@ -1540,7 +1501,7 @@ class LearningStore {
         this.pg.query('SELECT created_at, type, details FROM actions_utilisateur WHERE photo_id = $1 ORDER BY id', [id]).catch(() => ({ rows: [] })),
         this.pg.query('SELECT * FROM echelles_saisies WHERE photo_id = $1', [id]).catch(() => ({ rows: [] })),
       ]);
-      return { photo: ph.rows[0] ?? null, placement: pl.rows[0] ?? null, questionnaires: fb.rows, actions: ac.rows, echelle: ec.rows[0] ?? null };
+      return { photo: ph.rows[0] ?? null, placement: pl.rows[0] ?? null, questionnaires: fb.rows, actions: ac.rows, echelle: ec.rows[0] ?? null, placementsManuels: await this.placementsManuels(id) };
     }
     const photo = this.file?.photos.find((x) => x.id === id) ?? null;
     const placement = this.placementsFile.find((x) => x.photoId === id) ?? null;
@@ -1550,6 +1511,7 @@ class LearningStore {
       questionnaires: this.forms.filter((f) => f.photoId === id) as unknown as Array<Record<string, unknown>>,
       actions: this.actionsFile.filter((a) => a.photoId === id).map(({ photoId: _p, ...a }) => a),
       echelle: null,
+      placementsManuels: await this.placementsManuels(id),
     };
   }
 
@@ -1671,7 +1633,7 @@ class LearningStore {
   async tableCounts(): Promise<Record<string, number>> {
     await this.load();
     if (!this.pg) return { photos: this.file?.photos.length ?? 0, placements: this.placementsFile.length, scan_feedback: this.forms.length };
-    const tables = ['photos', 'placements', 'scan_feedback', 'ponderations', 'perceptrons', 'references_cles', 'reference_profils', 'shadow_model'];
+    const tables = ['photos', 'placements', 'placements_manuels', 'actions_utilisateur', 'scan_feedback', 'ponderations', 'perceptrons', 'references_cles', 'reference_profils', 'shadow_model'];
     const { rows } = await this.pg.query(
       `SELECT t, (xpath('/row/c/text()', query_to_xml(format('SELECT count(*) AS c FROM %I', t), false, true, '')))[1]::text::int AS n
          FROM unnest($1::text[]) AS t WHERE to_regclass(t) IS NOT NULL`,

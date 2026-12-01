@@ -67,7 +67,7 @@ export function DepthsDialog({ onClose }: { onClose: () => void }) {
   const [edition, setEdition] = useState<string | null>(null);
   const [actionErr, setActionErr] = useState<string | null>(null);
   const supprimer = (r: api.ScanDepths) => {
-    if (!window.confirm('Supprimer ce scan et toutes ses données en base (photo, placement, questionnaires, échelle, référence) ? Cette action est définitive.')) return;
+    if (!window.confirm('Supprimer ce scan et toutes ses données en base (photo, placement, placements manuels, saisies, échelle, référence) ? Cette action est définitive.')) return;
     setActionErr(null);
     api
       .supprimerScan(r.id)
@@ -342,7 +342,8 @@ export function DepthsDialog({ onClose }: { onClose: () => void }) {
 
 /**
  * Modification d'un scan : type, nombre de creux, profils, profondeur de chaque creux (mm, au millième), fabricant et
- * référence. Enregistré comme un questionnaire (données corrigées du scan, l'apprentissage en tient compte).
+ * référence. Enregistré avec les placements manuels du scan (élément « valeurs-reelles », table placements_manuels) ;
+ * les données corrigées du scan sont recalculées dessus.
  */
 function ScanEditor({ scan, onDone, onError }: { scan: api.ScanDepths; onDone: () => void; onError: (m: string | null) => void }) {
   const e = effectif(scan);
@@ -452,13 +453,34 @@ const ACTIONS: Record<string, string> = {
   'fabricant-reference': 'Fabricant / référence',
   'modification-rapport': 'Modifié depuis le rapport',
   'cle-retournee': 'Clé retournée (dents de l’autre côté)',
+  orientation: 'Orientation (boussole)',
+};
+
+/** Noms lisibles des éléments placés à la main (table placements_manuels). */
+const ELEMENTS: Record<string, string> = {
+  orientation: 'Orientation',
+  axes: 'Axes X / Y',
+  butee: 'Butée',
+  pointe: 'Pointe',
+  'barre-haut': 'Côté haut lame',
+  'barre-bas': 'Côté bas lame',
+  reperes: 'Repères de creux',
+  echelle: 'Échelle saisie',
+  'nombre-creux': 'Nombre de creux',
+  'double-profil': 'Double profil',
+  avis: 'Avis repérage / ombre',
+  corrections: 'Déplacements cumulés (px)',
+  validation: 'Validation',
+  'valeurs-reelles': 'Valeurs réelles (rapport)',
 };
 
 /** Noms lisibles des tables de la base. */
 const TABLES: Record<string, string> = {
   photos: 'Scans',
   placements: 'Placements',
-  scan_feedback: 'Questionnaires',
+  placements_manuels: 'Placements manuels',
+  actions_utilisateur: 'Saisies utilisateur',
+  scan_feedback: 'Anciens questionnaires (gardés)',
   ponderations: 'Pondérations',
   perceptrons: 'Perceptrons',
   references_cles: 'Références',
@@ -496,10 +518,23 @@ function ScanDetailView({ id, detail }: { id: string; detail: api.ScanDetail | s
       ) : (
         <p className="m-0 text-xs text-slate-500">Aucune saisie ni modification de l’utilisateur enregistrée pour ce scan.</p>
       )}
-      {detail.questionnaires.length ? (
-        detail.questionnaires.map((q, i) => <Section key={i} title={`Questionnaire ${i + 1} (table scan_feedback)`} value={q} />)
+      {detail.placementsManuels?.length ? (
+        <details open className="rounded-xl bg-slate-50 p-2 ring-1 ring-slate-200">
+          <summary className="cursor-pointer text-xs font-bold text-slate-800">Placé à la main ({detail.placementsManuels.length}, table placements_manuels)</summary>
+          <ul className="m-0 mt-1.5 list-none space-y-1 p-0 text-[11px]">
+            {detail.placementsManuels.map((e, i) => (
+              <li key={i}>
+                <b className="text-slate-800">{ELEMENTS[e.element] ?? e.element}</b>
+                {e.idx ? ` ${e.idx}` : ''} {e.updated_at && <span className="text-slate-500">· {date(String(e.updated_at))}</span>}
+                <div className="mt-0.5">
+                  <Value v={e.donnees} />
+                </div>
+              </li>
+            ))}
+          </ul>
+        </details>
       ) : (
-        <p className="m-0 text-xs text-slate-500">Aucun questionnaire enregistré pour ce scan.</p>
+        <p className="m-0 text-xs text-slate-500">Rien de placé à la main pour ce scan.</p>
       )}
     </div>
   );

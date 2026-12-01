@@ -18,6 +18,8 @@ import SwapVertIcon from '@mui/icons-material/SwapVert';
 import TaskAltIcon from '@mui/icons-material/TaskAlt';
 import LockIcon from '@mui/icons-material/Lock';
 import SettingsIcon from '@mui/icons-material/Settings';
+import ExploreIcon from '@mui/icons-material/Explore';
+import { Compass } from './components/Compass';
 import { ParametresAffichage } from './components/ParametresAffichage';
 import { creuxParMinimums } from './lib/creux-minimums';
 import { AFFICHAGE_DEFAUT, type Affichage } from './types';
@@ -81,7 +83,7 @@ function ordonnerReperes(list: Annotation[], frame: KeyFrame | null | undefined)
   return list.map((a) => ({ a, x: x(a) })).sort((p, q) => p.x - q.x).map((e) => e.a);
 }
 
-/** Corrections faites à la main sur une photo, cumulées puis envoyées à cleservia (affinage de chaque outil). */
+/** Corrections faites à la main sur une photo (déplacements cumulés), enregistrées avec les placements manuels. */
 interface Corrections {
   imageId: string;
   butee: number;
@@ -97,11 +99,10 @@ interface Corrections {
   /** Avis sur le repérage de la clé et l'outil ombre / clé. */
   reperage: 'ok' | 'fond' | 'rogne' | null;
   ombre: 'ok' | 'ombre' | 'rogne' | null;
-  timer: number | null;
 }
 const correctionsVides = (imageId: string): Corrections => ({
   imageId, butee: 0, pointe: 0, axe: 0, creux: [], reperes: 0, plat: 0, dent: 0, ajoutes: 0, retires: 0, double: null,
-  reperage: null, ombre: null, timer: null,
+  reperage: null, ombre: null,
 });
 
 export default function App() {
@@ -148,6 +149,8 @@ export default function App() {
   /** Écart réel saisi par l'utilisateur entre chaque repère et le précédent (le premier : la butée), en mm ; null = non saisi. */
   const [, setMarkerMm] = useState<Array<number | null>>([]);
   const [mode, setMode] = useState<Mode>('pan');
+  /** Boussole d'orientation affichée (outil Orientation). */
+  const [boussole, setBoussole] = useState(false);
   const [annotationStart, setAnnotationStart] = useState<Point | null>(null);
   const [brightness, setBrightness] = useState(0);
   const [contrast, setContrast] = useState(1);
@@ -670,8 +673,11 @@ export default function App() {
    * (ou prend la même tant qu'aucune échelle en mm n'existe).
    */
   /** Journal en base de chaque saisie / modification de l'utilisateur pour le scan affiché. */
+  /** Journal de l'action (actions_utilisateur) et enregistrement différé de l'état des placements manuels. */
   const noter = (type: string, details: unknown) => {
-    if (image) api.noterAction(image.id, type, details);
+    if (!image) return;
+    api.noterAction(image.id, type, details);
+    planifierManuels();
   };
   const pt2 = (p: Point) => [Math.round(p[0] * 10) / 10, Math.round(p[1] * 10) / 10];
   const seg2 = (a: Annotation) => [pt2(a[0]), pt2(a[1])];
@@ -841,87 +847,80 @@ export default function App() {
   }, [dense]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /**
-   * Corrections faites à la main (outils replacés), cumulées par photo puis envoyées à cleservia 8 s après le dernier
-   * glissement, à la place du questionnaire : elles recalibrent le modèle (butée, pointe, axe, creux, profondeurs) et
-   * sont enregistrées en base avec le placement corrigé.
+   * Placements faits à la main, enregistrés en base (table placements_manuels) 1,5 s après la dernière action de
+   * l'utilisateur : orientation, axes, butée, pointe, barres, repères de creux (avec leur profondeur), échelle saisie,
+   * nombre de creux, double profil, avis, déplacements cumulés et validation. Remplace l'ancien questionnaire.
    */
   const corr = useRef<Corrections | null>(null);
   const corrOf = (id: string) => {
-    if (corr.current?.imageId !== id) {
-      if (corr.current?.timer != null) window.clearTimeout(corr.current.timer);
-      corr.current = correctionsVides(id);
-    }
+    if (corr.current?.imageId !== id) corr.current = correctionsVides(id);
     return corr.current;
   };
-  /** Envoie les corrections en attente ; `validation` : placement validé et fixé (le reste est confirmé juste). */
-  const sendCorrections = async (validation?: { valideLe: string }) => {
-    if (!image || !axes) return;
-    const enAttente = corr.current?.imageId === image.id ? corr.current : null;
-    if (!enAttente && !validation) return;
-    if (enAttente?.timer != null) window.clearTimeout(enAttente.timer);
-    const c = enAttente ?? correctionsVides(image.id);
-    corr.current = null;
-    const len = Math.max(1, axes.frame.lengthPx);
-    const ecart = (px: number) => (Math.abs(px) / len < 0.02 ? 'petit' : Math.abs(px) / len < 0.06 ? 'moyen' : 'grand');
-    const r: Record<string, unknown> = { creuxDetectes: dense?.stats.count ?? null };
-    // Butée replacée vers la pointe (+X) : le cran automatique était trop vers la tête.
-    if (Math.abs(c.butee) >= 1) Object.assign(r, { butee: c.butee > 0 ? 'trop-tete' : 'trop-pointe', buteeEcart: ecart(c.butee) });
-    // Pointe allongée : la pointe automatique était trop courte.
-    if (Math.abs(c.pointe) >= 1) Object.assign(r, { pointe: c.pointe > 0 ? 'courte' : 'longue', pointeEcart: ecart(c.pointe) });
-    // Échelle remontée vers les dents (+Y) : l'axe automatique était trop bas.
-    if (Math.abs(c.axe) >= 1) Object.assign(r, { axe: c.axe > 0 ? 'trop-bas' : 'trop-haut', axeEcart: ecart(c.axe * 4) });
-    // Validation : ce qui n'a pas été corrigé est confirmé juste (bonne réponse pour les perceptrons).
-    // Avis sur les outils sans poignée (repérage de la clé, ombre / clé).
-    if (c.reperage) r.reperage = c.reperage;
-    if (c.ombre) r.ombre = c.ombre;
-    if (validation) Object.assign(r, { butee: 'ok', pointe: 'ok', axe: 'ok', reperes: 'ok', positionCreux: 'ok', reperage: 'ok', ...Object.fromEntries(Object.entries(r)) });
-    if (c.ajoutes || c.retires) {
-      // Repères ajoutés : il manquait des creux ; retirés : il y en avait de trop.
-      r.reperes = c.retires > c.ajoutes ? 'trop' : 'manquants';
-      r.creuxReel = annotations.length;
+  const manuelTimer = useRef<number | null>(null);
+  const enregistrerManuels = async (validation?: { valideLe: string }) => {
+    if (manuelTimer.current != null) window.clearTimeout(manuelTimer.current);
+    manuelTimer.current = null;
+    if (!image) return;
+    const r1 = (v: number) => Math.round(v * 10) / 10;
+    const pt = (p: Point): Point => [r1(p[0]), r1(p[1])];
+    const pl = placeOf(image);
+    const elements: Array<{ element: string; idx?: number; donnees: unknown }> = [
+      {
+        element: 'orientation',
+        donnees: { angleDeg: Math.round(((pl.angle * 180) / Math.PI) * 100) / 100, miroir: !!pl.flip, retournee: !!(confianceDents?.imageId === image.id && confianceDents.inverse) },
+      },
+    ];
+    if (axes) {
+      const f = axes.frame;
+      const lu = Math.hypot(f.u[0], f.u[1]) || 1;
+      const u: Point = [f.u[0] / lu, f.u[1] / lu];
+      elements.push(
+        { element: 'axes', donnees: { origine: pt(f.origin), u, n: yDir(f), longueurPx: r1(f.lengthPx), unite: axes.unit, mmPerPx: axes.mmPerPx, mmPerPxY: axes.mmPerPxY ?? null } },
+        { element: 'butee', donnees: { point: pt(f.origin) } },
+        { element: 'pointe', donnees: { point: pt([f.origin[0] + f.lengthPx * u[0], f.origin[1] + f.lengthPx * u[1]]) } },
+      );
     }
-    if (c.double !== null || validation) r.doubleProfil = (c.double ?? double) ? 'oui' : 'non';
-    if (validation && axes.unit === 'mm' && markerDepthsRef.current?.length) r.profondeursReelles = markerDepthsRef.current;
-    if (c.reperes) {
-      // Repère replacé : sa POSITION était fausse, le creux est bien réel (plus « repères faux », qui marquait à tort un
-      // creux comme inexistant à chaque glissement).
-      const moy = c.creux.length ? c.creux.reduce((a, b) => a + b, 0) / c.creux.length : 0;
-      // Repères ramenés vers la pointe (+X) : les creux automatiques étaient placés trop vers la tête.
-      r.positionCreux = Math.abs(moy) < 1 ? 'ok' : moy > 0 ? 'vers-tete' : 'vers-pointe';
-      // Profondeurs des repères replacés (mm), données comme profondeurs réelles.
-      if (axes.unit === 'mm' && markerDepthsRef.current?.length) r.profondeursReelles = markerDepthsRef.current;
+    (editedGuides ?? []).forEach((g, i) => elements.push({ element: i === 0 ? 'barre-haut' : 'barre-bas', donnees: { libelle: g.label, seg: [pt(g.seg[0]), pt(g.seg[1])] } }));
+    const prof = markerDepthsRef.current ?? [];
+    elements.push({ element: 'reperes', donnees: gluedRef.current.map((a, i) => ({ n: i + 1, seg: [pt(a[0]), pt(a[1])], profondeurMm: prof[i] ?? null })) });
+    const ef = echelleFixe.current?.imageId === image.id ? echelleFixe.current : null;
+    elements.push(
+      { element: 'echelle', donnees: ef ? { ...ef.echelle, saisie: ef.saisie } : null },
+      { element: 'nombre-creux', donnees: nbCreuxSaisi?.imageId === image.id ? nbCreuxSaisi.n : null },
+      { element: 'double-profil', donnees: double },
+    );
+    const c = corr.current?.imageId === image.id ? corr.current : null;
+    if (c) {
+      elements.push(
+        { element: 'avis', donnees: { reperage: c.reperage, ombre: c.ombre } },
+        { element: 'corrections', donnees: { buteePx: c.butee, pointePx: c.pointe, axePx: c.axe, creuxPx: c.creux, reperesReplaces: c.reperes, cotePlatPx: c.plat, dentHautePx: c.dent, reperesAjoutes: c.ajoutes, reperesRetires: c.retires } },
+      );
     }
-    const h = hints.current.get(image.id);
-    Object.assign(r, {
-      miroirApplique: !!h?.miroir,
-      retourneeApplique: !!h?.retournee,
-      commentaire: validation ? 'Placement validé et fixé par l’utilisateur.' : 'Corrections par replacement manuel des outils (sans questionnaire).',
-    });
-    const s = dense?.stats;
-    const corrections = { buteePx: c.butee, pointePx: c.pointe, axePx: c.axe, creuxPx: c.creux, reperesReplaces: c.reperes, cotePlatPx: c.plat, dentHautePx: c.dent, reperesAjoutes: c.ajoutes, reperesRetires: c.retires, doubleProfil: c.double, reperage: c.reperage, ombre: c.ombre };
-    pushPlacementRef.current(corrections, validation);
+    if (validation || fixe) elements.push({ element: 'validation', donnees: validation ?? { valideLe: valide?.at ?? null } });
+    else elements.push({ element: 'validation', donnees: null });
+    if (validation) pushPlacementRef.current(c ? { manuel: true } : undefined, validation);
     try {
-      const res = await api.sendScanForm(image, r, s ? { creux: s.count, depthMax: s.depthMax, depthStd: s.depthStd, nominal: s.nominal, removedPercent: s.removedPercent } : undefined);
-      const effets = res.effets.length ? ` : ${res.effets.join(' ; ')}` : '';
-      setInfo(validation ? `Placement validé, fixé et enregistré dans cleservia${effets}.` : `Corrections enregistrées dans cleservia${effets}.`);
+      await api.placementsManuels(image.id, elements);
+      if (validation) setInfo('Placement validé, fixé et enregistré en base.');
     } catch (e) {
-      setInfo(`${validation ? 'Placement fixé mais non enregistré' : 'Corrections non enregistrées'} : ${errorText(e)}.`);
+      if (validation) setInfo(`Placement fixé mais non enregistré : ${errorText(e)}.`);
     }
   };
-  const sendCorrectionsRef = useRef(sendCorrections);
-  sendCorrectionsRef.current = sendCorrections;
-  // Photo quittée (nouvelle photo, autre scan) : les corrections en attente partent avec la photo et les axes qu'elle
-  // avait (fonction de ce rendu), au lieu d'être perdues.
-  // Mis à jour APRÈS chaque rendu (les nettoyages passent avant) : au changement de photo, il vaut encore la fonction
-  // du rendu précédent.
-  const envoiPhotoQuittee = useRef(sendCorrections);
+  const enregistrerManuelsRef = useRef(enregistrerManuels);
+  enregistrerManuelsRef.current = enregistrerManuels;
+  /** Enregistrement différé (1,5 s après la dernière action de l'utilisateur). */
+  const planifierManuels = () => {
+    if (manuelTimer.current != null) window.clearTimeout(manuelTimer.current);
+    manuelTimer.current = window.setTimeout(() => void enregistrerManuelsRef.current(), 1500);
+  };
+  // Photo quittée : les placements en attente partent avec la photo qu'ils concernent (fonction de ce rendu).
+  const envoiPhotoQuittee = useRef(enregistrerManuels);
   useEffect(() => {
-    envoiPhotoQuittee.current = sendCorrections;
+    envoiPhotoQuittee.current = enregistrerManuels;
   });
   useEffect(() => {
-    const id = image?.id;
     return () => {
-      if (id && corr.current?.imageId === id && corr.current.timer != null) void envoiPhotoQuittee.current();
+      if (manuelTimer.current != null) void envoiPhotoQuittee.current();
     };
   }, [image?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -940,7 +939,7 @@ export default function App() {
     setMode('pan');
     setAnnotationStart(null);
     setInfo('Placement validé : enregistrement dans cleservia…');
-    void sendCorrectionsRef.current({ valideLe });
+    void enregistrerManuelsRef.current({ valideLe });
   };
   /** Bascule clé à double profil / un seul profil (barres et couleurs des repères suivent ; appris par cleservia). */
   const basculerDouble = () => {
@@ -951,14 +950,11 @@ export default function App() {
     noteCorrection((c) => (c.double = v));
     setInfo(v ? 'Double profil : creux du côté haut lame en jaune, du côté bas lame en violet.' : 'Un seul profil : creux entre le côté haut lame et le côté bas lame.');
   };
-  /** Ajoute une correction manuelle et (re)lance l'envoi différé. */
+  /** Ajoute une correction manuelle (déplacements cumulés) et relance l'enregistrement différé des placements. */
   const noteCorrection = (apply: (c: NonNullable<typeof corr.current>) => void) => {
     if (!image) return;
-    const c = corrOf(image.id);
-    apply(c);
-    if (c.timer != null) window.clearTimeout(c.timer);
-    // Envoi après 8 s sans nouvelle correction : une série de glissements part en un seul questionnaire.
-    c.timer = window.setTimeout(() => void sendCorrectionsRef.current(), 8000);
+    apply(corrOf(image.id));
+    planifierManuels();
   };
   const buteeFromDense = dense?.lines.length && dense.lines[0].x < 1 ? dense.lines[0].heightPx : undefined;
   // Lot 11 : objets passés à la visionneuse mémorisés : un rendu sans changement ne redessine rien.
@@ -1279,6 +1275,41 @@ export default function App() {
       // Cran de butée et pointe placés automatiquement dès l'envoi (repère de la clé en pixels si impossible).
       await autoPlaceEnds(img);
     });
+
+  /**
+   * Boussole : la photo affichée tourne (la photo elle-même n'est pas modifiée) ; les axes suivent l'affichage.
+   * Chaque réglage est noté (journal) et enregistré avec les placements manuels, une fois la rotation terminée.
+   */
+  const orientationTimer = useRef<number | null>(null);
+  const noterOrientation = (angle: number, miroir: boolean) => {
+    if (orientationTimer.current != null) window.clearTimeout(orientationTimer.current);
+    orientationTimer.current = window.setTimeout(() => noter('orientation', { angleDeg: Math.round(((angle * 180) / Math.PI) * 100) / 100, miroir }), 600);
+  };
+  const tournerPhoto = (angle: number) => {
+    if (!image) return;
+    const pl = placeOf(image);
+    setImage({ ...image, place: { ...pl, angle } });
+    setAxes((a) => {
+      if (!a) return a;
+      const al = alignFrameToDisplay(a.frame, angle, pl.flip);
+      return { ...a, frame: { ...a.frame, u: al.u, n: al.n } };
+    });
+    noterOrientation(angle, !!pl.flip);
+  };
+  /** Miroir de l'affichage (gauche ↔ droite) ; la photo elle-même n'est pas modifiée. */
+  const basculerMiroir = () => {
+    if (!image) return;
+    const pl = placeOf(image);
+    const flip = !pl.flip;
+    setImage({ ...image, place: { ...pl, flip } });
+    setAxes((a) => {
+      if (!a) return a;
+      const al = alignFrameToDisplay(a.frame, pl.angle, flip);
+      return { ...a, frame: { ...a.frame, u: al.u, n: al.n } };
+    });
+    noterOrientation(pl.angle, flip);
+    setInfo(flip ? 'Photo affichée en miroir.' : 'Miroir retiré.');
+  };
 
   /**
    * Retourner la clé (dents de l'autre côté) : l'orientation automatique s'est trompée. Le serveur inverse le repère de
@@ -1691,13 +1722,15 @@ export default function App() {
     },
     { id: 'double', label: 'Double profil', icon: <SwapVertIcon fontSize="small" />, onClick: basculerDouble, active: double, needsImage: true, locked: true },
     {
-      id: 'retourner',
-      label: confianceDents && image && confianceDents.imageId === image.id && confianceDents.confiance < 0.35 ? 'Retourner ⚠' : 'Retourner',
-      icon: <SwapVertIcon fontSize="small" sx={{ transform: 'rotate(90deg)' }} />,
-      onClick: retournerCle,
-      active: !!(confianceDents && image && confianceDents.imageId === image.id && confianceDents.inverse),
+      id: 'orient',
+      label: confianceDents && image && confianceDents.imageId === image.id && confianceDents.confiance < 0.35 ? 'Orientation ⚠' : 'Orientation',
+      icon: <ExploreIcon fontSize="small" />,
+      onClick: () => {
+        setBoussole(!boussole);
+        setInfo(boussole ? 'Boussole fermée.' : 'Boussole : glissez la rose pour tourner la photo, ↺ / ↻ pour un quart de tour, Miroir, Retourner (dents de l’autre côté). Déplacez-la par sa poignée.');
+      },
+      active: boussole,
       needsImage: true,
-      locked: true,
     },
     { id: 'parametres', label: 'Paramètres', icon: <SettingsIcon fontSize="small" />, onClick: () => setParametresOpen(true), active: parametresOpen },
     { id: 'valider', label: fixe ? 'Validé' : 'Valider', icon: fixe ? <LockIcon fontSize="small" /> : <TaskAltIcon fontSize="small" />, onClick: valider, active: fixe, needsImage: true },
@@ -1845,9 +1878,21 @@ export default function App() {
                   ? undefined
                   : (outil, v) => {
                       noteCorrection((c) => Object.assign(c, { [outil]: v }));
-                      setInfo(`Avis « ${outil === 'reperage' ? 'repérage' : 'ombre'} » noté : envoyé à cleservia après 8 s (affine l’outil sur les prochaines photos).`);
+                      setInfo(`Avis « ${outil === 'reperage' ? 'repérage' : 'ombre'} » noté et enregistré avec les placements.`);
                     }
               }
+            />
+          )}
+          {image && boussole && (
+            <Compass
+              angle={placeOf(image).angle}
+              miroir={!!placeOf(image).flip}
+              retournee={!!(confianceDents && confianceDents.imageId === image.id && confianceDents.inverse)}
+              onAngle={tournerPhoto}
+              onMiroir={basculerMiroir}
+              onRetourner={retournerCle}
+              onFermer={() => setBoussole(false)}
+              disabled={fixe || busy}
             />
           )}
           {chargement && <LoadingSteps etapes={etapes} compact={mobile} attente={attente} />}
