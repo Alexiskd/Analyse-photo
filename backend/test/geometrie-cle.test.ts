@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { maskOf } from './helpers';
 import { keyFrame, segment } from '../src/analysis/mesure/segmentation';
-import { geoFeatures, poidsGeo, profilCle, reperageGeometrique } from '../src/analysis/mesure/geometrie-cle';
+import { coteDents, geoFeatures, poidsGeo, profilCle, reperageGeometrique, rugositeBords } from '../src/analysis/mesure/geometrie-cle';
 
 /** Clé horizontale : tête ronde (x < 300), lame 300 → 1100 avec entailles en V, pointe en biseau. */
 function cleSynthetique(tete: 'ronde' | 'carree') {
@@ -48,4 +48,31 @@ test('poids de la géométrie : prudent sans apprentissage, appris sinon', () =>
   assert.equal(poidsGeo(0.9, 0.2, null), 0);
   assert.equal(poidsGeo(0.2, 0.01, null), 0);
   assert.equal(poidsGeo(0.9, 0.2, 0.8), 0.8);
+});
+
+test('côté des dents par la rugosité : dents en bas sur une photo agrandie et adoucie (upscale)', () => {
+  const { rgb, w, h } = cleSynthetique('ronde');
+  // Retournée (dents en bas) puis agrandie ×2 avec adoucissement (moyenne 3×3), comme un upscale.
+  const W = w * 2, H = h * 2;
+  const big = new Uint8Array(W * H * 3);
+  for (let y = 0; y < H; y++)
+    for (let x = 0; x < W; x++) {
+      const sy = h - 1 - Math.floor(y / 2), sx = Math.floor(x / 2);
+      let s = 0, n = 0;
+      for (let dy = -1; dy <= 1; dy++)
+        for (let dx = -1; dx <= 1; dx++) {
+          const yy = Math.min(h - 1, Math.max(0, sy + dy)), xx = Math.min(w - 1, Math.max(0, sx + dx));
+          s += rgb[(yy * w + xx) * 3];
+          n++;
+        }
+      const i = (y * W + x) * 3;
+      big[i] = big[i + 1] = big[i + 2] = Math.round(s / n);
+    }
+  const seg = segment(maskOf(big, W, H), W, H);
+  const f = keyFrame(seg)!;
+  // Repère imposé avec Y vers le haut de l'image : les dents (en bas) sont du côté Y négatif.
+  const pc = profilCle(seg, { ...f, u: [1, 0], n: [0, -1] })!;
+  const r = rugositeBords(pc, 0.45 * pc.nb, 0.9 * pc.nb);
+  assert.equal(coteDents(r), -1, JSON.stringify(r));
+  assert.equal(coteDents({ haut: 3, bas: 3 }), 0);
 });

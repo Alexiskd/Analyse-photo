@@ -260,3 +260,38 @@ export function poidsGeo(score: number, ecart: number, appris: number | null): n
   if (appris !== null) return Math.max(0, Math.min(1, appris));
   return Math.abs(ecart) < 0.05 ? 0.3 : 0;
 }
+
+/**
+ * Rugosité des deux bords de la lame (colonnes [a, b) du contexte) : écart médian absolu au tracé d'une droite ajustée
+ * (moindres carrés) sur le haut puis sur le bas. Le bord des dents est rugueux, le dos est droit — ce qui reste vrai
+ * sur une photo agrandie (upscale), où les arêtes adoucies trompent les détecteurs fondés sur les marches.
+ */
+export function rugositeBords(p: ProfilCle, a: number, b: number): { haut: number; bas: number } | null {
+  const lo = Math.max(0, Math.floor(a)), hiK = Math.min(p.nb, Math.floor(b));
+  const haut = rugosite(Array.from(p.hi.subarray(lo, hiK))), bas = rugosite(Array.from(p.lo.subarray(lo, hiK)));
+  return Number.isFinite(haut) && Number.isFinite(bas) ? { haut, bas } : null;
+}
+
+/** Écart médian absolu d'un bord (valeurs par colonne) à sa droite des moindres carrés ; NaN si trop peu de colonnes. */
+export function rugosite(v: ArrayLike<number>): number {
+  const pts: Array<[number, number]> = [];
+  for (let k = 0; k < v.length; k++) if (Number.isFinite(v[k])) pts.push([k, v[k]]);
+  if (pts.length < 10) return NaN;
+  const n = pts.length;
+  const mx = pts.reduce((s, q) => s + q[0], 0) / n, my = pts.reduce((s, q) => s + q[1], 0) / n;
+  let sxy = 0, sxx = 0;
+  for (const [x, y] of pts) (sxy += (x - mx) * (y - my)), (sxx += (x - mx) ** 2);
+  const pente = sxx ? sxy / sxx : 0;
+  const res = pts.map(([x, y]) => Math.abs(y - (my + pente * (x - mx)))).sort((u, w) => u - w);
+  return res[Math.floor(n / 2)];
+}
+
+/**
+ * Côté des dents d'après la rugosité : +1 = haut (Y positif), −1 = bas, 0 = indécis (bords trop semblables : clé à
+ * double profil ou photo trop lisse). Seuil : un bord au moins 1,5 fois plus rugueux que l'autre.
+ */
+export function coteDents(r: { haut: number; bas: number } | null, seuil = 1.5): 1 | -1 | 0 {
+  if (!r) return 0;
+  const h = r.haut + 0.25, b = r.bas + 0.25;
+  return h >= seuil * b ? 1 : b >= seuil * h ? -1 : 0;
+}

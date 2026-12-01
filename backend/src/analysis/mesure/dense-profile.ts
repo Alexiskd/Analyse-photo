@@ -11,6 +11,7 @@ import { Segmentation, keyFrame, refineEdge, refineEdgeBehind } from './segmenta
 import { Gray } from './vision';
 import { creuxFeatures, creuxRule } from './creux-check';
 import { doubleFeatures, doubleRule } from './double-profil';
+import { rugosite } from './geometrie-cle';
 
 export interface DenseRequest {
   /** Origine des axes (cran de butée, sur l'axe X), axe X (u) et axe Y (n), longueur cran → pointe (px). */
@@ -332,7 +333,11 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
   const dP = req.doubleScorer?.(dFeat) ?? null;
   const doubleProba = Math.round((dP === null ? dRule : 0.5 * dRule + 0.5 * dP) * 1000) / 1000;
   // Il faut aussi des creux en haut : des creux seulement en bas = clé retournée (dents en bas), pas un double profil.
-  const doubleProfil = doubleProba >= 0.5 && topCands.length >= 2 && lowStrong.length >= 2 && lowStrong.length >= 0.5 * topCands.length;
+  // Géométrie : un vrai double profil a deux bords aussi rugueux l'un que l'autre ; si le haut est nettement plus
+  // rugueux que le bas (dos droit, même adouci par un agrandissement de la photo), ce n'est pas un double profil.
+  const rugHaut = rugosite(sm), rugBas = rugosite(lowSm.map((v) => -v));
+  const basDroit = Number.isFinite(rugHaut) && Number.isFinite(rugBas) && rugHaut + 0.25 >= 2 * (rugBas + 0.25);
+  const doubleProfil = !basDroit && doubleProba >= 0.5 && topCands.length >= 2 && lowStrong.length >= 2 && lowStrong.length >= 0.5 * topCands.length;
   // Nombre de profils : 1 (haut seulement) ou 2 (haut et bas). Les repères sont calculés uniquement d'après lui.
   const nbProfils: 1 | 2 = doubleProfil ? 2 : 1;
   const profils: Array<'haut' | 'bas'> = nbProfils === 2 ? ['haut', 'bas'] : ['haut'];
