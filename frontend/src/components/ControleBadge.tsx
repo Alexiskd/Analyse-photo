@@ -68,7 +68,7 @@ export function ControleBadge({ controle, onAvis }: { controle: ControleGeometri
             </div>
           )}
           <p className="m-0 text-slate-500">
-            Butée, pointe, barres et repères se glissent à la main ; réorientez à la boussole. Chaque correction affine l’outil dans cleservia ;
+            Butée, pointe, barres et repères se glissent à la main ; l’orientation est automatique. Chaque correction affine l’outil dans cleservia ;
             « Valider » confirme le reste.
           </p>
         </div>

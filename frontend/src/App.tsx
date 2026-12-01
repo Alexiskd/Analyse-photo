@@ -17,7 +17,6 @@ import RemoveCircleOutlineIcon from '@mui/icons-material/RemoveCircleOutline';
 import SwapVertIcon from '@mui/icons-material/SwapVert';
 import TaskAltIcon from '@mui/icons-material/TaskAlt';
 import LockIcon from '@mui/icons-material/Lock';
-import RotateRightIcon from '@mui/icons-material/RotateRight';
 import SettingsIcon from '@mui/icons-material/Settings';
 import { ParametresAffichage } from './components/ParametresAffichage';
 import { AFFICHAGE_DEFAUT, type Affichage } from './types';
@@ -39,7 +38,6 @@ import { AntiOcrShield } from './components/AntiOcr';
 import { EcartsCard } from './components/EcartsCard';
 import { KeyKindBadge, type KeyKindInfo, keyKindOf } from './components/KeyKindBadge';
 import { DepthsDialog } from './components/DepthsDialog';
-import { Compass } from './components/Compass';
 import { ControleBadge } from './components/ControleBadge';
 import { controlerGeometrie } from './lib/controle';
 import { FabRefFields } from './components/FabRefFields';
@@ -1246,22 +1244,6 @@ export default function App() {
 
 
 
-  /**
-   * Orientation : seule la photo (la clé) tourne. L'échelle reste alignée sur la fenêtre (X horizontal, Y vertical) :
-   * ses axes sont recalculés dans la photo pour le nouvel angle, origine, longueur et barres attachées inchangées ;
-   * le profil dense est relu sous l'échelle.
-   */
-  const tournerPhoto = (angle: number) => {
-    if (!image) return;
-    const pl = placeOf(image);
-    setImage({ ...image, place: { ...pl, angle } });
-    setAxes((a) => {
-      if (!a) return a;
-      const f = a.frame;
-      const al = alignFrameToDisplay(f, angle, pl.flip);
-      return { ...a, frame: { ...f, u: al.u, n: al.n } };
-    });
-  };
   const onImageClick = (pt: Point, inside: boolean) => {
     if (!image) return;
     if (!inside) return setInfo('Cliquez directement sur la clé, dans la zone de la photo.');
@@ -1305,29 +1287,6 @@ export default function App() {
           setInfo(errorText(e));
         }
       });
-      return;
-    }
-    if (mode === 'orient') {
-      // Orientation : deux points le long de la lame (bord bas, par exemple) → photo tournée pour que ce trait soit
-      // horizontal à l'écran. Seul l'affichage tourne (la photo n'est pas modifiée) ; tête et pointe gardent leur côté.
-      if (!annotationStart) {
-        setAnnotationStart(pt);
-        setInfo('Orientation : cliquez un second point le long de la lame (même bord), à l’autre bout.');
-        return;
-      }
-      const pl = placeOf(image);
-      const dx0 = pt[0] - annotationStart[0], dy = pt[1] - annotationStart[1];
-      // Mode gardé : la boussole reste affichée pour affiner à la molette.
-      setAnnotationStart(null);
-      if (Math.hypot(dx0, dy) < 5) return setInfo('Orientation : points trop proches, recommencez.');
-      const dx = pl.flip ? -dx0 : dx0;
-      const a0 = -Math.atan2(dy, dx);
-      // Des deux sens possibles, celui qui tourne le moins la photo affichée (la clé ne se retourne pas).
-      const ecart = (a: number) => Math.abs(Math.atan2(Math.sin(a - pl.angle), Math.cos(a - pl.angle)));
-      const angle = ecart(a0) <= ecart(a0 + Math.PI) ? a0 : a0 + Math.PI;
-      const delta = (Math.atan2(Math.sin(angle - pl.angle), Math.cos(angle - pl.angle)) * 180) / Math.PI;
-      tournerPhoto(angle);
-      setInfo(`Orientation corrigée de ${delta >= 0 ? '+' : ''}${delta.toFixed(1)}° : la lame est horizontale.`);
       return;
     }
     if (mode === 'remove') {
@@ -1441,32 +1400,47 @@ export default function App() {
   const alignerSurLame = async (a: Axes, img: LoadedImage) => {
     const f = a.frame;
     const lu = Math.hypot(f.u[0], f.u[1]) || 1;
-    const u: Point = [f.u[0] / lu, f.u[1] / lu];
-    const n = yDir(f);
+    const u0: Point = [f.u[0] / lu, f.u[1] / lu];
+    const n0 = yDir(f);
+    // Engine d'orientation : droite du dos de la lame ajustée par itérations (jusqu'à 4 passes), chaque passe relisant
+    // le dos dans le repère corrigé, jusqu'à ce que la pente résiduelle soit négligeable (< 0,03°). Résultat rejeté si le
+    // dos repose sur trop peu de colonnes ou si la correction totale est invraisemblable (> 20°).
+    let u: Point = u0, n: Point = n0, origin: Point = f.origin;
+    let colonnes = 0;
     try {
-      const r = await api.bladeBack(img.id, f.origin, u, n);
-      const lb = Math.hypot(u[0] + r.b * n[0], u[1] + r.b * n[1]) || 1;
-      const ub: Point = [(u[0] + r.b * n[0]) / lb, (u[1] + r.b * n[1]) / lb];
-      let nb: Point = [-ub[1], ub[0]];
-      if (nb[0] * n[0] + nb[1] * n[1] < 0) nb = [-nb[0], -nb[1]];
-      const origin: Point = [f.origin[0] + r.a * n[0], f.origin[1] + r.a * n[1]];
-      // Pointe et bout de la tête gardés, longueurs recalculées le long du nouvel axe.
-      const along = (p: Point) => (p[0] - origin[0]) * ub[0] + (p[1] - origin[1]) * ub[1];
-      const pointe = along([f.origin[0] + f.xMax * u[0], f.origin[1] + f.xMax * u[1]]);
-      const bout = along([f.origin[0] + f.xMin * u[0], f.origin[1] + f.xMin * u[1]]);
-      const frame: KeyFrame = { ...f, origin, u: ub, n: nb, yMin: 0, xMin: Math.min(0, bout), xMax: pointe, lengthPx: pointe };
-      // Lame horizontale à l'écran, pointe à droite.
-      if (echelleFixee(img.id)) return;
-      setImage((im) => {
-        if (!im || im.id !== img.id) return im;
-        const pl = placeOf(im);
-        const dx = pl.flip ? -ub[0] : ub[0];
-        return { ...im, place: { ...pl, angle: -Math.atan2(ub[1], dx) } };
-      });
-      setAxes((cur) => (cur && cur.frame === f ? { ...cur, frame, decalageX: 0 } : cur));
+      for (let pass = 0; pass < 4; pass++) {
+        const r = await api.bladeBack(img.id, origin, u, n);
+        colonnes = r.colonnes;
+        if (!Number.isFinite(r.a) || !Number.isFinite(r.b)) break;
+        const lb = Math.hypot(u[0] + r.b * n[0], u[1] + r.b * n[1]) || 1;
+        const ub: Point = [(u[0] + r.b * n[0]) / lb, (u[1] + r.b * n[1]) / lb];
+        let nb: Point = [-ub[1], ub[0]];
+        if (nb[0] * n[0] + nb[1] * n[1] < 0) nb = [-nb[0], -nb[1]];
+        origin = [origin[0] + r.a * n[0], origin[1] + r.a * n[1]];
+        u = ub;
+        n = nb;
+        if (Math.abs(Math.atan(r.b)) < 0.0005) break;
+      }
     } catch {
-      /* dos non trouvé : axes du serveur gardés, réorientation possible avec l'outil Orientation */
+      /* dos non trouvé : axes du serveur gardés */
+      return;
     }
+    const tourne = Math.abs(Math.atan2(u0[0] * u[1] - u0[1] * u[0], u0[0] * u[0] + u0[1] * u[1]));
+    if (colonnes < 15 || tourne > (20 * Math.PI) / 180) return;
+    // Pointe et bout de la tête gardés, longueurs recalculées le long du nouvel axe.
+    const along = (p: Point) => (p[0] - origin[0]) * u[0] + (p[1] - origin[1]) * u[1];
+    const pointe = along([f.origin[0] + f.xMax * u0[0], f.origin[1] + f.xMax * u0[1]]);
+    const bout = along([f.origin[0] + f.xMin * u0[0], f.origin[1] + f.xMin * u0[1]]);
+    const frame: KeyFrame = { ...f, origin, u, n, yMin: 0, xMin: Math.min(0, bout), xMax: pointe, lengthPx: pointe };
+    if (echelleFixee(img.id)) return;
+    // Lame horizontale à l'écran, pointe à droite.
+    setImage((im) => {
+      if (!im || im.id !== img.id) return im;
+      const pl = placeOf(im);
+      const dx = pl.flip ? -u[0] : u[0];
+      return { ...im, place: { ...pl, angle: -Math.atan2(u[1], dx) } };
+    });
+    setAxes((cur) => (cur && cur.frame === f ? { ...cur, frame, decalageX: 0 } : cur));
   };
 
   const autoPlaceEnds = async (img: LoadedImage | null = image) => {
@@ -1599,18 +1573,6 @@ export default function App() {
     { id: 'upload', label: 'Importer', icon: <AddPhotoAlternateIcon fontSize="small" />, onClick: openPhotos },
     { id: 'reperes', label: 'Repères profondeur', icon: <LinearScaleIcon fontSize="small" />, onClick: () => setPanel(panel === 'reperes' && mobile ? null : 'reperes'), active: panel === 'reperes', needsImage: true },
     { id: 'echelle', label: 'Échelle clé', icon: <StraightenIcon fontSize="small" />, onClick: () => setPanel(panel === 'echelle' && mobile ? null : 'echelle'), active: panel === 'echelle', needsImage: true },
-    {
-      id: 'orient',
-      label: 'Orientation',
-      icon: <RotateRightIcon fontSize="small" />,
-      onClick: () => {
-        setAnnotationStart(null);
-        setMode(mode === 'orient' ? 'pan' : 'orient');
-        setInfo(mode === 'orient' ? 'Orientation inchangée.' : 'Orientation : tournez la photo à la molette sur la boussole, ou cliquez deux points le long de la lame (même bord, aux deux bouts) pour la remettre horizontale (Échap pour terminer).');
-      },
-      active: mode === 'orient',
-      needsImage: true,
-    },
     { id: 'rapport', label: 'Rapport des scans', icon: <AssessmentIcon fontSize="small" />, onClick: () => setDepthsOpen(true) },
     {
       id: 'ajout',
@@ -1791,12 +1753,6 @@ export default function App() {
                       setInfo(`Avis « ${outil === 'reperage' ? 'repérage' : 'ombre'} » noté : envoyé à cleservia après 8 s (affine l’outil sur les prochaines photos).`);
                     }
               }
-            />
-          )}
-          {image && mode === 'orient' && (
-            <Compass
-              angle={placeOf(image).angle}
-              onRotate={(d) => tournerPhoto(placeOf(image).angle + d)}
             />
           )}
           {chargement && <LoadingSteps etapes={etapes} compact={mobile} attente={attente} />}
