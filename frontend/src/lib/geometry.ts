@@ -284,7 +284,8 @@ export function teethAndFlatGuides(
   // haute que les dents) et hors du biseau de la pointe (3 % avant la pointe).
   const i0 = Math.min(heights.length - 1, Math.ceil(heights.length * 0.06)), i1 = Math.max(i0 + 1, Math.floor(heights.length * 0.97));
   const top = niveaux ? niveaux.haut : Math.max(...heights.slice(i0, i1));
-  const flat = niveaux ? niveaux.bas : Math.min(...bases);
+  // Sans niveaux du serveur : côté bas = dos de la LAME (médiane des pieds hors tête et pointe), jamais le bas de la tête.
+  const flat = niveaux ? niveaux.bas : med(bases.slice(i0, i1));
   // Barres toujours entre la butée (X = 0) et la pointe (X = xMax).
   const x0 = 0, x1 = f.xMax > 0 ? f.xMax : lines[lines.length - 1].x;
   const at = (x: number, y: number): Point => [f.origin[0] + x * u[0] + y * n[0], f.origin[1] + x * u[1] + y * n[1]];

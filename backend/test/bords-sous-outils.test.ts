@@ -81,3 +81,13 @@ test('dents : un sommet par intervalle entre deux fonds, au milieu du palier ; s
   // Un bout sans relief (le fond est au bord de la portion) ne donne pas de dent en plus.
   assert.equal(sommetsDents(hauteurs, 29, 368, [30, 90], 1).length, 2);
 });
+
+test('un profil : une ombre étalée sous la lame ne tire plus le côté bas sous le dos', () => {
+  const n = 200;
+  const hauteurs = Array.from({ length: n }, (_, i) => 100 - (i % 25 < 10 ? 20 : 0));
+  // Dos à 10 px, ombre de 4 px plus bas sur 30 repères de suite (pas un point isolé).
+  const bases = Array.from({ length: n }, (_, i) => (i > 80 && i < 110 ? 6 : 10));
+  const nv = niveauxBords(hauteurs, bases, { bladeH: 90 })!;
+  assert.equal(nv.bas, 10);
+  assert.equal(nv.haut, 100);
+});
