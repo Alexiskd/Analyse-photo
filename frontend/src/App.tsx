@@ -143,7 +143,13 @@ export default function App() {
   /** Repères placés ou replacés par l'utilisateur : plus jamais déplacés, recollés ni remplacés automatiquement. */
   const manuels = useRef<WeakSet<Annotation>>(new WeakSet());
   /** Échelle saisie (par photo) : figée, plus aucun outil automatique ne la change (mm/px, axes, origine). */
-  const echelleFixe = useRef<{ imageId: string; axes: Axes } | null>(null);
+  const echelleFixe = useRef<{
+    imageId: string;
+    /** mm/px X et Y saisis : jamais recalculés, quel que soit l'outil déplacé (axe, échelle, pointe, butée). */
+    echelle: Pick<Axes, 'unit' | 'mmPerPx' | 'mmPerPxY' | 'keyLengthMm' | 'stepMm'>;
+    /** Distances tapées par l'utilisateur (mm), affichées telles quelles. */
+    saisie: { x?: number; y?: number };
+  } | null>(null);
   const echelleFixee = (id?: string | null) => !!id && echelleFixe.current?.imageId === id;
   // Perceptrons par photo : corrections d'orientation appliquées et facteur d'échelle (log), pour l'affinage.
   const hints = useRef(new Map<string, { miroir: boolean; retournee: boolean; echelle: number }>());
@@ -600,8 +606,14 @@ export default function App() {
     const mmPerPx = axis === 'x' ? k : isMm ? axes.mmPerPx * r : k;
     const mmPerPxY = axis === 'y' ? k : isMm ? yEst * r : k;
     const fixee: Axes = { ...axes, unit: 'mm', mmPerPx, mmPerPxY, keyLengthMm: Math.round(axes.frame.lengthPx * mmPerPx * 1000) / 1000, stepMm: 1, pose: null, fromMarkers: undefined, estimee: undefined };
-    // Échelle tapée : figée pour cette photo (seule une nouvelle saisie ou une retouche à la main la change).
-    echelleFixe.current = { imageId: image.id, axes: fixee };
+    // Échelle tapée : figée pour cette photo. Seule une nouvelle saisie la change ; déplacer un axe ou l'échelle
+    // ne la recalcule jamais.
+    const prev = echelleFixee(image.id) ? echelleFixe.current!.saisie : {};
+    echelleFixe.current = {
+      imageId: image.id,
+      echelle: { unit: 'mm', mmPerPx, mmPerPxY, keyLengthMm: fixee.keyLengthMm, stepMm: 1 },
+      saisie: { ...prev, [axis]: mm },
+    };
     setAxes(fixee);
     setRefScale({ imageId: image.id, libelle: 'distances saisies (repères)' });
     // Échelle saisie : enregistrée et apprise (pondération + perceptron de l'axe) pour estimer les prochaines clés.
@@ -630,10 +642,13 @@ export default function App() {
     };
   }, [image?.id, !!dense, keyKind?.kind, dense?.nbProfils, axes?.frame.lengthPx]); // eslint-disable-line react-hooks/exhaustive-deps
   const estimation = image && echEst?.imageId === image.id ? echEst.e : null;
-  // Échelle figée : suit les retouches faites à la main (les outils automatiques ne la touchent plus).
+  // Échelle saisie : quoi qu'il arrive aux axes (déplacés, étendus, replacés), mm/px X et Y restent ceux saisis.
   useEffect(() => {
-    if (image && axes && axes.unit === 'mm' && echelleFixee(image.id)) echelleFixe.current = { imageId: image.id, axes };
-  }, [axes]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!image || !axes || !echelleFixee(image.id)) return;
+    const e = echelleFixe.current!.echelle;
+    if (axes.unit === e.unit && axes.mmPerPx === e.mmPerPx && axes.mmPerPxY === e.mmPerPxY && axes.keyLengthMm === e.keyLengthMm && !axes.estimee) return;
+    setAxes({ ...axes, ...e, pose: null, fromMarkers: undefined, estimee: undefined });
+  }, [axes, image?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   // Échelle estimée posée automatiquement par défaut : toute clé encore en px passe en mm (X d'après mm/px estimé,
   // Y d'après la largeur estimée si connue). Une distance saisie dans « Échelle clé » la remplace.
   useEffect(() => {
@@ -900,9 +915,8 @@ export default function App() {
       }
       // Barres du haut et du bas attachées à l'échelle avant qu'elle bouge : elles la suivent.
       if (axes) pinGuides(axes.frame, editedGuides);
-      // Retouche à la main d'une échelle figée : la nouvelle position est figée à son tour.
-      if (image && echelleFixee(image.id)) echelleFixe.current = { imageId: image.id, axes: e.axes };
-      setAxes(e.axes);
+      // Échelle saisie : seule la position change, mm/px gardés.
+      setAxes(image && echelleFixee(image.id) ? { ...e.axes, ...echelleFixe.current!.echelle } : e.axes);
       const msg = {
         deplacer: 'Échelle X,Y déplacée à la main.',
         pointe: 'Pointe replacée à la main : axe X étendu jusqu’à elle.',
@@ -1394,10 +1408,7 @@ export default function App() {
   const autoPlaceEnds = async (img: LoadedImage | null = image) => {
     if (!img) return;
     // Échelle saisie : figée, pas de nouveau placement automatique.
-    if (echelleFixee(img.id)) {
-      setAxes(echelleFixe.current!.axes);
-      return;
-    }
+    if (echelleFixee(img.id) && axes) return;
     // Outil 6 : axe X déjà calculé par le serveur avec le placement (dos de la lame, bas de la tête) : posé tel quel.
     const pl = placed.current.get(`${img.id}:${img.version}`);
     if (pl?.axe) {
@@ -1582,6 +1593,7 @@ export default function App() {
       estimated={estDepths}
       estimate={estimation}
       measured={refMesures()}
+      saisie={image && echelleFixee(image.id) ? echelleFixe.current!.saisie : null}
       onRealDim={setRealDim}
       bords={['Côté haut lame', 'Côté bas lame']}
     />

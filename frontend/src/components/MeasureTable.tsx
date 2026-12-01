@@ -19,6 +19,8 @@ interface Props {
   estimated?: Array<number | null> | null;
   /** Échelle estimée (cotes estimées, incertitude, nombre d'échelles saisies qui ont compté). */
   estimate?: { mmPerPx: number; longueurMm: number; largeurMm: number | null; echantillons: number; incertitudePct: number; source: 'apprise' | 'typique' } | null;
+  /** Distances tapées par l'utilisateur (mm) : affichées telles quelles, jamais recalculées. */
+  saisie?: { x?: number; y?: number } | null;
   /** Distances mesurées sur la photo (px) : butée → pointe (X) et côté plat → dent la plus haute (Y). */
   measured?: { longueurPx: number | null; largeurPx: number | null } | null;
   /**
@@ -35,13 +37,13 @@ interface Props {
 const fr = (v: number) => v.toLocaleString('fr-FR', { maximumFractionDigits: 3 });
 
 /** Échelle de la clé : distances réelles X (butée → pointe) et Y (plat → dent la plus haute), en mm. */
-export function MeasureTable({ axes, estimate, measured, onRealDim, part }: Props) {
+export function MeasureTable({ axes, estimate, measured, saisie, onRealDim, part }: Props) {
   const showScale = part !== 'reperes';
   const hasScale = !!axes && axes.unit !== 'px';
   const lx = measured?.longueurPx ?? null;
   const ly = measured?.largeurPx ?? null;
-  const curX = hasScale && lx ? lx * axes!.mmPerPx : null;
-  const curY = hasScale && ly ? ly * (axes!.mmPerPxY ?? axes!.mmPerPx) : null;
+  const curX = saisie?.x ?? (hasScale && lx ? lx * axes!.mmPerPx : null);
+  const curY = saisie?.y ?? (hasScale && ly ? ly * (axes!.mmPerPxY ?? axes!.mmPerPx) : null);
   const estimee = hasScale ? axes!.estimee ?? null : null;
 
   return (
@@ -68,7 +70,7 @@ export function MeasureTable({ axes, estimate, measured, onRealDim, part }: Prop
             {estimee
               ? 'Échelle estimée automatiquement : saisir une distance réelle pour la remplacer.'
               : hasScale
-                ? 'Échelle saisie : seule l’échelle change, rien n’est déplacé sur la photo.'
+                ? 'Échelle saisie : figée, jamais recalculée quand un axe ou l’échelle est déplacé.'
                 : 'Saisir la distance réelle X ou Y pour passer en mm.'}
           </Note>
         </Section>
