@@ -178,6 +178,17 @@ export class LearningController {
     return new StreamableFile(img, { type: imageMime(img) });
   }
 
+  /** Toutes les données de cleservia (JSON à télécharger), sans les images ni les comptes. */
+  @Get('export')
+  async exportComplet() {
+    const b = await learning.exportComplet();
+    const jour = new Date().toISOString().slice(0, 10);
+    return new StreamableFile(Buffer.from(JSON.stringify(b), 'utf8'), {
+      type: 'application/json; charset=utf-8',
+      disposition: `attachment; filename="cleservia-donnees-${jour}.json"`,
+    });
+  }
+
   /** Sauvegarde des réglages (JSON à télécharger) : tout ce que le modèle a appris, sans aucun scan. */
   @Get('reglages/export')
   async exportReglages() {

@@ -62,6 +62,32 @@ export function DepthsDialog({ onClose }: { onClose: () => void }) {
       })
       .catch((e: Error) => setRetrain((p) => ({ ...p, busy: false, error: e.message })));
   };
+  /** Scans fictifs du catalogue : lot en cours ou dernier lot, erreur de lancement. */
+  const [lot, setLot] = useState<api.LotFictif | null>(null);
+  const [lotErr, setLotErr] = useState<string | null>(null);
+  useEffect(() => {
+    void api.etatScansFictifs().then(setLot);
+  }, []);
+  useEffect(() => {
+    if (!lot?.enCours) return;
+    const t = window.setInterval(() => {
+      void api.etatScansFictifs().then((l) => {
+        setLot(l);
+        if (l && !l.enCours) load();
+      });
+    }, 3000);
+    return () => window.clearInterval(t);
+  }, [lot?.enCours]); // eslint-disable-line react-hooks/exhaustive-deps
+  const lancerFictifs = () => {
+    const r = window.prompt('Scans fictifs à créer par ébauche du catalogue (1 à 5) — chaque gabarit en taille réelle, creux et prise de vue tirés au hasard, vérité connue :', '2');
+    const n = Math.round(Number(r));
+    if (!r || !(n >= 1 && n <= 5)) return;
+    setLotErr(null);
+    api
+      .lancerScansFictifs(n, true)
+      .then(setLot)
+      .catch((e: Error) => setLotErr(e.message));
+  };
   const [details, setDetails] = useState<Record<string, api.ScanDetail | string>>({});
   /** Scan en cours de modification, et message d'erreur d'une suppression ou d'une modification. */
   const [edition, setEdition] = useState<string | null>(null);
@@ -268,6 +294,24 @@ export function DepthsDialog({ onClose }: { onClose: () => void }) {
             >
               Exporter (CSV)
             </Button>
+            <Button size="small" variant="outlined" component="a" href={api.EXPORT_COMPLET} download sx={{ textTransform: 'none', borderRadius: 5 }}>
+              Tout télécharger (JSON)
+            </Button>
+            <Button size="small" variant="outlined" disabled={!!lot?.enCours} onClick={lancerFictifs} sx={{ textTransform: 'none', borderRadius: 5 }}>
+              Scans fictifs (catalogue)
+            </Button>
+          </div>
+        )}
+        {lotErr && <p className="mb-2 rounded-xl bg-red-50 p-2 text-xs text-red-800">Scans fictifs : {lotErr}</p>}
+        {lot && (
+          <div className="mb-2.5 rounded-2xl bg-white p-3 text-xs text-slate-700 shadow-sm ring-1 ring-slate-200">
+            <b className="text-slate-900">Scans fictifs du catalogue</b> — {lot.faits} / {lot.total}
+            {lot.erreurs ? ` (${lot.erreurs} en erreur)` : ''}
+            {lot.faits > 0 &&
+              ` · outils justes : butée ${Math.round((100 * lot.buteeOk) / lot.faits)} %, pointe ${Math.round((100 * lot.pointeOk) / lot.faits)} %, nombre de creux ${Math.round((100 * lot.creuxOk) / lot.faits)} %`}
+            {lot.enCours ? ' · en cours…' : lot.reentrainement ? ' · modèle réentraîné' : ''}
+            {lot.enCours && <LinearProgress variant="determinate" value={lot.total ? (100 * lot.faits) / lot.total : 0} sx={{ mt: 1, borderRadius: 2 }} />}
+            {lot.derniere && <div className="mt-1 text-red-700">Dernière erreur : {lot.derniere}</div>}
           </div>
         )}
         {actionErr && <p className="mb-2 rounded-xl bg-red-50 p-2 text-xs text-red-800">{actionErr}</p>}

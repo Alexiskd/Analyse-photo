@@ -22,6 +22,7 @@ import { AxeX, axeX } from './mesure/axe-x';
 import { Echelle, bladeWidthPx, echelle } from './mesure/echelle';
 import { echellePage } from './mesure/echelle-page';
 import { mesurerGabarit, placerGabarit, type Gabarit } from './mesure/gabarit';
+import { reponsesFictives, scanFictif } from './mesure/scan-fictif';
 import { gabarits } from './references/gabarit-store';
 import { lameDescriptor } from './mesure/creux-check';
 import { typeRule, typeSignature } from './mesure/type-cle';
@@ -108,6 +109,22 @@ interface StoredImage {
 }
 
 /** Stockage en mémoire des photos décodées (RGB brut), limité aux plus récentes. */
+/** Lot de scans fictifs (gabarits du catalogue) : progression et résultats. */
+export interface LotFictif {
+  enCours: boolean;
+  total: number;
+  faits: number;
+  erreurs: number;
+  debut: string;
+  fin?: string;
+  /** Scans où les outils ont trouvé juste (butée, pointe à 0,3 mm près ; nombre de creux). */
+  buteeOk: number;
+  pointeOk: number;
+  creuxOk: number;
+  reentrainement?: unknown;
+  derniere?: string;
+}
+
 @Injectable()
 export class ImageStoreService {
   private readonly images = new Map<string, StoredImage>();
@@ -1000,6 +1017,7 @@ export class ImageStoreService {
         if (ends) {
           res = {
             ...res,
+            brut: { butee: res.butee, tip: res.tip },
             butee: g.butee,
             tip: g.tip,
             ends,
@@ -1162,6 +1180,82 @@ export class ImageStoreService {
     // Les photos déjà placées le sont de nouveau avec ce gabarit.
     for (const im of this.images.values()) if (!im.page && im.ends) im.ends = im.echelle = im.denseCache = undefined;
     return g;
+  }
+
+  /** Lot de scans fictifs en cours ou dernier lot (progression rendue au rapport des scans). */
+  private lotFictif: LotFictif | null = null;
+
+  etatScansFictifs() {
+    return this.lotFictif;
+  }
+
+  /**
+   * Scans fictifs tirés des gabarits du catalogue (chaque ébauche en taille réelle) : `parEbauche` photos de synthèse
+   * par gabarit (creux, échelle, angle, fond tirés au hasard), traitées comme de vrais scans (enregistrées dans
+   * cleservia), puis réponses au formulaire déduites de la vérité. Le modèle est réentraîné à la fin si demandé.
+   * Tourne en arrière-plan, un scan à la fois (le serveur continue de répondre entre deux).
+   */
+  lancerScansFictifs(parEbauche: number, reentrainer: boolean, references?: string[]) {
+    if (this.lotFictif?.enCours) throw new BadRequestException('Un lot de scans fictifs est déjà en cours.');
+    const voulues = references?.length ? new Set(references.map((r) => r.toUpperCase().replace(/[\s\-_./]+/g, ''))) : null;
+    const liste = gabarits.list().filter((g) => !voulues || voulues.has(g.reference.toUpperCase().replace(/[\s\-_./]+/g, '')));
+    if (!liste.length) throw new BadRequestException('Aucun gabarit : enregistrez d’abord des ébauches depuis les pages du catalogue (outil « Gabarit catalogue »).');
+    const lot = { enCours: true, total: liste.length * parEbauche, faits: 0, erreurs: 0, debut: new Date().toISOString(), buteeOk: 0, pointeOk: 0, creuxOk: 0 } as LotFictif;
+    this.lotFictif = lot;
+    void (async () => {
+      const base = Date.now() % 100000;
+      for (const g of liste)
+        for (let i = 0; i < parEbauche; i++) {
+          try {
+            const r = await this.unScanFictif(g, base * 31 + i * 7919 + g.reference.length * 104729, `fictif-${g.reference}-${i + 1}.png`);
+            if (r.butee === 'ok') lot.buteeOk++;
+            if (r.pointe === 'ok') lot.pointeOk++;
+            if (r.reperes === 'ok') lot.creuxOk++;
+          } catch (e) {
+            lot.erreurs++;
+            lot.derniere = `${g.reference} : ${(e as Error).message}`;
+          }
+          lot.faits++;
+          await new Promise<void>((res) => setImmediate(res));
+        }
+      if (reentrainer) lot.reentrainement = await learning.reentrainer('scans-fictifs', true).catch((e: Error) => ({ erreur: e.message }));
+      lot.enCours = false;
+      lot.fin = new Date().toISOString();
+    })();
+    return lot;
+  }
+
+  /** Un scan fictif : photo de synthèse envoyée comme un scan, placement automatique, vérité → formulaire. */
+  private async unScanFictif(g: Gabarit, graine: number, nom: string) {
+    const s = scanFictif(g, graine);
+    const png = await sharp(Buffer.from(s.rgb.buffer, s.rgb.byteOffset, s.rgb.length), { raw: { width: s.width, height: s.height, channels: 3 } })
+      .png({ compressionLevel: 6 })
+      .toBuffer();
+    const info = await this.add(png);
+    const id = info.id;
+    const v = s.verite;
+    void learning.annotate(id, { fileName: nom, fictif: { reference: g.reference, pxParMm: v.pxParMm, angleDeg: v.angleDeg, creux: v.creux } });
+    await this.ready(id);
+    const image = this.get(id);
+    // La photo garde ses dimensions (pas de réduction) : la vérité, en px de la photo de synthèse, reste juste.
+    if (image.width !== s.width) throw new Error('photo réduite à l’envoi');
+    const e = this.endsOf(image);
+    // Butée et pointe des OUTILS (avant le gabarit, qui viendrait de la même ébauche) : ce sont elles qui sont jugées.
+    const trouve = e ? (e.brut ?? { butee: e.butee, tip: e.tip }) : null;
+    let creux: number | null = null;
+    const axe = this.axeOf(id);
+    if (axe) {
+      try {
+        creux = this.dense(id, { origin: axe.origin, u: axe.u, n: axe.n, lengthPx: axe.lengthPx, mmPerPx: null, mmPerPxY: null }).creux.length;
+      } catch {
+        creux = null;
+      }
+    }
+    const r = reponsesFictives(v, trouve ? { butee: trouve.butee, pointe: trouve.tip } : null, creux);
+    await learning.enregistrerVeriteFictive(id, r);
+    // Photo de synthèse retirée de la mémoire : elle est enregistrée dans cleservia.
+    this.images.delete(id);
+    return r;
   }
 
   /** Échelle de la page du catalogue (mm/px), null pour une photo. */
