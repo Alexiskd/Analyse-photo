@@ -28,6 +28,7 @@ import { AFFICHAGE_DEFAUT, type Affichage } from './types';
 import * as api from './lib/api';
 import { alignFrameToDisplay, alongY, teethAndFlatGuides, buteeHeightPx, buteeMarker, dist, entreButeePointe, fitPlaced, originAt, parallelToY, placeOf, toHeadBottom, yDir } from './lib/geometry';
 import { type PreparedPhoto, preparePhoto } from './lib/photo';
+import { estPdf, pagePdf } from './lib/pdf-page';
 import { type QualitePhoto, SEUILS_DEFAUT, type SeuilsPhoto, assessPhoto } from './lib/quality';
 import { depthMm } from './lib/depth';
 import { adjustImage } from './lib/adjust';
@@ -324,6 +325,8 @@ export default function App() {
   const canvasSize = useRef({ w: 0, h: 0 });
   const placementError = useRef<unknown>(null);
   const photoInput = useRef<HTMLInputElement>(null);
+  /** Page du catalogue (PDF) en cours d'envoi : dimensions réelles en mm, l'échelle en découle. */
+  const pageCatalogue = useRef<{ largeurMm: number; hauteurMm: number } | null>(null);
   const [depthsOpen, setDepthsOpen] = useState(false);
   /** Panneau affiché : repères de profondeur ou échelle de la clé. */
   const [panel, setPanel] = useState<'reperes' | 'echelle' | null>(() => (window.matchMedia('(min-width: 900px)').matches ? 'reperes' : null));
@@ -1143,7 +1146,7 @@ export default function App() {
     // Photo préparée dans le navigateur (outil 1) : réduite haute qualité, WebP / JPEG 0,92, prête pour le détourage.
     const p = prepared ?? (await preparePhoto(file));
     step('envoi', 'encours');
-    const uploaded = await api.uploadImage(p.blob, file.name);
+    const uploaded = await api.uploadImage(p.blob, file.name, pageCatalogue.current);
     step('envoi', 'ok', `${Math.max(1, Math.round(p.blob.size / 1024))} Ko`);
     // Détourage, orientation, butée / pointe et axe X : calculés par le serveur en un seul appel.
     step('detourage', 'encours');
@@ -1244,8 +1247,25 @@ export default function App() {
   };
 
 
-  const openPhoto = (file: File) =>
+  const openPhoto = (fichier: File) =>
     withBusy(async () => {
+      // Page du catalogue en PDF (A4, références en taille réelle) : rendue en image, dimensions en mm gardées.
+      let file = fichier;
+      pageCatalogue.current = null;
+      if (estPdf(fichier)) {
+        try {
+          const p = await pagePdf(fichier, (n) => {
+            const r = window.prompt(`Page du catalogue à analyser (1 à ${n}) :`, '1');
+            return r ? Math.round(Number(r)) : null;
+          });
+          if (!p) return;
+          file = p.file;
+          pageCatalogue.current = { largeurMm: p.largeurMm, hauteurMm: p.hauteurMm };
+        } catch (e) {
+          setErreur({ e: expliquer(e, 'PDF du catalogue') });
+          return;
+        }
+      }
       let uploaded;
       let angle: number | null = null;
       setErreur(null);
@@ -2012,7 +2032,7 @@ export default function App() {
         ref={photoInput}
         type="file"
         hidden
-        accept=".jpg,.jpeg,.png,.bmp,.webp,image/*"
+        accept=".jpg,.jpeg,.png,.bmp,.webp,.pdf,image/*,application/pdf"
         onChange={(e) => {
           // Une seule photo par clé, placée automatiquement (tête à gauche, pointe à droite, dents en haut).
           const f = e.target.files?.[0];
