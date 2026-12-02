@@ -1100,6 +1100,11 @@ export class ImageStoreService {
     return { image: this.info(image), cadre, facteur: res.facteur, moteur: res.moteur };
   }
 
+  /** Échelle de la page du catalogue (mm/px), null pour une photo. */
+  pageMmPerPx(id: string): number | null {
+    return this.get(id).page?.mmPerPx ?? null;
+  }
+
   /**
    * Mise à l'échelle (facteur 0,25 à 4) : sert à mettre recto et verso à la même échelle à l'écran
    * (même longueur de clé en pixels). Détourage et analyses recalculés.
