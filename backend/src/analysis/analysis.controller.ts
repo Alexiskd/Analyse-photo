@@ -225,6 +225,40 @@ export class AnalysisController {
     if (!r) throw new UnprocessableEntityException('Dos de la lame non détecté.');
     return r;
   }
+  /**
+   * Dos de la lame ajusté par itérations EN UN SEUL APPEL (jusqu'à 4 passes, chacune relisant le dos dans le repère
+   * corrigé, arrêt sous 0,03°) : le navigateur faisait un aller-retour par passe. Rend le repère final.
+   */
+  @Post(':id/blade-back-aligne')
+  async bladeBackAligne(@Param('id', ParseUUIDPipe) id: string, @Body() body: Record<string, unknown>): Promise<{ origin: Point; u: Point; n: Point; colonnes: number; passes: number }> {
+    const pt = (v: unknown): v is Point => Array.isArray(v) && v.length === 2 && v.every((c) => typeof c === 'number' && Number.isFinite(c));
+    const b0 = body ?? {};
+    if (!pt(b0.origin) || !pt(b0.u) || !pt(b0.n)) throw new BadRequestException('origin, u, n ([x, y]) attendus.');
+    await this.store.ready(id);
+    const seg = this.store.segmentation(id);
+    const lu = Math.hypot(b0.u[0], b0.u[1]) || 1, ln = Math.hypot(b0.n[0], b0.n[1]) || 1;
+    let origin: Point = b0.origin, u: Point = [b0.u[0] / lu, b0.u[1] / lu], n: Point = [b0.n[0] / ln, b0.n[1] / ln];
+    let colonnes = 0, passes = 0;
+    for (; passes < 4; passes++) {
+      const r = dosLame(seg, origin, u, n);
+      if (!r || !Number.isFinite(r.a) || !Number.isFinite(r.b)) break;
+      colonnes = r.colonnes;
+      const lb = Math.hypot(u[0] + r.b * n[0], u[1] + r.b * n[1]) || 1;
+      const ub: Point = [(u[0] + r.b * n[0]) / lb, (u[1] + r.b * n[1]) / lb];
+      let nb: Point = [-ub[1], ub[0]];
+      if (nb[0] * n[0] + nb[1] * n[1] < 0) nb = [-nb[0], -nb[1]];
+      origin = [origin[0] + r.a * n[0], origin[1] + r.a * n[1]];
+      u = ub;
+      n = nb;
+      if (Math.abs(Math.atan(r.b)) < 0.0005) {
+        passes++;
+        break;
+      }
+    }
+    if (!colonnes) throw new UnprocessableEntityException('Dos de la lame non détecté.');
+    return { origin, u, n, colonnes, passes };
+  }
+
 
   @Post(':id/axis-tangent')
   axisTangent(@Param('id', ParseUUIDPipe) id: string, @Body() body: Record<string, unknown>): { offset: number } {

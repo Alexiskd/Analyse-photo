@@ -333,6 +333,21 @@ export default function App() {
   const theme = useTheme();
   const mobile = useMediaQuery(theme.breakpoints.down('md'));
 
+  /** Photos téléchargées d'avance (id:version), pendant que le serveur fait le placement. */
+  const prechargees = useRef(new Map<string, Promise<ImageBitmap>>());
+  const chargerBitmap = (img: Parameters<typeof api.imageUrl>[0]) =>
+    api
+      .fetchImage(api.imageUrl(img))
+      .then((r) => (r.ok ? r.blob() : Promise.reject(new Error('Photo indisponible'))))
+      .then((b) => createImageBitmap(b));
+  const precharger = (img: Parameters<typeof api.imageUrl>[0]) => {
+    const p = chargerBitmap(img);
+    p.catch(() => undefined);
+    prechargees.current.set(`${img.id}:${img.version}`, p);
+    // Quelques photos seulement en attente.
+    if (prechargees.current.size > 3) prechargees.current.delete(prechargees.current.keys().next().value as string);
+  };
+
   // Chargement de la photo affichée (source de vérité : l'API, déjà orientée EXIF).
   useEffect(() => {
     if (!image) return setBitmap(null);
@@ -344,9 +359,10 @@ export default function App() {
       return;
     }
     let cancelled = false;
-    api.fetchImage(api.imageUrl(image))
-      .then((r) => (r.ok ? r.blob() : Promise.reject(new Error('Photo indisponible'))))
-      .then((b) => createImageBitmap(b))
+    const cle = `${image.id}:${image.version}`;
+    const deja = prechargees.current.get(cle);
+    prechargees.current.delete(cle);
+    (deja ?? chargerBitmap(image))
       .then((bmp) => !cancelled && setBitmap(bmp))
       .catch((e) => !cancelled && setErreur({ e: expliquer(e, 'Affichage de la photo') }));
     return () => {
@@ -1165,6 +1181,8 @@ export default function App() {
     try {
       const ag = await api.cadrerAgrandir(img.id);
       Object.assign(img, ag.image);
+      // Photo agrandie téléchargée et décodée EN MÊME TEMPS que le placement (au lieu d'après) : prête à l'affichage.
+      precharger(img);
       step('agrandissement', 'ok', ag.moteur === 'aucun' ? `${ag.image.width} × ${ag.image.height} px · recadrée` : `${ag.image.width} × ${ag.image.height} px · ×${ag.facteur.toLocaleString('fr-FR', { maximumFractionDigits: 2 })} ${ag.moteur === 'fsrcnn+espcn' ? 'FSRCNN + ESPCN' : 'Lanczos'}`);
     } catch {
       step('agrandissement', 'erreur', 'photo complète gardée');
@@ -1569,25 +1587,18 @@ export default function App() {
     let u: Point = u0, n: Point = n0, origin: Point = f.origin;
     let colonnes = 0;
     try {
-      for (let pass = 0; pass < 4; pass++) {
-        const r = await api.bladeBack(img.id, origin, u, n);
-        colonnes = r.colonnes;
-        if (!Number.isFinite(r.a) || !Number.isFinite(r.b)) break;
-        const lb = Math.hypot(u[0] + r.b * n[0], u[1] + r.b * n[1]) || 1;
-        const ub: Point = [(u[0] + r.b * n[0]) / lb, (u[1] + r.b * n[1]) / lb];
-        let nb: Point = [-ub[1], ub[0]];
-        if (nb[0] * n[0] + nb[1] * n[1] < 0) nb = [-nb[0], -nb[1]];
-        origin = [origin[0] + r.a * n[0], origin[1] + r.a * n[1]];
-        u = ub;
-        n = nb;
-        if (Math.abs(Math.atan(r.b)) < 0.0005) break;
-      }
+      // Les passes sont faites par le serveur en un seul appel (avant : un aller-retour par passe).
+      const r = await api.bladeBackAligne(img.id, origin, u, n);
+      ({ origin, u, n, colonnes } = r);
     } catch {
       /* dos non trouvé : axes du serveur gardés */
       return;
     }
     const tourne = Math.abs(Math.atan2(u0[0] * u[1] - u0[1] * u[0], u0[0] * u[0] + u0[1] * u[1]));
     if (colonnes < 15 || tourne > (20 * Math.PI) / 180) return;
+    // Correction négligeable (< 0,05°, origine à moins de 0,3 px) : axes du serveur gardés tels quels. Le profil dense
+    // déjà préparé par le serveur pour ces axes sert alors directement (pas de second calcul en file d'attente).
+    if (tourne < (0.05 * Math.PI) / 180 && Math.hypot(origin[0] - f.origin[0], origin[1] - f.origin[1]) < 0.3) return;
     // Pointe et bout de la tête gardés, longueurs recalculées le long du nouvel axe.
     const along = (p: Point) => (p[0] - origin[0]) * u[0] + (p[1] - origin[1]) * u[1];
     const pointe = along([f.origin[0] + f.xMax * u0[0], f.origin[1] + f.xMax * u0[1]]);

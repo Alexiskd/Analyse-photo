@@ -132,6 +132,10 @@ export const rotateImage = (id: string, clockwise: boolean) =>
 export const bladeBack = (id: string, origin: Point, u: Point, n: Point) =>
   request<{ a: number; b: number; colonnes: number }>(`/api/images/${id}/blade-back`, json({ origin, u, n }));
 
+/** Dos de la lame ajusté par itérations côté serveur, en un seul aller-retour : repère final. */
+export const bladeBackAligne = (id: string, origin: Point, u: Point, n: Point) =>
+  request<{ origin: Point; u: Point; n: Point; colonnes: number; passes: number }>(`/api/images/${id}/blade-back-aligne`, json({ origin, u, n }));
+
 
 export const keyFrame = (img: ImageInfo) => request<KeyFrame>(`/api/images/${img.id}/key-frame?v=${img.version}`);
 

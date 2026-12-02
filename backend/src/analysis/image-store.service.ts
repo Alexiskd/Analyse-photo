@@ -233,8 +233,15 @@ export class ImageStoreService {
           const tp = performance.now();
           try {
             this.segmentation(image.id);
-            await this.mask(image.id);
+            // Outils lancés en même temps : le masque d'affichage et la photo agrandie sont encodés par sharp sur ses
+            // propres fils (libuv) pendant que le processeur prépare le placement (descripteurs, cran / pointe,
+            // gabarit, axe X), puis la référence est cherchée dans cleservia (base) sans bloquer le reste.
+            const masque = this.mask(image.id);
+            const photo = image.version > 1 ? this.encode(image.id, 'jpeg').catch(() => null) : null;
             this.descriptors(image.id);
+            this.axeOf(image.id);
+            const echelle = this.echelleOf(image.id).catch(() => null);
+            await Promise.all([masque, photo, echelle]);
           } catch {
             /* la requête suivante renverra l'erreur */
           }
