@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
   Header,
   Param,
@@ -23,6 +24,8 @@ const imageCache = (res: Response, _v?: string) => res.setHeader('Cache-Control'
 import { ImageStoreService } from './image-store.service';
 
 import { analyze } from './analysis.logic';
+import type { Gabarit } from './mesure/gabarit';
+import { gabarits } from './references/gabarit-store';
 import { Blank, extractBlank } from './references/blank';
 import { Bitting, readBitting } from './mesure/bitting';
 import { AutoScale, MeasureOptions, autoScale, measure } from './mesure/measure';
@@ -117,7 +120,10 @@ export class MeasureController {
 
 @Controller('api/images')
 export class AnalysisController {
-  constructor(private readonly store: ImageStoreService) {}
+  constructor(private readonly store: ImageStoreService) {
+    // Gabarits du catalogue en mémoire avant les premiers placements.
+    void gabarits.load();
+  }
 
   @Post()
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 80 * 1024 * 1024 } }))
@@ -339,6 +345,17 @@ export class AnalysisController {
     return page ? { ...res, message: `Échelle de la page du catalogue (210 × 297 mm, taille réelle) : ${(Number(page) * 1000).toFixed(1)} µm/px.` } : res;
   }
 
+  /**
+   * Gabarit d'ébauche depuis une page du catalogue (210 × 297 mm, taille réelle) : body { reference }. Cotes et profil
+   * mesurés en mm, enregistrés dans cleservia ; ils servent ensuite à placer cran, pointe, dos et haut de lame des photos.
+   */
+  @Post(':id/gabarit')
+  gabarit(@Param('id', ParseUUIDPipe) id: string, @Body() body: { reference?: unknown }): Promise<Gabarit> {
+    const ref = typeof body?.reference === 'string' ? body.reference.trim() : '';
+    if (!/^[\p{L}\p{N} ._\-/]{2,40}$/u.test(ref)) throw new BadRequestException('Référence attendue (2 à 40 caractères).');
+    return this.store.enregistrerGabarit(id, ref);
+  }
+
   /** Échelle de la page du catalogue (chaîne, comme une valeur de requête), undefined pour une photo. */
   private page(id: string): string | undefined {
     const mm = this.store.pageMmPerPx(id);
@@ -419,5 +436,20 @@ export class AnalysisController {
   analyze(@Param('id', ParseUUIDPipe) id: string, @Body() body: Record<string, unknown>): AnalyzeResult {
     const request = parseAnalyze(body);
     return analyze(this.store.gray(id), this.store.stats(id), request);
+  }
+}
+
+/** Gabarits d'ébauches tirés des pages du catalogue : liste et suppression. */
+@Controller('api/gabarits')
+export class GabaritsController {
+  @Get()
+  async list() {
+    await gabarits.load();
+    return gabarits.list().map(({ reference, longueurMm, largeurMm, teteMm, cranMm }) => ({ reference, longueurMm, largeurMm, teteMm, cranMm }));
+  }
+
+  @Delete(':reference')
+  async remove(@Param('reference') reference: string) {
+    return { supprime: await gabarits.remove(reference) };
   }
 }

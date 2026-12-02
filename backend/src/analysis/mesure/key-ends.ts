@@ -38,6 +38,11 @@ export interface KeyEnds {
   marches?: Array<{ pos: number; kind: MarcheKind; score: number }>;
   /** Outil 5 : forme du bout (effilement, largeur du bout, symétrie, longueur effilée), voir pointe.ts. */
   bout?: number[];
+  /**
+   * Gabarit du catalogue posé sur la silhouette (mesure/gabarit.ts) : référence, coût (mm), confiance, échelle trouvée,
+   * droites du dos (base de lame) et du haut de lame de l'ébauche, du cran à la pointe. Absent sans gabarit proche.
+   */
+  gabarit?: { reference: string; cout: number; confiance: number; pxParMm: number; dos: [Point, Point]; haut: [Point, Point] } | null;
 }
 
 export interface KeyEndsOptions {

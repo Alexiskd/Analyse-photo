@@ -96,6 +96,21 @@ export function uploadImage(file: Blob, name = 'photo.png', pageMm?: { largeurMm
   return request<ImageInfo>('/api/images', { method: 'POST', body: form });
 }
 
+/** Gabarit d'ébauche enregistré depuis une page du catalogue (cotes en mm, taille réelle). */
+export interface Gabarit {
+  reference: string;
+  longueurMm: number;
+  largeurMm: number;
+  teteMm: number;
+  cranMm: number;
+}
+
+/** Enregistre le gabarit de l'ébauche de la page du catalogue pour une référence. */
+export const enregistrerGabarit = (id: string, reference: string) => request<Gabarit>(`/api/images/${id}/gabarit`, json({ reference }));
+
+/** Gabarits déjà enregistrés. */
+export const listeGabarits = () => request<Gabarit[]>('/api/gabarits');
+
 /** Mise à l'échelle (recto et verso à la même échelle à l'écran). */
 export const resizeImage = (id: string, factor: number) => request<ImageInfo>(`/api/images/${id}/resize`, json({ factor }));
 

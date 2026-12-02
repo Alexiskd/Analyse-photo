@@ -14,6 +14,8 @@ export interface ImageInfo {
   detourageMs?: Record<string, number> | null;
   /** Jeton JWT chiffré (JWE) des clés de la photo : équation du second degré dont les racines sont les facteurs X / Y. */
   factorsToken?: string;
+  /** Page du catalogue (PDF ou page A4 entière) : échelle connue, références en taille réelle ; absent pour une photo. */
+  page?: { mmPerPx: number; source: 'pdf' | 'a4' } | null;
 }
 
 export interface LoadedImage extends ImageInfo {
@@ -354,7 +356,7 @@ export interface DenseProfile {
    * Lignes des deux bords calculées par le serveur (px le long de Y depuis l'axe X) : « dent la plus haute » et « côté
    * plat » (ou « bord à dent 2 »), protégées d'un point isolé (halo, reste d'ombre).
    */
-  niveaux?: { haut: number; bas: number; source: { haut: 'maximum' | 'robuste'; bas: 'minimum' | 'robuste' }; confiance: number; sousOutils: number[] };
+  niveaux?: { haut: number; bas: number; source: { haut: 'maximum' | 'robuste' | 'gabarit'; bas: 'minimum' | 'robuste' }; confiance: number; sousOutils: number[] };
   /** Outil « dents » : sommet et hauteur de chaque dent, bord du haut puis bord du bas (double profil). */
   dents?: Dent[];
 }

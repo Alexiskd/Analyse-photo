@@ -1791,6 +1791,33 @@ export default function App() {
       active: noirBlanc > 0,
       needsImage: true,
     },
+    // Page du catalogue (taille réelle) : l'ébauche affichée devient le gabarit de sa référence (cran, pointe, dos et
+    // haut de lame des photos placés ensuite grâce à lui).
+    ...(image?.page
+      ? [
+          {
+            id: 'gabarit',
+            label: 'Gabarit catalogue',
+            icon: <StraightenIcon fontSize="small" />,
+            onClick: () => {
+              const ref = window.prompt('Référence de l’ébauche de cette page (ex. AB13) :', '')?.trim();
+              if (!ref || !image) return;
+              void withBusy(async () => {
+                try {
+                  const g = await api.enregistrerGabarit(image.id, ref);
+                  setInfo(
+                    `Gabarit ${g.reference} enregistré : lame ${g.longueurMm.toFixed(2)} mm (cran → pointe), largeur ${g.largeurMm.toFixed(2)} mm (dos → haut), tête ${g.teteMm.toFixed(1)} mm, cran ${g.cranMm.toFixed(1)} mm.`,
+                  );
+                } catch (e) {
+                  setErreur({ e: expliquer(e, 'Gabarit du catalogue') });
+                }
+              });
+            },
+            active: false,
+            needsImage: true,
+          },
+        ]
+      : []),
     { id: 'parametres', label: 'Paramètres', icon: <SettingsIcon fontSize="small" />, onClick: () => setParametresOpen(true), active: parametresOpen },
     { id: 'valider', label: fixe ? 'Validé' : 'Valider', icon: fixe ? <LockIcon fontSize="small" /> : <TaskAltIcon fontSize="small" />, onClick: valider, active: fixe, needsImage: true },
   ];

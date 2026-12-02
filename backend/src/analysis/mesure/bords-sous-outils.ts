@@ -36,7 +36,7 @@ export interface NiveauxBords {
   haut: number;
   bas: number;
   /** maximum / minimum : point extrême gardé ; robuste : point extrême isolé, mesure robuste retenue. */
-  source: { haut: 'maximum' | 'robuste'; bas: 'minimum' | 'robuste' };
+  source: { haut: 'maximum' | 'robuste' | 'gabarit'; bas: 'minimum' | 'robuste' };
   /** Ligne du bas lue au sous-pixel (droite robuste des pieds du dos) : niveau, résidu moyen (px), pieds gardés. */
   sousPixel: { bas: number; residuPx: number; pieds: number } | null;
   /** Confiance 0 → 1 (bords sans point isolé, parallèles). */
@@ -87,7 +87,7 @@ function sommetLarge(v: number[], prom: number, marge: number, large: number): n
  * chaque repère ; `bladeH` : hauteur de lame ; `dosT` : droite du dos (clé à un profil) ; `double` : le bas est un bord à
  * dent (la mesure robuste du bas est alors son sommet large le plus bas).
  */
-export function niveauxBords(hauteurs: number[], bases: number[], o: { bladeH: number; dosT?: number | null; double?: boolean }): NiveauxBords | null {
+export function niveauxBords(hauteurs: number[], bases: number[], o: { bladeH: number; dosT?: number | null; double?: boolean; hautGabarit?: number | null }): NiveauxBords | null {
   const n = Math.min(hauteurs.length, bases.length);
   if (n < 3 || !(o.bladeH > 0)) return null;
   // Hors de la zone du cran (6 % après la butée : retombée de l'épaulement) et du biseau de la pointe (3 %).
@@ -104,7 +104,12 @@ export function niveauxBords(hauteurs: number[], bases: number[], o: { bladeH: n
   const rh = Number.isFinite(robusteHaut) ? robusteHaut : p98;
   // Point isolé : très peu de points à sa hauteur (1 → note 1, « appui » points → 0,2) et nettement au-dessus du reste.
   const isoleHaut = c01(1 - (H.filter((x) => x >= max - marge).length - 1) / appui) * c01((max - rh) / (0.04 * o.bladeH));
-  const haut = isoleHaut >= 0.5 ? rh : max;
+  const hautMesure = isoleHaut >= 0.5 ? rh : max;
+  // Gabarit du catalogue : haut de l'ébauche non taillée, gardé s'il reste à moins de 10 % de hauteur de lame du haut
+  // mesuré (une clé taillée a perdu de la matière sous lui ; un écart plus grand trahit un gabarit mal posé).
+  const g = o.hautGabarit;
+  const parGabarit = g !== null && g !== undefined && Number.isFinite(g) && Math.abs(g - hautMesure) <= 0.1 * o.bladeH;
+  const haut = parGabarit ? g! : hautMesure;
 
   // Bord du bas (plus petit = plus bas).
   const min = Math.min(...B), p2 = centile(B, 0.02);
@@ -138,7 +143,7 @@ export function niveauxBords(hauteurs: number[], bases: number[], o: { bladeH: n
   return {
     haut: r2(haut),
     bas: r2(bas),
-    source: { haut: isoleHaut >= 0.5 ? 'robuste' : 'maximum', bas: basPixel === min ? 'minimum' : 'robuste' },
+    source: { haut: parGabarit ? 'gabarit' : isoleHaut >= 0.5 ? 'robuste' : 'maximum', bas: basPixel === min ? 'minimum' : 'robuste' },
     sousPixel: sousPixel ? { bas: r3(dosMoyen), residuPx: r3(dosLigne!.residu), pieds: dosLigne!.gardes } : null,
     confiance: r3((1 - 0.4 * isoleHaut - 0.4 * isoleBas) * (0.8 + 0.2 * parallele)),
     sousOutils: [accord(max, haut), accord(p98, haut), accord(pl, haut), accord(sl, haut), isoleHaut, accord(min, bas), accord(p2, bas), accord(dos, bas), isoleBas, parallele].map(r3),

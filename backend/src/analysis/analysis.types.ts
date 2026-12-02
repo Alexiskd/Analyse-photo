@@ -14,6 +14,8 @@ export interface ImageInfo {
   /** Méthode de repérage retenue (contours, écart au fond, réunion) et confiance du détourage (0..1). */
   detourage?: { methode: string; confiance: number; candidats: Array<{ methode: string; plausibilite: number }> } | null;
   /** Jeton JWT chiffré (JWE) des facteurs d'échelle X / Y de la photo (équation du second degré). */
+  /** Page du catalogue (PDF ou page A4 entière) : échelle connue (mm/px), références en taille réelle ; absent pour une photo. */
+  page?: { mmPerPx: number; source: 'pdf' | 'a4' } | null;
   factorsToken?: string;
 }
 

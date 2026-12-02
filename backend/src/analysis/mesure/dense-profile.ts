@@ -33,6 +33,8 @@ export interface DenseRequest {
    * lame, un pied de repère trouvé SOUS cette droite (ombre, halo) y est ramené : le dos est rectiligne.
    */
   dosT?: number | null;
+  /** Gabarit du catalogue : haut de lame de l'ébauche non taillée le long de Y depuis l'origine (px), si posé. */
+  hautGabaritT?: number | null;
   /** Lot 10 : perceptron « creux/fiabilite » (entrées « creux ») ; null tant qu'il n'a rien appris. */
   creuxScorer?: (features: number[]) => number | null;
   /** Lot 11 : perceptron « reperes/position » : décalage du fond le long de X (fraction de la largeur du creux). */
@@ -414,7 +416,7 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
     const axis: Point = [req.origin[0] + l.x * u[0], req.origin[1] + l.x * u[1]];
     return (l.base[0] - axis[0]) * n[0] + (l.base[1] - axis[1]) * n[1];
   });
-  const niveaux = niveauxBords(sm, tBase, { bladeH, dosT: nbProfils === 1 ? (req.dosT ?? null) : null, double: nbProfils === 2 }) ?? undefined;
+  const niveaux = niveauxBords(sm, tBase, { bladeH, dosT: nbProfils === 1 ? (req.dosT ?? null) : null, double: nbProfils === 2, hautGabarit: nbProfils === 1 ? (req.hautGabaritT ?? null) : null }) ?? undefined;
   // Outil « dents » : sommet et hauteur de chaque dent, sur le bord du haut et, à double profil, sur le bord du bas.
   let dents: Dent[] = [];
   if (niveaux) {
