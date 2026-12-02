@@ -397,6 +397,27 @@ export interface Reentrainement {
 /** Réadapte maintenant le modèle sur tous les scans corrigés (peut prendre quelques secondes). */
 export const reentrainer = () => request<{ reentrainement: Reentrainement | null }>('/api/learning/reentrainer', { method: 'POST' });
 
+/** Adresse de l'export complet de cleservia (JSON : toutes les tables, sans images ni comptes). */
+export const EXPORT_COMPLET = '/api/learning/export';
+
+/** Lot de scans fictifs tirés des gabarits du catalogue (progression). */
+export interface LotFictif {
+  enCours: boolean;
+  total: number;
+  faits: number;
+  erreurs: number;
+  debut: string;
+  fin?: string;
+  buteeOk: number;
+  pointeOk: number;
+  creuxOk: number;
+  reentrainement?: { remplaces?: number; scans?: number; erreur?: string } | null;
+  derniere?: string;
+}
+export const lancerScansFictifs = (parEbauche: number, reentrainer = true) =>
+  request<LotFictif>('/api/gabarits/scans-fictifs', json({ parEbauche, reentrainer }));
+export const etatScansFictifs = () => request<LotFictif | null>('/api/gabarits/scans-fictifs').catch(() => null);
+
 /** Échelle estimée d'une clé sans échelle saisie (pondération des échelles déjà saisies + perceptrons). */
 export interface EchelleEstimee {
   mmPerPx: number;

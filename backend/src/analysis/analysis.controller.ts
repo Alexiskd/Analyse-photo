@@ -476,6 +476,26 @@ export class AnalysisController {
 /** Gabarits d'ébauches tirés des pages du catalogue : liste et suppression. */
 @Controller('api/gabarits')
 export class GabaritsController {
+  constructor(private readonly store: ImageStoreService) {}
+
+  /**
+   * Scans fictifs tirés des gabarits (chaque ébauche du catalogue en taille réelle) : body { parEbauche (1 à 5),
+   * reentrainer?, references? }. Lancés en arrière-plan ; progression par GET.
+   */
+  @Post('scans-fictifs')
+  async scansFictifs(@Body() b: { parEbauche?: unknown; reentrainer?: unknown; references?: unknown }) {
+    await gabarits.load();
+    const n = typeof b?.parEbauche === 'number' && Number.isInteger(b.parEbauche) ? b.parEbauche : 1;
+    if (n < 1 || n > 5) throw new BadRequestException('parEbauche : 1 à 5.');
+    const refs = Array.isArray(b?.references) ? b.references.filter((r): r is string => typeof r === 'string').slice(0, 200) : undefined;
+    return this.store.lancerScansFictifs(n, b?.reentrainer !== false, refs);
+  }
+
+  @Get('scans-fictifs')
+  etatScansFictifs() {
+    return this.store.etatScansFictifs();
+  }
+
   @Get()
   async list() {
     await gabarits.load();

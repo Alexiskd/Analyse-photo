@@ -43,6 +43,8 @@ export interface KeyEnds {
    * droites du dos (base de lame) et du haut de lame de l'ébauche, du cran à la pointe. Absent sans gabarit proche.
    */
   gabarit?: { reference: string; cout: number; confiance: number; pxParMm: number; dos: [Point, Point]; haut: [Point, Point] } | null;
+  /** Cran de butée et pointe trouvés par les outils, avant que le gabarit les replace. */
+  brut?: { butee: Point; tip: Point };
 }
 
 export interface KeyEndsOptions {

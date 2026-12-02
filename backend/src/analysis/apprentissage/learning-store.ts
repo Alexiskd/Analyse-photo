@@ -1630,6 +1630,52 @@ class LearningStore {
   }
 
   /** Nombre de lignes de chaque table de la base cleservia. */
+  /**
+   * Scan fictif (tiré d'un gabarit du catalogue) : réponses au formulaire déduites de la vérité, enregistrées comme un
+   * questionnaire (scan_feedback) puis reprises dans les données corrigées. Elles servent au réentraînement.
+   */
+  async enregistrerVeriteFictive(id: string, reponses: Record<string, unknown>): Promise<void> {
+    await this.load();
+    const r = reponses as ScanForm & Record<string, unknown>;
+    if (this.pg) {
+      await this.saving;
+      await this.pg.query(
+        `INSERT INTO scan_feedback (photo_id, cle_type_reel, creux_reel, creux_detectes, butee, pointe, reperes, commentaire, reponses)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 'scan fictif (catalogue)', $8::jsonb)`,
+        [id, r.cleTypeReel ?? null, r.creuxReel ?? null, r.creuxDetectes ?? null, r.butee ?? null, r.pointe ?? null, r.reperes ?? null, JSON.stringify(r)],
+      );
+    } else {
+      this.forms.push({ photoId: id, createdAt: new Date().toISOString(), reponses: r, effets: ['scan fictif'] });
+    }
+    await this.corrigerScan(id).catch(() => null);
+  }
+
+  /**
+   * Export complet de cleservia (JSON) : toutes les lignes de toutes les tables de données, sans les images (colonnes
+   * binaires) ni les comptes et secrets (utilisateurs, auth_config). Les photos se téléchargent une par une.
+   */
+  async exportComplet(): Promise<Record<string, unknown>> {
+    await this.load();
+    const date = new Date().toISOString();
+    if (!this.pg) return { date, backend: this.backend, photos: this.file?.photos.map(({ ...p }) => ({ ...p, thumbnail: undefined, image: undefined })) ?? [], placements: this.placementsFile, scan_feedback: this.forms };
+    const tables = [
+      'photos', 'placements', 'placements_manuels', 'actions_utilisateur', 'scan_feedback', 'echelles_saisies', 'ponderations',
+      'perceptrons', 'shadow_model', 'references_cles', 'reference_profils', 'fabricant_references', 'gabarits_ebauches', 'cumul_jours',
+    ];
+    const out: Record<string, unknown> = { date, backend: this.backend };
+    for (const t of tables) {
+      const { rows: cols } = await this.pg.query(
+        `SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1 AND data_type <> 'bytea' ORDER BY ordinal_position`,
+        [t],
+      );
+      if (!cols.length) continue;
+      const liste = cols.map((c) => `"${String(c.column_name).replace(/"/g, '""')}"`).join(', ');
+      const { rows } = await this.pg.query(`SELECT ${liste} FROM "${t}"`).catch(() => ({ rows: [] as Array<Record<string, unknown>> }));
+      out[t] = rows;
+    }
+    return out;
+  }
+
   async tableCounts(): Promise<Record<string, number>> {
     await this.load();
     if (!this.pg) return { photos: this.file?.photos.length ?? 0, placements: this.placementsFile.length, scan_feedback: this.forms.length };
