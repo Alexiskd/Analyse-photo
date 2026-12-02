@@ -1,5 +1,5 @@
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
-import { AnalysisController, MeasureController } from './analysis.controller';
+import { AnalysisController, GabaritsController, MeasureController } from './analysis.controller';
 import { IdentifyController } from './identification/identify.controller';
 import { CatalogController } from './catalogue/catalog.controller';
 import { BlanksController } from './references/blanks.controller';
@@ -10,7 +10,7 @@ import { ImageStoreService } from './image-store.service';
 import { ScanRestoreMiddleware } from './scan-restore.middleware';
 
 @Module({
-  controllers: [AnalysisController, MeasureController, IdentifyController, CatalogController, BlanksController, LearningController, ReferencesController, FabRefController],
+  controllers: [AnalysisController, GabaritsController, MeasureController, IdentifyController, CatalogController, BlanksController, LearningController, ReferencesController, FabRefController],
   providers: [ImageStoreService],
 })
 export class AnalysisModule implements NestModule {

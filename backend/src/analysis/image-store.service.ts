@@ -21,6 +21,8 @@ import { refineTip } from './mesure/pointe';
 import { AxeX, axeX } from './mesure/axe-x';
 import { Echelle, bladeWidthPx, echelle } from './mesure/echelle';
 import { echellePage } from './mesure/echelle-page';
+import { mesurerGabarit, placerGabarit, type Gabarit } from './mesure/gabarit';
+import { gabarits } from './references/gabarit-store';
 import { lameDescriptor } from './mesure/creux-check';
 import { typeRule, typeSignature } from './mesure/type-cle';
 import { PROFONDEUR_OUTILS, ProfondeurContexte, creuxMesures, gradientAt, grayStats, imageStats, photoMesures } from './mesure/sous-outils';
@@ -335,6 +337,7 @@ export class ImageStoreService {
       detourage: image.detourage ?? null,
       backgroundError: image.bgError,
       factorsToken: image.factorsToken,
+      page: image.page ?? null,
     };
   }
 
@@ -731,13 +734,25 @@ export class ImageStoreService {
         dosT = ((axe.dosPoint[0] - req.origin[0]) * req.n[0] + (axe.dosPoint[1] - req.origin[1]) * req.n[1]) / ln;
       }
     }
+    // Gabarit du catalogue : haut de lame de l'ébauche (non taillée) et dos, dans le repère demandé (axe parallèle).
+    let gabarit: { hautT: number; dosT: number } | null = null;
+    const gp = image.ends?.res?.gabarit;
+    if (gp) {
+      const lu = Math.hypot(req.u[0], req.u[1]) || 1, ln = Math.hypot(req.n[0], req.n[1]) || 1;
+      const du = Math.hypot(gp.dos[1][0] - gp.dos[0][0], gp.dos[1][1] - gp.dos[0][1]) || 1;
+      if (Math.abs(((gp.dos[1][0] - gp.dos[0][0]) * req.u[0] + (gp.dos[1][1] - gp.dos[0][1]) * req.u[1]) / (lu * du)) > 0.998) {
+        const t = (p: Point) => ((p[0] - req.origin[0]) * req.n[0] + (p[1] - req.origin[1]) * req.n[1]) / ln;
+        gabarit = { hautT: (t(gp.haut[0]) + t(gp.haut[1])) / 2, dosT: (t(gp.dos[0]) + t(gp.dos[1])) / 2 };
+        if (dosT === null) dosT = gabarit.dosT;
+      }
+    }
     // Lot 10 : forme de lame (bout, cran, dos) → sensibilité ; perceptron « creux/fiabilite » → contrôle de chaque creux.
     const e = image.ends?.res;
     const lame = lameDescriptor(e?.bout, e?.cran?.features, axe?.features);
     const creuxScorer = (x: number[]) => (perceptrons.updates('creux', 'fiabilite') ? perceptrons.predict('creux', 'fiabilite', x) : null);
     const positionShift = (x: number[]) => (perceptrons.updates('reperes', 'position') ? perceptrons.predict('reperes', 'position', x) : null);
     const doubleScorer = (x: number[]) => (perceptrons.updates('double', 'presence') >= 3 ? perceptrons.predict('double', 'presence', x) : null);
-    const res = denseProfile(this.segmentation(id), this.gray(id), { ...req, dosT, creuxScorer, positionShift, doubleScorer, creuxSensitivity: learning.creuxSensitivity(lame) });
+    const res = denseProfile(this.segmentation(id), this.gray(id), { ...req, dosT, hautGabaritT: gabarit?.hautT ?? null, creuxScorer, positionShift, doubleScorer, creuxSensitivity: learning.creuxSensitivity(lame) });
     if (!res) throw new UnprocessableEntityException('Profil dense impossible : clé ou axes X,Y introuvables.');
     const scores = res.creux.map((c) => c.score ?? 0);
     const fiab = scores.length && perceptrons.updates('creux', 'fiabilite') ? Math.round((scores.reduce((a, b) => a + b, 0) / scores.length) * 1000) / 1000 : null;
@@ -966,6 +981,28 @@ export class ImageStoreService {
         });
       }
     }
+    // Gabarit du catalogue (ébauche mesurée en taille réelle sur une page) : posé sur la silhouette par force brute, il
+    // replace le cran de butée et la pointe, et donne le dos (base de lame) et le haut de lame de l'ébauche. Pas sur une
+    // page du catalogue elle-même (c'est elle qui fait le gabarit).
+    if (res && f && !image.page) {
+      const liste = gabarits.list();
+      const t0 = performance.now();
+      const g = liste.length ? placerGabarit(seg, f, res.butee, res.tip, liste) : null;
+      if (g) {
+        const ends = scaleFromEnds(seg, g.butee, g.tip, null, 'butee');
+        if (ends) {
+          res = {
+            ...res,
+            butee: g.butee,
+            tip: g.tip,
+            ends,
+            confidence: Math.max(res.confidence, g.confiance),
+            gabarit: { reference: g.reference, cout: g.cout, confiance: g.confiance, pxParMm: g.pxParMm, dos: g.dos, haut: g.haut },
+          };
+        }
+      }
+      if (liste.length) void learning.annotate(image.id, { gabarit: g ? { reference: g.reference, cout: g.cout, confiance: g.confiance, ms: Math.round(performance.now() - t0) } : { reference: null, gabarits: liste.length } });
+    }
     image.ends = { version: image.version, res };
     if (res?.cran) perceptrons.remember(image.id, { marche: res.cran.features, ...(res.cran.sousOutils ? { cran10: res.cran.sousOutils } : {}) });
     if (res?.bout) perceptrons.remember(image.id, { bout: res.bout });
@@ -1098,6 +1135,26 @@ export class ImageStoreService {
     void learning.annotate(id, { agrandissement: { cadre, facteur: res.facteur, moteur: res.moteur, ms } });
     void this.persistScan(image);
     return { image: this.info(image), cadre, facteur: res.facteur, moteur: res.moteur };
+  }
+
+  /**
+   * Gabarit d'une ébauche sur une page du catalogue (échelle de la page connue) : cran de butée et pointe placés
+   * automatiquement, cotes et profil mesurés en mm, enregistrés pour la référence donnée.
+   */
+  async enregistrerGabarit(id: string, reference: string): Promise<Gabarit> {
+    await this.ready(id);
+    const image = this.get(id);
+    if (!image.page) throw new BadRequestException('Gabarit : il faut une page du catalogue (PDF ou page A4 entière), pas une photo.');
+    const ends = this.endsOf(image);
+    const seg = this.segmentation(id);
+    const f = keyFrame(seg);
+    if (!ends || !f) throw new UnprocessableEntityException('Gabarit : ébauche introuvable sur la page.');
+    const g = mesurerGabarit(seg, f, ends.butee, ends.tip, image.page.mmPerPx, reference);
+    if (!g) throw new UnprocessableEntityException('Gabarit : silhouette de l’ébauche illisible.');
+    await gabarits.save(g);
+    // Les photos déjà placées le sont de nouveau avec ce gabarit.
+    for (const im of this.images.values()) if (!im.page && im.ends) im.ends = im.echelle = im.denseCache = undefined;
+    return g;
   }
 
   /** Échelle de la page du catalogue (mm/px), null pour une photo. */
