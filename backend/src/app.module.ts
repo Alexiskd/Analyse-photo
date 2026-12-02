@@ -1,24 +1,24 @@
 import { Module } from '@nestjs/common';
-import { APP_INTERCEPTOR } from '@nestjs/core';
 import { ServeStaticModule } from '@nestjs/serve-static';
 import { join } from 'node:path';
-import { AnalysisModule } from './analysis/analysis.module';
-import { FactorsController } from './security/factors.controller';
-import { SecureController } from './security/secure.controller';
-import { AuthController } from './auth/auth.controller';
-import { JsonCryptoInterceptor } from './security/json-crypto.interceptor';
+import { AuthModule } from './auth/auth.module';
+import { CatalogueModule } from './catalogue/catalogue.module';
+import { DbModule } from './db/db.module';
+import { RapportModule } from './rapport/rapport.module';
+import { ScanModule } from './scan/scan.module';
 
 @Module({
   imports: [
-    AnalysisModule,
-    // En production, Nest sert aussi le frontend React compilé.
+    DbModule,
+    AuthModule,
+    ScanModule,
+    CatalogueModule,
+    RapportModule,
+    // Le même service Render sert l'API et le site React compilé (backend/dist/backend/src → frontend/dist).
     ServeStaticModule.forRoot({
-      rootPath: join(__dirname, '..', '..', 'frontend', 'dist'),
+      rootPath: join(__dirname, '..', '..', '..', '..', 'frontend', 'dist'),
       exclude: ['/api/{*path}'],
     }),
   ],
-  controllers: [AuthController, FactorsController, SecureController],
-  // Réponses JSON chiffrées (JWE) pour les clients ayant ouvert une session ECDH.
-  providers: [{ provide: APP_INTERCEPTOR, useClass: JsonCryptoInterceptor }],
 })
 export class AppModule {}

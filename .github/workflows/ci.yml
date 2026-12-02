@@ -14,32 +14,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm install --no-audit --no-fund --onnxruntime-node-install-cuda=skip
+      - run: npm install --no-audit --no-fund
+      # Même commande que le déploiement Render : typage du frontend, build Vite, compilation du backend.
       - run: npm run build
 
-  test-backend:
+  test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm install --no-audit --no-fund --onnxruntime-node-install-cuda=skip
-      - name: Tests backend (3 échecs préexistants tolérés, toute régression bloque)
-        run: |
-          npm test -w backend > /tmp/test.log 2>&1 || true
-          cat /tmp/test.log
-          fails=$(grep -E '^# fail ' /tmp/test.log | tail -1 | awk '{print $3}')
-          echo "échecs: ${fails:-0} (3 préexistants connus)"
-          test "${fails:-0}" -le 3
-
-  test-django:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - run: pip install -r django/requirements.txt
-      - run: python manage.py test
-        working-directory: django
+      - run: npm install --no-audit --no-fund
+      # Fonctions pures (px → mm, creux, règle ébauche / taillée, vision) et backend. Aucun échec toléré.
+      - run: npm test
