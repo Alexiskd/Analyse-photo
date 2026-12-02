@@ -20,6 +20,7 @@ import { Horizontale, horizontale } from './mesure/horizontale';
 import { refineTip } from './mesure/pointe';
 import { AxeX, axeX } from './mesure/axe-x';
 import { Echelle, bladeWidthPx, echelle } from './mesure/echelle';
+import { echellePage } from './mesure/echelle-page';
 import { lameDescriptor } from './mesure/creux-check';
 import { typeRule, typeSignature } from './mesure/type-cle';
 import { PROFONDEUR_OUTILS, ProfondeurContexte, creuxMesures, gradientAt, grayStats, imageStats, photoMesures } from './mesure/sous-outils';
@@ -96,6 +97,8 @@ interface StoredImage {
   /** Code ébauche (empreinte de la silhouette) de la version courante. */
   code?: { version: number; c: CodeEbauche | null };
   echelle?: { version: number; e: (Echelle & { score: number }) | null };
+  /** Page du catalogue (PDF rendu en image, ou page A4 entière) : mm par pixel de la photo, références en taille réelle. */
+  page?: { mmPerPx: number; source: 'pdf' | 'a4' };
   /** Lot 9 : profils denses déjà calculés pour la version courante (clé = requête arrondie), 8 au plus. */
   denseCache?: { version: number; map: Map<string, DenseProfile & { perceptrons?: { creuxFiabilite: number | null }; type?: TypeCle }> };
   /** Descripteurs des perceptrons (photo, clé) de la version courante. */
@@ -125,7 +128,7 @@ export class ImageStoreService {
       .toBuffer({ resolveWithObject: true });
   }
 
-  async add(buffer: Buffer): Promise<ImageInfo> {
+  async add(buffer: Buffer, pageMm?: { largeur: number; hauteur: number } | null): Promise<ImageInfo> {
     let decoded: { data: Buffer; info: sharp.OutputInfo } | undefined;
     // HEIC (photo d'iPhone) : sharp précompilé ne lit que l'AVIF dans la famille HEIF ; décodé par heic-decode.
     const brand = buffer.length >= 12 && buffer.toString('ascii', 4, 8) === 'ftyp' ? buffer.toString('ascii', 8, 12) : '';
@@ -163,6 +166,7 @@ export class ImageStoreService {
       touched: Date.now(),
       factorsToken: '',
     };
+    image.page = echellePage(image.width, image.height, pageMm) ?? undefined;
     // Nouvelle photo : nouvelle équation, chiffrée dans un jeton JWE (24 h).
     image.factorsToken = encryptJwt({ img: image.id, ...randomQuadratic(), iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 86400 });
     this.images.set(image.id, image);
@@ -641,7 +645,21 @@ export class ImageStoreService {
     const version = image.version;
     const c = await this.referenceParForme(id);
     let out: (Echelle & { score: number }) | null = null;
-    if (c) {
+    if (image.page) {
+      // Page du catalogue : références imprimées en taille réelle, échelle connue (même en X et en Y).
+      const mm = image.page.mmPerPx;
+      out = {
+        reference: image.page.source === 'pdf' ? 'Page du catalogue (PDF, taille réelle)' : 'Page A4 210 × 297 mm (taille réelle)',
+        mmPerPx: mm,
+        mmPerPxY: mm,
+        longueurPx: c ? Math.round(c.axe.lengthPx * 10) / 10 : 0,
+        largeurPx: c && Number.isFinite(c.W) ? Math.round(c.W * 10) / 10 : 0,
+        ecartPct: null,
+        coherente: true,
+        facteur: 1,
+        score: 1,
+      };
+    } else if (c) {
       const { axe, W } = c;
       const r = c.recognized;
       if (r && (r.longueurMm || r.largeurMm)) {
@@ -1070,6 +1088,8 @@ export class ImageStoreService {
     if (!cadre) throw new UnprocessableEntityException('Agrandissement impossible : cadre de la clé vide.');
     const t0 = performance.now();
     const res = await cadrerEtAgrandir(image.rgb, image.width, image.height, cadre);
+    // Page du catalogue : même échelle en mm, rapportée aux pixels de la zone agrandie.
+    if (image.page) image.page = { ...image.page, mmPerPx: (image.page.mmPerPx * cadre.w) / res.width };
     Object.assign(image, { rgb: res.rgb, width: res.width, height: res.height, alpha: undefined, version: image.version + 1 });
     image.gray = image.stats = image.seg = image.palette = image.work = image.detourage = undefined;
     // Repérage refait sur la zone agrandie (déjà enregistré pour la photo : pas de second enregistrement).
@@ -1107,6 +1127,7 @@ export class ImageStoreService {
     const alpha = image.alpha ? await raw(image.alpha, 1) : undefined;
     // Masque agrandi : bord repris à la nouvelle résolution (détourage précis).
     if (up && alpha) refineEdgesFullRes(new Uint8Array(alpha.buffer, alpha.byteOffset, alpha.length), new Uint8Array(rgb.buffer, rgb.byteOffset, rgb.length), width, height, 1 / k);
+    if (image.page) image.page = { ...image.page, mmPerPx: (image.page.mmPerPx * image.width) / width };
     Object.assign(image, {
       rgb: new Uint8Array(rgb.buffer, rgb.byteOffset, rgb.length),
       alpha: alpha ? new Uint8Array(alpha.buffer, alpha.byteOffset, alpha.length) : undefined,

@@ -22,7 +22,7 @@ import type { Response } from 'express';
 const imageCache = (res: Response, _v?: string) => res.setHeader('Cache-Control', 'no-store');
 import { ImageStoreService } from './image-store.service';
 
-import { analyze, detectCoin } from './analysis.logic';
+import { analyze } from './analysis.logic';
 import { Blank, extractBlank } from './references/blank';
 import { Bitting, readBitting } from './mesure/bitting';
 import { AutoScale, MeasureOptions, autoScale, measure } from './mesure/measure';
@@ -34,7 +34,7 @@ import { perceptrons } from './apprentissage/perceptrons';
 import { learning } from './apprentissage/learning-store';
 import { DenseProfile } from './mesure/dense-profile';
 import { Palette } from './mesure/palette';
-import { AnalyzeRequest, AnalyzeResult, DetectCoinResult, ImageInfo, Point } from './analysis.types';
+import { AnalyzeRequest, AnalyzeResult, ImageInfo, Point } from './analysis.types';
 
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const numOrNull = (v: unknown, field: string): number | null => {
@@ -121,10 +121,13 @@ export class AnalysisController {
 
   @Post()
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 80 * 1024 * 1024 } }))
-  upload(@UploadedFile() file?: Express.Multer.File): Promise<ImageInfo> {
+  upload(@UploadedFile() file?: Express.Multer.File, @Body() body: { pageLargeurMm?: string; pageHauteurMm?: string } = {}): Promise<ImageInfo> {
     if (!file?.buffer?.length) throw new BadRequestException('Aucune photo reçue');
+    // Page du catalogue rendue depuis un PDF : dimensions de la page en mm (références en taille réelle).
+    const l = Number(body?.pageLargeurMm), h = Number(body?.pageHauteurMm);
+    const pageMm = l > 0 && l < 2000 && h > 0 && h < 2000 ? { largeur: l, hauteur: h } : null;
     // Réponse immédiate (photo affichée) ; repérage de la clé préparé en arrière-plan.
-    return this.store.add(file.buffer).then((info) => {
+    return this.store.add(file.buffer, pageMm).then((info) => {
       this.store.warm(info.id);
       return info;
     });
@@ -281,7 +284,7 @@ export class AnalysisController {
     @Query('stepSource') stepSource?: string,
   ): Bitting {
     const seg = this.store.segmentation(id);
-    const scale = autoScale(this.store.gray(id), seg, options(mmPerPx, keyLengthMm));
+    const scale = autoScale(this.store.gray(id), seg, options(mmPerPx ?? this.page(id), keyLengthMm));
     const res = readBitting(seg, {
       mmPerPx: scale.mmPerPx,
       depthStepMm: options(depthStepMm).mmPerPx,
@@ -293,7 +296,7 @@ export class AnalysisController {
 
   /**
    * Ébauche de la clé plate : dimensions, contour, repère X,Y. Échelle : `mmPerPx` fourni,
-   * sinon pièce de 2 € détectée automatiquement sur la photo, sinon aucune (valeurs en px seulement).
+   * sinon page du catalogue (210 × 297 mm, taille réelle), sinon aucune (valeurs en px seulement).
    */
   @Get(':id/blank')
   blank(
@@ -301,7 +304,7 @@ export class AnalysisController {
     @Query('mmPerPx') mmPerPx?: string,
     @Query('keyLengthMm') keyLengthMm?: string,
   ): Blank {
-    const res = measure(this.store.gray(id), this.store.segmentation(id), options(mmPerPx, keyLengthMm)).blank;
+    const res = measure(this.store.gray(id), this.store.segmentation(id), options(mmPerPx ?? this.page(id), keyLengthMm)).blank;
     if (!res) throw new UnprocessableEntityException('Aucune clé détectée sur la photo.');
     return res;
   }
@@ -328,10 +331,18 @@ export class AnalysisController {
     return res;
   }
 
-  /** Échelle automatique seule : mm/px fourni, sinon pièce de 2 € détectée, sinon longueur de clé fournie. */
+  /** Échelle automatique seule : mm/px fourni, sinon page du catalogue (taille réelle), sinon longueur de clé fournie. */
   @Get(':id/scale')
   scale(@Param('id', ParseUUIDPipe) id: string, @Query('mmPerPx') mmPerPx?: string, @Query('keyLengthMm') keyLengthMm?: string): AutoScale {
-    return autoScale(this.store.gray(id), this.store.segmentation(id), options(mmPerPx, keyLengthMm));
+    const page = mmPerPx ? undefined : this.page(id);
+    const res = autoScale(this.store.gray(id), this.store.segmentation(id), options(mmPerPx ?? page, keyLengthMm));
+    return page ? { ...res, message: `Échelle de la page du catalogue (210 × 297 mm, taille réelle) : ${(Number(page) * 1000).toFixed(1)} µm/px.` } : res;
+  }
+
+  /** Échelle de la page du catalogue (chaîne, comme une valeur de requête), undefined pour une photo. */
+  private page(id: string): string | undefined {
+    const mm = this.store.pageMmPerPx(id);
+    return mm ? String(mm) : undefined;
   }
 
   /** Ébauche détourée, recadrée sur la clé (PNG à fond transparent). */
@@ -402,11 +413,6 @@ export class AnalysisController {
   rotate(@Param('id', ParseUUIDPipe) id: string, @Body() body: { clockwise?: unknown }): ImageInfo {
     if (typeof body?.clockwise !== 'boolean') throw new BadRequestException('clockwise invalide');
     return this.store.rotate(id, body.clockwise);
-  }
-
-  @Post(':id/detect-coin')
-  detect(@Param('id', ParseUUIDPipe) id: string): DetectCoinResult {
-    return detectCoin(this.store.gray(id));
   }
 
   @Post(':id/analyze')

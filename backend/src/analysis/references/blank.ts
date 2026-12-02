@@ -1,5 +1,5 @@
 /**
- * Ébauche de la clé plate : dimensions, contour et échelle automatique (pièce de 2 € détectée).
+ * Ébauche de la clé plate : dimensions, contour et échelle (fournie, ou page du catalogue en taille réelle).
  * Aucune identification de référence commerciale : uniquement ce qui est mesuré sur la photo.
  */
 import { Point } from '../analysis.types';
@@ -7,7 +7,7 @@ import { KeyFrame, Segmentation, keyFrame } from '../mesure/segmentation';
 
 export interface BlankScale {
   mmPerPx: number | null;
-  /** 'piece' = pièce de 2 € détectée sur la photo, 'client' = échelle fournie, null = aucune. */
+  /** 'client' = échelle fournie (saisie ou page du catalogue), 'piece' = ancienne valeur (plus utilisée), null = aucune. */
   source: 'piece' | 'client' | null;
   coinDiameterPx: number | null;
 }

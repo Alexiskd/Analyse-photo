@@ -1,4 +1,4 @@
-import type { AnalyzeResult, Bitting, Blank, Palette, BlankMatch, Calibration, DenseProfile, IdentifyResult, KeyFrame, Point, Pose, DetectCoinResult, ImageInfo } from '../types';
+import type { AnalyzeResult, Bitting, Blank, Palette, BlankMatch, Calibration, DenseProfile, IdentifyResult, KeyFrame, Point, Pose, ImageInfo } from '../types';
 import { decryptJwe, resetSession, session } from './secure';
 import { ApiError } from './erreurs';
 
@@ -85,9 +85,14 @@ const json = (body: unknown): RequestInit => ({
 export const imageUrl = (img: ImageInfo, format: 'jpeg' | 'png' = 'jpeg') =>
   `/api/images/${img.id}?v=${img.version}&format=${format}`;
 
-export function uploadImage(file: Blob, name = 'photo.png'): Promise<ImageInfo> {
+export function uploadImage(file: Blob, name = 'photo.png', pageMm?: { largeurMm: number; hauteurMm: number } | null): Promise<ImageInfo> {
   const form = new FormData();
   form.append('file', file, name);
+  // Page du catalogue (PDF) : dimensions en mm, le serveur en tire l'échelle (références en taille réelle).
+  if (pageMm) {
+    form.append('pageLargeurMm', String(pageMm.largeurMm));
+    form.append('pageHauteurMm', String(pageMm.hauteurMm));
+  }
   return request<ImageInfo>('/api/images', { method: 'POST', body: form });
 }
 
@@ -106,7 +111,6 @@ export const retournerCle = (id: string) => request<ImageInfo & { inverserDents:
 export const rotateImage = (id: string, clockwise: boolean) =>
   request<ImageInfo>(`/api/images/${id}/rotate`, json({ clockwise }));
 
-export const detectCoin = (id: string) => request<DetectCoinResult>(`/api/images/${id}/detect-coin`, json({}));
 
 /** Bords haut et bas de la tête (droites t = a + b·s dans le repère origine, u, n de l'échelle). */
 /** Dos de la lame : droite t = a + b·s dans le repère donné (origine au cran, u, n vers les dents). */
@@ -149,7 +153,7 @@ export const placementInit = (img: ImageInfo) =>
     detourage: { methode: string; confiance: number; candidats: Array<{ methode: string; plausibilite: number }> } | null;
   }>(`/api/images/${img.id}/placement?v=${img.version}`);
 
-/** Ébauche de la clé : dimensions, contour, repère. Sans mmPerPx, le serveur cherche la pièce de 2 €. */
+/** Ébauche de la clé : dimensions, contour, repère. Sans mmPerPx, échelle de la page du catalogue si c'en est une. */
 export const blank = (img: ImageInfo, mmPerPx?: number | null) =>
   request<Blank>(`/api/images/${img.id}/blank?v=${img.version}${mmPerPx ? `&mmPerPx=${mmPerPx}` : ''}`);
 
