@@ -128,7 +128,7 @@ export interface LotFictif {
 @Injectable()
 export class ImageStoreService {
   private readonly images = new Map<string, StoredImage>();
-  private readonly maxImages = Number(process.env.MAX_IMAGES ?? 12);
+  private readonly maxImages = 12;
   /** Côté le plus long conservé : les photos plus grandes sont réduites à l'ouverture. */
   private readonly maxEdge = Number(process.env.MAX_IMAGE_EDGE ?? 2000);
   /** Budget mémoire total des photos stockées (RGB + niveaux de gris). */

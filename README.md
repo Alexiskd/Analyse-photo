@@ -470,9 +470,9 @@ Les repères se tracent avec le bouton « Repère », ou se créent dans la fen�
 | Variable | Défaut | Rôle |
 |---|---|---|
 | `MAX_IMAGE_EDGE` | 2000 | Côté le plus long conservé ; les photos plus grandes sont réduites à l'ouverture |
-| `MAX_IMAGES` | 12 | Nombre de photos gardées en mémoire |
 | `MAX_STORE_MB` | 120 | Budget mémoire des photos ; les plus anciennes sont retirées au-delà |
-| `MALLOC_ARENA_MAX` | — | À fixer à `2` sur Render (limite la fragmentation mémoire de sharp/libvips) |
+
+Écrits en dur : 12 photos gardées en mémoire (`image-store.service.ts`), `MALLOC_ARENA_MAX=2` posé par `backend/start.js`, Node 22 fixé par `.node-version`.
 
 ## Lancer
 
