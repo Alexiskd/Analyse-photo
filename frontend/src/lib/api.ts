@@ -96,7 +96,7 @@ export const resizeImage = (id: string, factor: number) => request<ImageInfo>(`/
 
 /** Upload : photo recadrée sur la clé puis zone agrandie en interne (sans API) ; repérage refait sur la zone. */
 export const cadrerAgrandir = (id: string) =>
-  request<{ image: ImageInfo; cadre: { x: number; y: number; w: number; h: number }; facteur: number; moteur: 'interne' | 'aucun' }>(`/api/images/${id}/cadrer-agrandir`, json({}));
+  request<{ image: ImageInfo; cadre: { x: number; y: number; w: number; h: number }; facteur: number; moteur: 'fsrcnn+espcn' | 'interne' | 'aucun' }>(`/api/images/${id}/cadrer-agrandir`, json({}));
 
 /** Alignement : dents au nord, lame horizontale ; image recadrée autour de la clé. */
 export const alignImage = (id: string) => request<{ image: ImageInfo; angleDeg: number }>(`/api/images/${id}/align`, json({}));

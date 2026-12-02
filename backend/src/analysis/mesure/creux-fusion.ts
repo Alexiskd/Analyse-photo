@@ -29,7 +29,7 @@ export interface ProfilFiltre {
 
 export interface EstimationCreux {
   filtre: ProfilFiltre['nom'] | 'moyenne';
-  methode: 'V' | 'minimum' | 'geometrie';
+  methode: 'V' | 'minimum' | 'geometrie' | 'fraise-commune' | 'grille';
   x: number;
   poids: number;
 }
@@ -115,7 +115,7 @@ export function centreMinimum(xs: number[], h: number[], i0: number, i1: number)
  * Moyenne globale des filtres pour un creux entre les indices i0 et i1 (bornes du creux sur le nuage).
  * nominal : hauteur de la lame non taillée (px), pour la profondeur.
  */
-export function fusionnerCreux(xs: number[], profils: ProfilFiltre[], i0: number, i1: number, nominal: number): FusionCreux | null {
+export function fusionnerCreux(xs: number[], profils: ProfilFiltre[], i0: number, i1: number, nominal: number, extra: EstimationCreux[] = []): FusionCreux | null {
   const a = Math.max(0, i0), b = Math.min(xs.length - 1, i1);
   if (b - a < 2) return null;
   const est: EstimationCreux[] = [];
@@ -134,6 +134,8 @@ export function fusionnerCreux(xs: number[], profils: ProfilFiltre[], i0: number
     geometrie = moteurGeometriqueV(xs, moyenne, a, b, nominal);
     if (geometrie && geometrie.ressemblance > 0) est.push({ filtre: 'moyenne', methode: 'geometrie', x: geometrie.x, poids: 3 * geometrie.ressemblance });
   }
+  // Estimations venues des contraintes entre creux (fraise commune, grille des positions).
+  for (const e of extra) if (Number.isFinite(e.x) && e.poids > 0) est.push(e);
   if (!est.length) return null;
   // Estimations aberrantes (à plus de 3 × l'écart médian de la médiane) écartées avant la moyenne.
   const tri = est.map((e) => e.x).sort((p, q) => p - q);

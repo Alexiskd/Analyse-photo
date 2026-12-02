@@ -12,7 +12,8 @@ import { Gray } from './vision';
 import { creuxFeatures, creuxRule } from './creux-check';
 import { doubleFeatures, doubleRule } from './double-profil';
 import { rugosite } from './geometrie-cle';
-import { FusionCreux, ProfilFiltre, fusionnerCreux } from './creux-fusion';
+import { EstimationCreux, FusionCreux, ProfilFiltre, fusionnerCreux } from './creux-fusion';
+import { AjustementGlobal, GrilleCreux, ajustementGlobal, grilleCreux } from './creux-global';
 
 export interface DenseRequest {
   /** Origine des axes (cran de butée, sur l'axe X), axe X (u) et axe Y (n), longueur cran → pointe (px). */
@@ -82,6 +83,8 @@ export interface Creux {
   correctionPct?: number;
   /** Moyenne globale des filtres (nuage, noir et blanc, gradient, mi-niveau × V, minimum) : centre, dispersion, confiance. */
   fusion?: FusionCreux;
+  /** Centre à plus de 25 % du pas de la grille des positions (faux creux ou creux mal placé possible). */
+  horsGrille?: boolean;
   xMm: number | null;
   depthMm: number | null;
   widthMm: number | null;
@@ -107,6 +110,9 @@ export interface DenseStats {
 }
 
 export interface DenseProfile {
+  /** Fraise commune ajustée sur tous les creux du bord des entailles, et grille régulière de leurs positions. */
+  fraise?: Omit<AjustementGlobal, 'creux'> | null;
+  grille?: GrilleCreux | null;
   stepPx: number;
   lines: DenseLine[];
   creux: Creux[];
@@ -259,6 +265,10 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
     { nom: 'gradient', h: smooth(hGradient) },
     { nom: 'mi-niveau', h: smooth(hMiNiveau) },
   ];
+  // Moyenne point par point des filtres : profil du moteur géométrique et de la fraise commune.
+  const moyenneFiltres = xsLignes.map((_, i) => filtres.reduce((s, f) => s + f.h[i], 0) / filtres.length);
+  let fraise: AjustementGlobal | null = null;
+  let grille: GrilleCreux | null = null;
   /**
    * Creux d'un bord. prof : profil lissé du bord (valeur croissante vers l'extérieur du bord) ; sign : +1 pour le bord
    * des entailles (t = valeur), −1 pour le bord opposé (t = −valeur). oppT : position le long de Y de la dent la plus
@@ -266,7 +276,17 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
    */
   const build = (prof: number[], sign: 1 | -1, profil: 'haut' | 'bas', oppT: number | null): Creux[] => {
     const nom = percentile(prof.slice(useFrom, useTo), 0.9);
-    return findCreux(prof, useTo, nom, thr, step, bladeH, req.creuxSensitivity ?? 1).map((c, k) => {
+    const trouves = findCreux(prof, useTo, nom, thr, step, bladeH, req.creuxSensitivity ?? 1);
+    // Bord des entailles : une seule fraise pour tous les creux (forme, pente, largeur communes), puis grille régulière
+    // des centres. Leurs centres entrent dans la moyenne globale de chaque creux avec un poids fort.
+    let communs: AjustementGlobal | null = null, grilleBord: GrilleCreux | null = null;
+    if (prof === sm && trouves.length >= 2) {
+      communs = ajustementGlobal(xsLignes, moyenneFiltres, trouves.map((c) => [c.start, c.end] as [number, number]), nom);
+      if (communs) grilleBord = grilleCreux(communs.creux.map((c) => c.x));
+      fraise = communs;
+      grille = grilleBord;
+    }
+    return trouves.map((c, k) => {
     const line = lines[c.bottom];
     // Lot 10 : bornes au sous-pixel (passage du profil au niveau des trois quarts de la proéminence, interpolé).
     const level = prof[c.bottom] + 0.75 * c.prom;
@@ -290,7 +310,11 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
     }
     // Bord des entailles : centre et fond repris par la moyenne globale des filtres (nuage, noir et blanc, gradient,
     // mi-niveau ; ajustement en V et minimum sur chacun). Le second bord (double profil) garde le nuage seul.
-    const fusion = prof === sm ? fusionnerCreux(xsLignes, filtres, c.start, c.end, nom) : null;
+    const extra: EstimationCreux[] = [];
+    if (communs) extra.push({ filtre: 'moyenne', methode: 'fraise-commune', x: communs.creux[k].x, poids: 4 * Math.max(0.1, communs.ressemblance) });
+    const horsGrille = !!grilleBord?.horsGrille[k];
+    if (grilleBord && !horsGrille) extra.push({ filtre: 'moyenne', methode: 'grille', x: grilleBord.positions[k], poids: 2 });
+    const fusion = prof === sm ? fusionnerCreux(xsLignes, filtres, c.start, c.end, nom, extra) : null;
     if (fusion) {
       xb = Math.max(xs, Math.min(xe, fusion.x));
       hb = fusion.h;
@@ -336,6 +360,7 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
       hauteurDosPx: r2(hauteurDos),
       hauteurDosMm: mmY ? r3(hauteurDos * mmY) : null,
       ...(fusion ? { fusion } : {}),
+      ...(horsGrille ? { horsGrille } : {}),
       calib: { footT: r2(footT), shift: r3(shift ?? 0), slopeL: r3((level - hb) / half(xs, xb)), slopeR: r3((level - hb) / half(xb, xe)) },
       xMm: mmX ? r3(xb * mmX) : null,
       depthMm: mmY ? r3(depth * mmY) : null,
@@ -443,7 +468,9 @@ export function denseProfile(seg: Segmentation, gray: Gray, req: DenseRequest): 
     ? `1 profil (haut) : ${lines.length} repères du côté bas lame au contour, du cran de butée à la pointe ; ${creux.length} creux, profondeur moyenne ${stats.depthMean}${u1} ` +
       `(min ${stats.depthMin}, max ${stats.depthMax}, écart-type ${stats.depthStd}), espacement moyen ${stats.spacingMean}${u1}.`
     : `1 profil (haut) : ${lines.length} repères du cran de butée à la pointe ; aucun creux détecté (lame non taillée, ou contour des entailles non visible).`;
-  return { stepPx: step, lines, creux, ecartes, niveaux, dents, bladeHPx: r2(bladeH), doubleProfil, nbProfils, profils, bords, doubleFeatures: dFeat, doubleProba, doubleSource: dP === null ? 'regle' : 'perceptron', stats, message };
+  const fr = fraise as AjustementGlobal | null;
+  const fraiseSansCreux = fr ? { forme: fr.forme, pente: fr.pente, largeurFond: fr.largeurFond, erreur: fr.erreur, ressemblance: fr.ressemblance, essais: fr.essais } : null;
+  return { fraise: fraiseSansCreux, grille: grille as GrilleCreux | null, stepPx: step, lines, creux, ecartes, niveaux, dents, bladeHPx: r2(bladeH), doubleProfil, nbProfils, profils, bords, doubleFeatures: dFeat, doubleProba, doubleSource: dP === null ? 'regle' : 'perceptron', stats, message };
 }
 
 /**
