@@ -1,18 +1,22 @@
 {
-  "name": "analyse-photo",
-  "version": "3.0.0",
+  "name": "cleservia-scan",
+  "version": "4.0.0",
   "private": true,
-  "description": "Maison Bouvet — contrôle photographique et calibration indicative (React + NestJS)",
+  "description": "Cléservia Scan — profondeur des creux d'une clé plate à partir d'une photo (React + NestJS + Postgres)",
   "workspaces": [
     "backend",
     "frontend"
   ],
   "scripts": {
     "build": "npm run build -w frontend && npm run build -w backend",
-    "start": "npm run start:prod -w backend",
-    "dev:backend": "npm run start:dev -w backend",
+    "start": "node backend/dist/backend/src/main.js",
+    "dev:backend": "npm run build -w backend && npm run start -w backend",
     "dev:frontend": "npm run dev -w frontend",
-    "test": "npm test -w backend"
+    "test": "tsx --test shared/test/*.test.ts && npm test -w backend"
+  },
+  "devDependencies": {
+    "tsx": "^4.19.0",
+    "typescript": "^5.7.0"
   },
   "engines": {
     "node": ">=20"

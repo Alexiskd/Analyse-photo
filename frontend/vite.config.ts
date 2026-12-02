@@ -1,18 +1,10 @@
-import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
-import tailwindcss from '@tailwindcss/vite';
+import { defineConfig } from 'vite';
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
-  server: {
-    port: 5173,
-    proxy: { '/api': 'http://localhost:3000' },
-    headers: {
-      'Cross-Origin-Opener-Policy': 'same-origin',
-      'Cross-Origin-Embedder-Policy': 'require-corp',
-    },
-  },
-  build: {
-    chunkSizeWarningLimit: 4096,
-  },
+  plugins: [react()],
+  // Le code partagé avec le serveur (types, mesure, vision) vit dans ../shared.
+  server: { fs: { allow: ['..'] }, proxy: { '/api': 'http://localhost:3000' } },
+  worker: { format: 'es' },
+  build: { target: 'es2022' },
 });

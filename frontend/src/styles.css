@@ -1,163 +1,684 @@
-/* Tailwind (thème + utilitaires, sans « preflight » : la remise à zéro reste celle de MUI / CssBaseline). */
-@layer theme, base, utilities;
-@import 'tailwindcss/theme.css' layer(theme);
-@import 'tailwindcss/utilities.css' layer(utilities);
+/* Cléservia Scan — interface d'atelier : fond clair, une seule couleur d'accent, chiffres à chasse fixe. */
+:root {
+  --fond: #f5f6f8;
+  --surface: #ffffff;
+  --trait: #dde1e8;
+  --texte: #18202b;
+  --discret: #5b6676;
+  --accent: #1d4ed8;
+  --accent-fonce: #1e40af;
+  --erreur: #b42318;
+  --rayon: 8px;
+  --police: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --chasse-fixe: ui-monospace, 'SF Mono', 'Cascadia Mono', 'Roboto Mono', Menlo, Consolas, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
 
 html,
 body,
 #root {
   height: 100%;
-  margin: 0;
-  overscroll-behavior: none;
-}
-nav::-webkit-scrollbar {
-  display: none;
 }
 
-/* Zone photo */
-.viewer {
-  flex: 1;
-  min-height: 180px;
-  margin: 8px;
-  background: radial-gradient(ellipse at center, #2a323c 0%, #161b21 100%);
-  border-radius: 16px;
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.05);
-  overflow: hidden;
-  position: relative;
+body {
+  margin: 0;
+  background: var(--fond);
+  color: var(--texte);
+  font: 15px/1.45 var(--police);
+  -webkit-text-size-adjust: 100%;
 }
-.viewer canvas {
+
+h1,
+h2,
+p {
+  margin: 0;
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.chiffres {
+  font-family: var(--chasse-fixe);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ───────────── Boutons et champs ───────────── */
+
+.bouton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid var(--trait);
+  border-radius: var(--rayon);
+  background: var(--surface);
+  color: var(--texte);
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.bouton:hover:not(:disabled) {
+  border-color: #b8c0cc;
+}
+
+.bouton:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.bouton-accent {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+
+.bouton-accent:hover:not(:disabled) {
+  border-color: var(--accent-fonce);
+  background: var(--accent-fonce);
+}
+
+.bouton-carre {
+  width: 40px;
+  padding: 0;
+  font-size: 20px;
+}
+
+.lien {
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: var(--discret);
+  font-size: 13px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.champ {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--discret);
+}
+
+.champ input,
+.champ select {
+  width: 150px;
+  min-height: 40px;
+  padding: 0 10px;
+  border: 1px solid var(--trait);
+  border-radius: var(--rayon);
+  background: var(--surface);
+  font-size: 15px;
+  color: var(--texte);
+}
+
+.champ-court input {
+  width: 84px;
+}
+
+/* Cote saisie par l'utilisateur : figée. */
+.champ input.fige {
+  border-color: var(--accent);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.compteur {
+  display: flex;
+  gap: 4px;
+}
+
+.champ .compteur input {
+  width: 62px;
+  text-align: center;
+}
+
+.interrupteur {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  font-size: 14px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.interrupteur input {
+  appearance: none;
+  position: relative;
+  width: 38px;
+  height: 22px;
+  margin: 0;
+  border-radius: 11px;
+  background: #c3cad5;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.interrupteur input::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.15s;
+}
+
+.interrupteur input:checked {
+  background: var(--accent);
+}
+
+.interrupteur input:checked::after {
+  transform: translateX(16px);
+}
+
+.interrupteur input:disabled {
+  opacity: 0.45;
+}
+
+.erreur {
+  color: var(--erreur);
+  font-size: 14px;
+}
+
+.vide {
+  padding: 24px 16px;
+  color: var(--discret);
+  text-align: center;
+}
+
+.compte {
+  margin-left: auto;
+  color: var(--discret);
+  font-size: 13px;
+}
+
+/* ───────────── Structure ───────────── */
+
+.app {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+
+.entete {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--trait);
+  background: var(--surface);
+}
+
+.entete img {
+  border-radius: 6px;
+}
+
+.entete nav {
+  display: flex;
+  gap: 2px;
+  margin-left: 12px;
+}
+
+.onglet {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--rayon);
+  background: none;
+  color: var(--discret);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.onglet-actif {
+  background: #e8eefc;
+  color: var(--accent);
+}
+
+main {
+  flex: 1;
+  min-height: 0;
+}
+
+.barre {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px 12px;
+  padding: 12px 16px;
+}
+
+/* ───────────── Scan ───────────── */
+
+.scan {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 280px;
+  height: 100%;
+}
+
+.atelier {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.photo {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 300px;
+  margin: 0 16px 16px;
+  border: 1px solid var(--trait);
+  border-radius: var(--rayon);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.photo-vide {
+  border-style: dashed;
+  border-color: #b8c0cc;
+}
+
+.depot {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 340px;
+  padding: 24px;
+  border: 0;
+  background: none;
+  color: var(--discret);
+  text-align: center;
+  cursor: pointer;
+}
+
+.depot strong {
+  color: var(--texte);
+  font-size: 17px;
+}
+
+.attente {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+}
+
+.attente img {
+  max-width: 100%;
+  max-height: 70vh;
+  object-fit: contain;
+}
+
+.bandeau {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  max-width: calc(100% - 32px);
+  padding: 8px 14px;
+  border-radius: var(--rayon);
+  background: rgba(24, 32, 43, 0.88);
+  color: #fff;
+  font-size: 14px;
+  text-align: center;
+}
+
+.bandeau-erreur {
+  background: var(--erreur);
+}
+
+.visionneuse {
   display: block;
+  width: 100%;
+  height: 100%;
+  max-height: 76vh;
+  /* Les gestes sur la photo déplacent les outils, pas la page. */
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
 }
-/* Visionneuse en deux calques : photo dessous, axes et repères dessus (seul le calque du dessus reçoit les appuis). */
-.viewer canvas.viewer-photo,
-.viewer canvas.viewer-overlay {
-  position: absolute;
-  inset: 0;
-}
-.viewer canvas.viewer-photo {
-  pointer-events: none;
+
+.outil {
+  cursor: grab;
 }
 
-/* Anti-OCR : trame fine animée (motif SVG de 7 px), transparente aux appuis ; décalée d'un pas
-   toutes les 120 ms (animation par paliers, coût GPU négligeable). */
-.anti-ocr-shield {
-  position: fixed;
-  inset: 0;
-  z-index: 2000;
-  pointer-events: none;
-  opacity: 0.09;
-  mix-blend-mode: difference;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='7'%3E%3Cpath d='M0 0h1v1H0zM3 2h1v1H3zM5 5h1v1H5zM1 4h1v1H1zM6 1h1v1H6z' fill='%23fff'/%3E%3Cpath d='M0 6.5L6.5 0' stroke='%23fff' stroke-width='.35'/%3E%3C/svg%3E");
-  animation: anti-ocr-drift 0.84s steps(7) infinite;
-  will-change: background-position;
+.outil:active {
+  cursor: grabbing;
 }
-@keyframes anti-ocr-drift {
-  to {
-    background-position: 7px 3px;
+
+.outil-x {
+  cursor: ew-resize;
+}
+
+.outil-y {
+  cursor: ns-resize;
+}
+
+/* ───────────── Panneau de résultats ───────────── */
+
+.panneau {
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--trait);
+  background: var(--surface);
+}
+
+.panneau-tete {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--trait);
+}
+
+.panneau-tete h2 {
+  font-size: 16px;
+}
+
+.pastille {
+  padding: 3px 10px;
+  border: 1px solid var(--trait);
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.pastille-taillee {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.pages {
+  display: flex;
+  border-bottom: 1px solid var(--trait);
+}
+
+.page {
+  flex: 1;
+  min-height: 40px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--discret);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.page-active {
+  border-bottom-color: var(--accent);
+  color: var(--accent);
+}
+
+.creux {
+  margin: 0;
+  padding: 6px 0;
+  list-style: none;
+  overflow-y: auto;
+}
+
+.creux li {
+  display: grid;
+  grid-template-columns: 28px 1fr auto;
+  align-items: baseline;
+  gap: 8px;
+  padding: 9px 16px;
+  border-bottom: 1px solid #eef0f4;
+}
+
+.rang {
+  color: var(--discret);
+  font-family: var(--chasse-fixe);
+}
+
+.valeur {
+  font-family: var(--chasse-fixe);
+  font-variant-numeric: tabular-nums;
+  font-size: 22px;
+  font-weight: 600;
+  text-align: right;
+}
+
+.unite {
+  color: var(--discret);
+  font-size: 13px;
+}
+
+.note {
+  padding: 10px 16px 0;
+  color: var(--discret);
+  font-size: 13px;
+}
+
+.panneau-pied {
+  margin-top: auto;
+  padding: 12px 16px;
+  border-top: 1px solid var(--trait);
+}
+
+.etat {
+  color: var(--discret);
+  font-size: 13px;
+}
+
+.etat-echec {
+  color: var(--erreur);
+  font-weight: 600;
+}
+
+/* ───────────── Rapport et catalogue ───────────── */
+
+.page-liste {
+  max-width: 1200px;
+  margin: 0 auto;
+}
+
+.ajout {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.tableau {
+  margin: 0 16px 24px;
+  border: 1px solid var(--trait);
+  border-radius: var(--rayon);
+  background: var(--surface);
+  overflow-x: auto;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+th,
+td {
+  padding: 9px 12px;
+  border-bottom: 1px solid #eef0f4;
+  text-align: left;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+th {
+  background: #fafbfc;
+  color: var(--discret);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+tr:last-child td {
+  border-bottom: 0;
+}
+
+.droite {
+  text-align: right;
+}
+
+.cellule {
+  width: 84px;
+  min-height: 32px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  text-align: right;
+}
+
+.cellule-texte {
+  width: 140px;
+  text-align: left;
+}
+
+.cellule:hover,
+.cellule:focus {
+  border-color: var(--trait);
+  background: var(--surface);
+}
+
+/* ───────────── Connexion ───────────── */
+
+.connexion {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 100%;
+  padding: 24px 16px;
+}
+
+.carte {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  max-width: 360px;
+  padding: 28px 24px;
+  border: 1px solid var(--trait);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.carte img {
+  border-radius: 12px;
+}
+
+.carte h1 {
+  font-size: 22px;
+}
+
+.carte form,
+.formulaire {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.carte .champ input {
+  width: 100%;
+}
+
+.carte .lien {
+  align-self: flex-start;
+}
+
+/* ───────────── Smartphone : le panneau passe sous la photo ───────────── */
+
+@media (max-width: 820px) {
+  .scan {
+    grid-template-columns: 1fr;
+    height: auto;
+  }
+
+  .panneau {
+    border-left: 0;
+    border-top: 1px solid var(--trait);
+  }
+
+  .photo {
+    min-height: 240px;
+    margin: 0 10px 10px;
+  }
+
+  .barre {
+    padding: 10px;
+  }
+
+  .entete {
+    flex-wrap: wrap;
+    padding: 8px 10px;
+  }
+
+  .entete nav {
+    margin-left: 0;
+  }
+
+  .entete .compte {
+    display: none;
+  }
+
+  .entete .lien {
+    margin-left: auto;
+  }
+
+  .barre .champ {
+    flex: 1 1 130px;
+  }
+
+  .barre .champ-court {
+    flex: 0 1 104px;
+  }
+
+  .barre .champ input,
+  .barre .champ select {
+    width: 100%;
+  }
+
+  .barre .champ-compteur {
+    flex: 0 0 auto;
+  }
+
+  .barre .compteur input {
+    width: 52px;
+    padding: 0 4px;
+  }
+
+  .tableau {
+    margin: 0 10px 16px;
   }
 }
+
 @media (prefers-reduced-motion: reduce) {
-  .anti-ocr-shield {
-    animation: none;
+  * {
+    transition: none !important;
   }
-}
-.anti-ocr,
-[data-anti-ocr] {
-  user-select: none;
-  -webkit-user-select: none;
-  -webkit-touch-callout: none;
-}
-/* Impression : valeurs protégées masquées. */
-@media print {
-  .anti-ocr,
-  [data-anti-ocr],
-  .viewer {
-    visibility: hidden !important;
-  }
-}
-
-/* Flash du scanner de clé. */
-@keyframes scan-flash {
-  from {
-    opacity: 0.85;
-  }
-  to {
-    opacity: 0;
-  }
-}
-/* Boutons du scanner, de l'accueil et de la barre mobile : sans style navigateur (couche « base », sous les
-   utilitaires Tailwind ; les boutons MUI gardent leurs propres styles). */
-@layer base {
-  button {
-    font: inherit;
-    color: inherit;
-    border: 0;
-    background: none;
-    cursor: pointer;
-    -webkit-tap-highlight-color: transparent;
-  }
-}
-@media (max-width: 899.95px) {
-  .viewer {
-    margin: 4px;
-    border-radius: 16px;
-  }
-}
-
-/* Logo de l'en-tête : reflet qui balaie la clé et étincelles cyan au survol (couleurs du site). */
-.logo-scintille {
-  position: relative;
-  overflow: hidden;
-  cursor: default;
-  transition: transform 0.25s ease, box-shadow 0.25s ease;
-}
-.logo-scintille img {
-  transition: filter 0.25s ease, transform 0.25s ease;
-}
-.logo-scintille::before {
-  content: '';
-  position: absolute;
-  inset: -40%;
-  background: linear-gradient(115deg, transparent 40%, rgba(233, 247, 255, 0.85) 50%, transparent 60%);
-  transform: translateX(-120%);
-  pointer-events: none;
-}
-.logo-scintille:hover {
-  transform: scale(1.06);
-  box-shadow: 0 0 14px rgba(0, 183, 255, 0.55);
-}
-.logo-scintille:hover img {
-  filter: brightness(1.15) drop-shadow(0 0 4px rgba(0, 183, 255, 0.9));
-}
-.logo-scintille:hover::before {
-  animation: logo-reflet 0.9s ease-out;
-}
-.etincelle {
-  position: absolute;
-  width: 6px;
-  height: 6px;
-  background: #e9f7ff;
-  clip-path: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%);
-  opacity: 0;
-  pointer-events: none;
-  filter: drop-shadow(0 0 3px #00b7ff);
-}
-.etincelle.e1 { top: 4px; right: 5px; }
-.etincelle.e2 { bottom: 6px; left: 5px; width: 5px; height: 5px; }
-.etincelle.e3 { top: 15px; left: 18px; width: 4px; height: 4px; }
-.logo-scintille:hover .etincelle { animation: logo-etincelle 1.2s ease-in-out infinite; }
-.logo-scintille:hover .e2 { animation-delay: 0.35s; }
-.logo-scintille:hover .e3 { animation-delay: 0.7s; }
-@keyframes logo-reflet {
-  to { transform: translateX(120%); }
-}
-@keyframes logo-etincelle {
-  0%, 100% { opacity: 0; transform: scale(0.3) rotate(0deg); }
-  50% { opacity: 1; transform: scale(1.2) rotate(45deg); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .logo-scintille:hover::before, .logo-scintille:hover .etincelle { animation: none; }
 }
