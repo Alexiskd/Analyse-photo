@@ -1162,7 +1162,7 @@ export default function App() {
     try {
       const ag = await api.cadrerAgrandir(img.id);
       Object.assign(img, ag.image);
-      step('agrandissement', 'ok', ag.moteur === 'aucun' ? `${ag.image.width} × ${ag.image.height} px · recadrée` : `${ag.image.width} × ${ag.image.height} px · ×${ag.facteur.toLocaleString('fr-FR', { maximumFractionDigits: 2 })}`);
+      step('agrandissement', 'ok', ag.moteur === 'aucun' ? `${ag.image.width} × ${ag.image.height} px · recadrée` : `${ag.image.width} × ${ag.image.height} px · ×${ag.facteur.toLocaleString('fr-FR', { maximumFractionDigits: 2 })} ${ag.moteur === 'fsrcnn+espcn' ? 'FSRCNN + ESPCN' : 'Lanczos'}`);
     } catch {
       step('agrandissement', 'erreur', 'photo complète gardée');
     }

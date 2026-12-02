@@ -5,15 +5,23 @@
  * taille de travail, son bord et ses creux sont lus avec 2 à 4 fois plus de pixels, et l'ombre portée est séparée du
  * métal à cette résolution.
  *
- * Agrandissement choisi pour garder la différence clé / ombre :
- *  - Lanczos 3 (interpolation fidèle, n'invente pas de détail, contrairement à une IA) ;
+ * Moteur d'agrandissement :
+ *  - super-résolution FSRCNN + ESPCN (superres.ts : réseaux du module dnn_superres d'OpenCV, réécrits en TypeScript,
+ *    moyenne des deux luminances) au facteur entier supérieur (2, 3 ou 4), puis ramené à la taille exacte en Lanczos ;
+ *    utilisée tant que la zone fait au plus 150 000 px (temps de calcul raisonnable sur le serveur) ;
+ *  - sinon, ou en cas d'échec : Lanczos 3 (interpolation fidèle, n'invente pas de détail) ;
  *  - netteté appliquée seulement sur les bords francs (m1 = 0 : les zones lisses ne sont pas accentuées) : le bord net
  *    du métal ressort, alors que l'ombre — fond assombri, lisse, à bord flou (pénombre) — reste lisse et floue, donc
  *    reconnue comme ombre par l'outil ombre / clé (texture faible, même teinte que le fond).
  */
 import sharp from 'sharp';
 
-export type MoteurAgrandissement = 'interne' | 'aucun';
+import { superResolution } from './superres';
+
+export type MoteurAgrandissement = 'fsrcnn+espcn' | 'interne' | 'aucun';
+
+/** Taille maximale (px) de la zone passée aux réseaux de super-résolution. */
+export const SR_MAX_PX = Number(process.env.SR_MAX_PX ?? 150_000);
 
 /** Cadre de la clé dans la photo (px), marge comprise. */
 export interface Cadre {
@@ -65,11 +73,30 @@ export async function cadrerEtAgrandir(
   const W = Math.max(1, Math.round(cadre.w * k)), H = Math.max(1, Math.round(cadre.h * k));
   const zone = () =>
     sharp(Buffer.from(rgb.buffer, rgb.byteOffset, rgb.length), { raw: { width, height, channels: 3 } }).extract({ left: cadre.x, top: cadre.y, width: cadre.w, height: cadre.h });
-  const moteur: MoteurAgrandissement = k > 1 ? 'interne' : 'aucun';
-  let p = zone();
-  // Netteté des bords francs seulement (m1 = 0) : métal net, ombre et fond lisses.
-  if (k > 1) p = p.resize(W, H, { fit: 'fill', kernel: 'lanczos3' }).sharpen({ sigma: Math.min(2, 0.6 * k), m1: 0, m2: 2 });
-  const rgbOut = await p.raw().toBuffer();
+  let moteur: MoteurAgrandissement = k > 1 ? 'interne' : 'aucun';
+  let rgbOut: Buffer | null = null;
+  if (k > 1 && cadre.w * cadre.h <= SR_MAX_PX) {
+    // Super-résolution FSRCNN + ESPCN au facteur entier supérieur, puis taille exacte.
+    try {
+      const r = (k <= 2 ? 2 : k <= 3 ? 3 : 4) as 2 | 3 | 4;
+      const z = new Uint8Array(await zone().raw().toBuffer());
+      const sr = await superResolution(z, cadre.w, cadre.h, r, 'moyenne');
+      rgbOut = await sharp(Buffer.from(sr.buffer, sr.byteOffset, sr.length), { raw: { width: cadre.w * r, height: cadre.h * r, channels: 3 } })
+        .resize(W, H, { fit: 'fill', kernel: 'lanczos3' })
+        .raw()
+        .toBuffer();
+      moteur = 'fsrcnn+espcn';
+    } catch (e) {
+      console.warn(`[agrandissement] super-résolution en échec (${(e as Error).message}), Lanczos utilisé.`);
+      rgbOut = null;
+    }
+  }
+  if (!rgbOut) {
+    let p = zone();
+    // Netteté des bords francs seulement (m1 = 0) : métal net, ombre et fond lisses.
+    if (k > 1) p = p.resize(W, H, { fit: 'fill', kernel: 'lanczos3' }).sharpen({ sigma: Math.min(2, 0.6 * k), m1: 0, m2: 2 });
+    rgbOut = await p.raw().toBuffer();
+  }
   return {
     rgb: new Uint8Array(rgbOut.buffer, rgbOut.byteOffset, rgbOut.length),
     width: k > 1 ? W : cadre.w,
